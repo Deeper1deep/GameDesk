@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">إدارة صالة الألعاب</string>
+    <string name="app_tagline">كل جهاز محسوب. كل جنيه معروف.</string>
+
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_stations">الأجهزة</string>
+    <string name="nav_sales">المبيعات</string>
+    <string name="nav_reports">التقارير</string>
+    <string name="nav_settings">الإعدادات</string>
+
+    <string name="screen_under_construction">هذه الشاشة قيد البناء</string>
+</resources>
