@@ -28,6 +28,7 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/w"
           cd "$RUNNER_TEMP/w"
+          touch settings.gradle
           gradle wrapper --gradle-version 8.9 --distribution-type bin --no-daemon
           cd "$GITHUB_WORKSPACE"
 
