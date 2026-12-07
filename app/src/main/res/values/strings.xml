@@ -10,4 +10,93 @@
     <string name="nav_settings">الإعدادات</string>
 
     <string name="screen_under_construction">هذه الشاشة قيد البناء</string>
+
+    <string name="default_currency_symbol">ج.م</string>
+
+    <!-- Common actions -->
+    <string name="action_start">بدء اللعب</string>
+    <string name="action_pause">إيقاف مؤقت</string>
+    <string name="action_resume">استكمال</string>
+    <string name="action_finish">إنهاء</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_edit">تعديل</string>
+    <string name="action_add_station">إضافة جهاز</string>
+    <string name="action_archive_station">أرشفة الجهاز</string>
+    <string name="action_confirm_payment">تأكيد الدفع</string>
+    <string name="action_pay_later">لاحقًا (يبقى دينًا)</string>
+
+    <!-- Home dashboard -->
+    <string name="home_total_stations">إجمالي الأجهزة</string>
+    <string name="home_maintenance_caption">منها %1$d في الصيانة</string>
+    <string name="home_available">المتاحة</string>
+
+    <string name="home_running">قيد الاستخدام</string>
+    <string name="home_paused">متوقفة مؤقتًا</string>
+    <string name="home_revenue_today">إيرادات اليوم</string>
+    <string name="home_collected_today">المحصّل اليوم</string>
+    <string name="home_no_stations">لا توجد أجهزة بعد. أضف أول جهاز من تبويب الأجهزة.</string>
+
+    <!-- Station card -->
+    <string name="station_number_and_type">جهاز رقم %1$d • %2$s</string>
+    <string name="label_rate_per_hour">%1$s / الساعة</string>
+    <string name="state_available">متاح</string>
+    <string name="state_running">يعمل</string>
+    <string name="state_paused">متوقف مؤقتًا</string>
+    <string name="state_maintenance">صيانة</string>
+    <string name="station_in_maintenance">الجهاز في الصيانة وغير متاح للتشغيل</string>
+
+    <!-- Session dialogs -->
+    <string name="dialog_start_title">بدء جلسة على %1$s</string>
+    <string name="field_customer_name">اسم الزبون (اختياري)</string>
+    <string name="dialog_finish_title">إنهاء الجلسة</string>
+    <string name="label_duration">مدة اللعب</string>
+    <string name="label_play_charge">قيمة اللعب</string>
+    <string name="field_discount">خصم (اختياري)</string>
+    <string name="label_total">الإجمالي</string>
+    <string name="dialog_payment_title">تسجيل الدفع</string>
+    <string name="label_amount_paid">المبلغ المدفوع</string>
+    <string name="label_remaining">المتبقي على الزبون</string>
+    <string name="field_reference">رقم العملية أو ملاحظة (اختياري)</string>
+    <string name="msg_payment_saved">تم تسجيل الدفعة</string>
+
+    <!-- Payment methods -->
+    <string name="pay_cash">نقدي</string>
+    <string name="pay_wallet">محفظة إلكترونية</string>
+
+    <string name="pay_card">بطاقة</string>
+    <string name="pay_bank">تحويل بنكي</string>
+    <string name="pay_other">أخرى</string>
+
+    <!-- Station management -->
+    <string name="stations_empty">لا توجد أجهزة. اضغط «إضافة جهاز» لبدء الاستخدام.</string>
+    <string name="dialog_station_add">إضافة جهاز</string>
+    <string name="dialog_station_edit">تعديل الجهاز</string>
+    <string name="field_station_number">رقم الجهاز</string>
+    <string name="field_station_name">اسم الجهاز</string>
+    <string name="field_station_type">نوع الجهاز</string>
+    <string name="field_hourly_rate">سعر الساعة</string>
+    <string name="field_rounding">طريقة الحساب</string>
+    <string name="field_min_charge">الحد الأدنى للحساب (اختياري)</string>
+    <string name="field_maintenance">في الصيانة (غير متاح)</string>
+    <string name="station_has_open_session">عليه جلسة جارية: أنهِها أولًا لتغيير حالته أو أرشفته. تعديل السعر لا يغيّر الجلسة الجارية.</string>
+    <string name="type_other">أخرى</string>
+
+    <!-- Rounding -->
+    <string name="rounding_shop_default">افتراضي المحل</string>
+    <string name="rounding_nearest_minute">لأقرب دقيقة</string>
+    <string name="rounding_up_minute">الدقيقة المبدوءة كاملة</string>
+    <string name="rounding_15">لأعلى كل 15 دقيقة</string>
+    <string name="rounding_30">لأعلى كل 30 دقيقة</string>
+    <string name="rounding_60">لأعلى كل ساعة</string>
+
+    <!-- Errors -->
+    <string name="err_invalid_input">تحقق من البيانات المُدخلة</string>
+    <string name="err_duplicate_number">رقم الجهاز مستخدم بالفعل</string>
+    <string name="err_station_unavailable">الجهاز غير متاح (صيانة أو مؤرشف)</string>
+    <string name="err_station_busy">عليه جلسة جارية بالفعل</string>
+    <string name="err_not_found">العنصر غير موجود</string>
+
+    <string name="err_invalid_state">لا يمكن تنفيذ العملية في الحالة الحالية</string>
+    <string name="err_overpayment">المبلغ أكبر من المتبقي على الحساب</string>
 </resources>

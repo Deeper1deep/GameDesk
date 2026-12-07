@@ -4,6 +4,7 @@
     <!-- No permissions: the app works fully offline and stores everything locally. -->
 
     <application
+        android:name=".GameDeskApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
