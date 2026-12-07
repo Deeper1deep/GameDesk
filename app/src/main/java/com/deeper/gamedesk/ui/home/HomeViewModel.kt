@@ -1,0 +1,208 @@
+package com.deeper.gamedesk.ui.home
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.deeper.gamedesk.R
+import com.deeper.gamedesk.billing.BillingEngine
+import com.deeper.gamedesk.billing.BusinessDay
+import com.deeper.gamedesk.billing.Money
+import com.deeper.gamedesk.billing.SessionClock
+import com.deeper.gamedesk.billing.SessionStatus
+import com.deeper.gamedesk.data.AppContainer
+import com.deeper.gamedesk.data.db.PaymentMethod
+import com.deeper.gamedesk.data.db.Session
+import com.deeper.gamedesk.data.db.Station
+import com.deeper.gamedesk.data.db.StationStatus
+import com.deeper.gamedesk.data.db.clockState
+import com.deeper.gamedesk.data.db.pricing
+import com.deeper.gamedesk.data.repo.FinishedSession
+import com.deeper.gamedesk.data.repo.Outcome
+import com.deeper.gamedesk.ui.common.UiMessage
+import com.deeper.gamedesk.ui.common.messageRes
+import java.time.ZoneId
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class CardState { AVAILABLE, RUNNING, PAUSED, MAINTENANCE }
+
+/** Everything one station card needs to draw itself at one instant. */
+data class StationCard(
+    val station: Station,
+    val session: Session?,
+    val state: CardState,
+    val activeMillis: Long,
+    val playChargeMinor: Long,
+)
+
+data class HomeSummary(
+    val total: Int = 0,
+    val available: Int = 0,
+    val running: Int = 0,
+    val paused: Int = 0,
+    val maintenance: Int = 0,
+    val revenueTodayMinor: Long = 0L,
+    val collectedTodayMinor: Long = 0L,
+)
+
+data class HomeUiState(
+    val cards: List<StationCard> = emptyList(),
+    val summary: HomeSummary = HomeSummary(),
+    /** Raw symbol from settings; blank means the screen should use its default. */
+    val currencySymbol: String = "",
+)
+
+
+class HomeViewModel(private val container: AppContainer) : ViewModel() {
+
+    private data class DayRange(val from: Long, val to: Long)
+
+    // Drives the on-screen timers. It only refreshes what is drawn: the database is never written
+    // to by the ticker, and each tick recomputes time from the stored timestamps.
+    private val tick: Flow<Unit> = flow {
+        while (true) {
+            emit(Unit)
+            delay(1_000)
+        }
+    }
+
+    private val today: Flow<DayRange> = tick
+        .map {
+            val zone = ZoneId.systemDefault()
+            val date = BusinessDay.dateOf(container.time.wallMillis(), zone)
+            DayRange(BusinessDay.startOf(date, zone), BusinessDay.endExclusiveOf(date, zone))
+        }
+        .distinctUntilChanged()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val todayMoney: Flow<Pair<Long, Long>> = today.flatMapLatest { range ->
+        combine(
+            container.sessions.observeRevenueBetween(range.from, range.to),
+            container.payments.observeCollectedBetween(range.from, range.to),
+        ) { revenue, collected -> revenue to collected }
+    }
+
+    val state: StateFlow<HomeUiState> = combine(
+        container.stations.observeActive(),
+
+        container.sessions.observeOpen(),
+        container.settings.observe(),
+        todayMoney,
+        tick,
+    ) { stations, open, settings, money, _ ->
+        buildState(stations, open, settings.currencySymbol, money.first, money.second)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+    private fun buildState(
+        stations: List<Station>,
+        open: List<Session>,
+        symbol: String,
+        revenue: Long,
+        collected: Long,
+    ): HomeUiState {
+        val openById = open.associateBy { it.id }
+        val cards = stations.map { station ->
+            val session = station.activeSessionId?.let { openById[it] }
+            if (session != null) {
+                val active = SessionClock.activeMillis(session.clockState(), container.time)
+                StationCard(
+                    station = station,
+                    session = session,
+                    state = if (session.status == SessionStatus.PAUSED) CardState.PAUSED else CardState.RUNNING,
+                    activeMillis = active,
+                    playChargeMinor = BillingEngine.sessionCharge(active, session.pricing).minor,
+                )
+            } else {
+                StationCard(
+                    station = station,
+                    session = null,
+                    state = if (station.status == StationStatus.MAINTENANCE) CardState.MAINTENANCE else CardState.AVAILABLE,
+
+                    activeMillis = 0L,
+                    playChargeMinor = 0L,
+                )
+            }
+        }
+        val summary = HomeSummary(
+            total = cards.size,
+            available = cards.count { it.state == CardState.AVAILABLE },
+            running = cards.count { it.state == CardState.RUNNING },
+            paused = cards.count { it.state == CardState.PAUSED },
+            maintenance = cards.count { it.state == CardState.MAINTENANCE },
+            revenueTodayMinor = revenue,
+            collectedTodayMinor = collected,
+        )
+        return HomeUiState(cards, summary, symbol)
+    }
+
+    // ---- actions -------------------------------------------------------------------------
+
+    private val messageChannel = Channel<UiMessage>(Channel.BUFFERED)
+    val messages: Flow<UiMessage> = messageChannel.receiveAsFlow()
+
+    // Rapid repeated taps are ignored while an action is still running. The database rules
+    // (compare-and-set station claim, state checks, idempotency keys) are the real protection.
+    private var busy = false
+
+    private fun guarded(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        viewModelScope.launch {
+            try {
+                block()
+
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private suspend fun report(outcome: Outcome<*>) {
+        if (outcome is Outcome.Fail) messageChannel.send(UiMessage(outcome.reason.messageRes()))
+    }
+
+    fun startSession(stationId: Long, customerName: String) = guarded {
+        report(container.sessions.start(stationId, customerName))
+    }
+
+    fun pause(sessionId: Long) = guarded { report(container.sessions.pause(sessionId)) }
+
+    fun resume(sessionId: Long) = guarded { report(container.sessions.resume(sessionId)) }
+
+    fun finish(sessionId: Long, discount: Money, onFinished: (FinishedSession) -> Unit) = guarded {
+        when (val outcome = container.sessions.finish(sessionId, discount)) {
+            is Outcome.Ok -> onFinished(outcome.value)
+            is Outcome.Fail -> report(outcome)
+        }
+    }
+
+    fun pay(
+        sessionId: Long,
+        amount: Money,
+        method: PaymentMethod,
+        reference: String,
+        idempotencyKey: String,
+        onDone: () -> Unit,
+
+    ) = guarded {
+        when (val outcome = container.payments.paySession(sessionId, amount, method, reference, idempotencyKey)) {
+            is Outcome.Ok -> {
+                messageChannel.send(UiMessage(R.string.msg_payment_saved))
+                onDone()
+            }
+            is Outcome.Fail -> report(outcome)
+        }
+    }
+}

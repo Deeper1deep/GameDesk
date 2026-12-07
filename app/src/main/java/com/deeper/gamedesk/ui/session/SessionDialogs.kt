@@ -1,0 +1,185 @@
+package com.deeper.gamedesk.ui.session
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
+import com.deeper.gamedesk.R
+import com.deeper.gamedesk.billing.Money
+import com.deeper.gamedesk.data.db.PaymentMethod
+import com.deeper.gamedesk.data.repo.FinishedSession
+import com.deeper.gamedesk.ui.common.ChoiceRow
+import com.deeper.gamedesk.ui.common.Formatting
+import com.deeper.gamedesk.ui.common.label
+import com.deeper.gamedesk.ui.home.StationCard
+import com.deeper.gamedesk.ui.theme.Spacing
+import java.util.UUID
+
+
+@Composable
+fun StartSessionDialog(
+    stationName: String,
+    onConfirm: (customerName: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dialog_start_title, stationName)) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text(stringResource(R.string.field_customer_name)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name) }) { Text(stringResource(R.string.action_start)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun SummaryLine(label: String, value: String, bold: Boolean = false) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+        Text(value, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal)
+    }
+}
+
+/**
+ * Shows the live bill (the card keeps updating while the dialog is open) and lets the owner
+ * apply an optional discount before ending the session.
+ */
+@Composable
+fun FinishSessionDialog(
+    card: StationCard,
+    symbol: String,
+    onConfirm: (discount: Money) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var discountText by remember { mutableStateOf("") }
+    val discount = if (discountText.isBlank()) Money.ZERO else Money.parse(discountText)
+    val play = Money(card.playChargeMinor)
+    val discountValid = discount != null && discount <= play
+    val total = if (discountValid && discount != null) play - discount else play
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dialog_finish_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                SummaryLine(stringResource(R.string.label_duration), Formatting.duration(card.activeMillis))
+                SummaryLine(stringResource(R.string.label_play_charge), Formatting.moneyWithSymbol(play, symbol))
+                OutlinedTextField(
+                    value = discountText,
+                    onValueChange = { discountText = it },
+                    label = { Text(stringResource(R.string.field_discount)) },
+
+                    isError = !discountValid,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SummaryLine(stringResource(R.string.label_total), Formatting.moneyWithSymbol(total, symbol), bold = true)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = discountValid,
+                onClick = { onConfirm(discount ?: Money.ZERO) },
+            ) { Text(stringResource(R.string.action_finish)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
+}
+
+/**
+ * Records a payment against a finished session. Paying less than the total leaves the rest as
+ * debt; dismissing leaves the whole bill as debt. The key is generated once per dialog so a
+ * double tap on "confirm" can never record the payment twice.
+ */
+@Composable
+fun PaymentDialog(
+    finished: FinishedSession,
+    symbol: String,
+    onConfirm: (amount: Money, method: PaymentMethod, reference: String, idempotencyKey: String) -> Unit,
+    onLater: () -> Unit,
+) {
+
+    val key = remember { UUID.randomUUID().toString() }
+    var amountText by remember { mutableStateOf(Formatting.money(finished.total).replace(",", "")) }
+    var method by remember { mutableStateOf(PaymentMethod.CASH) }
+    var reference by remember { mutableStateOf("") }
+
+    val amount = Money.parse(amountText)
+    val valid = amount != null && amount.isPositive && amount <= finished.total
+    val remaining = if (valid && amount != null) finished.total - amount else finished.total
+
+    AlertDialog(
+        onDismissRequest = onLater,
+        title = { Text(stringResource(R.string.dialog_payment_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                SummaryLine(stringResource(R.string.label_duration), Formatting.duration(finished.activeMillis))
+                SummaryLine(stringResource(R.string.label_total), Formatting.moneyWithSymbol(finished.total, symbol), bold = true)
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text(stringResource(R.string.label_amount_paid)) },
+                    isError = !valid,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                ChoiceRow(
+                    options = PaymentMethod.entries,
+                    selected = method,
+                    label = { it.label() },
+                    onSelect = { method = it },
+                )
+                OutlinedTextField(
+
+                    value = reference,
+                    onValueChange = { reference = it },
+                    label = { Text(stringResource(R.string.field_reference)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SummaryLine(stringResource(R.string.label_remaining), Formatting.moneyWithSymbol(remaining, symbol))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valid,
+                onClick = { amount?.let { onConfirm(it, method, reference, key) } },
+            ) { Text(stringResource(R.string.action_confirm_payment)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onLater) { Text(stringResource(R.string.action_pay_later)) }
+        },
+    )
+}

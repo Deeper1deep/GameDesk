@@ -27,10 +27,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import com.deeper.gamedesk.R
+import com.deeper.gamedesk.ui.home.HomeScreen
+import com.deeper.gamedesk.ui.stations.StationsScreen
+
 
 /** The five top-level destinations, in the order they appear in the bottom bar. */
 enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
-
     HOME(R.string.nav_home, Icons.Rounded.Home),
     STATIONS(R.string.nav_stations, Icons.Rounded.SportsEsports),
     SALES(R.string.nav_sales, Icons.Rounded.ShoppingCart),
@@ -61,25 +63,30 @@ fun AppRoot() {
                             indicatorColor = MaterialTheme.colorScheme.primary,
                             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+
                         ),
                     )
-
                 }
             }
         },
     ) { padding ->
-        // Real screens replace this placeholder one phase at a time.
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = stringResource(selected.label) + " — " + stringResource(R.string.screen_under_construction),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            when (selected) {
+                Tab.HOME -> HomeScreen()
+                Tab.STATIONS -> StationsScreen()
+                // Real screens replace this placeholder one phase at a time.
+                else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = stringResource(selected.label) + " — " + stringResource(R.string.screen_under_construction),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

@@ -1,0 +1,304 @@
+package com.deeper.gamedesk.ui.home
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deeper.gamedesk.R
+import com.deeper.gamedesk.billing.Money
+import com.deeper.gamedesk.data.repo.FinishedSession
+
+import com.deeper.gamedesk.ui.common.GDButton
+import com.deeper.gamedesk.ui.common.GDButtonStyle
+import com.deeper.gamedesk.ui.common.GDCard
+import com.deeper.gamedesk.ui.common.Formatting
+import com.deeper.gamedesk.ui.common.StatTile
+import com.deeper.gamedesk.ui.common.StatusPill
+import com.deeper.gamedesk.ui.common.appViewModel
+import com.deeper.gamedesk.ui.common.label
+import com.deeper.gamedesk.ui.session.FinishSessionDialog
+import com.deeper.gamedesk.ui.session.PaymentDialog
+import com.deeper.gamedesk.ui.session.StartSessionDialog
+import com.deeper.gamedesk.ui.theme.GameDeskTokens
+import com.deeper.gamedesk.ui.theme.Spacing
+
+@Composable
+fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { snackbar.showSnackbar(context.getString(it.resId)) }
+    }
+
+    var startForStationId by remember { mutableStateOf<Long?>(null) }
+    var finishForStationId by remember { mutableStateOf<Long?>(null) }
+    var paymentFor by remember { mutableStateOf<FinishedSession?>(null) }
+
+    val symbol = state.currencySymbol.ifBlank { stringResource(R.string.default_currency_symbol) }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+
+            contentPadding = PaddingValues(Spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md),
+        ) {
+            item { SummarySection(state.summary, symbol) }
+            if (state.cards.isEmpty()) {
+                item {
+                    Text(
+                        text = stringResource(R.string.home_no_stations),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            } else {
+                items(state.cards, key = { it.station.id }) { card ->
+                    StationCardView(
+                        card = card,
+                        symbol = symbol,
+                        onStart = { startForStationId = card.station.id },
+                        onPause = { card.session?.let { viewModel.pause(it.id) } },
+                        onResume = { card.session?.let { viewModel.resume(it.id) } },
+                        onFinish = { finishForStationId = card.station.id },
+                    )
+                }
+            }
+        }
+        SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
+    }
+
+    val startCard = state.cards.firstOrNull { it.station.id == startForStationId }
+    if (startCard != null) {
+        StartSessionDialog(
+            stationName = startCard.station.name,
+
+            onConfirm = { name ->
+                viewModel.startSession(startCard.station.id, name)
+                startForStationId = null
+            },
+            onDismiss = { startForStationId = null },
+        )
+    }
+
+    val finishCard = state.cards.firstOrNull { it.station.id == finishForStationId }
+    if (finishCard != null && finishCard.session != null) {
+        FinishSessionDialog(
+            card = finishCard,
+            symbol = symbol,
+            onConfirm = { discount: Money ->
+                finishForStationId = null
+                viewModel.finish(finishCard.session.id, discount) { finished ->
+                    paymentFor = if (finished.total.isPositive) finished else null
+                }
+            },
+            onDismiss = { finishForStationId = null },
+        )
+    }
+
+    paymentFor?.let { finished ->
+        PaymentDialog(
+            finished = finished,
+            symbol = symbol,
+            onConfirm = { amount, method, reference, key ->
+                viewModel.pay(finished.sessionId, amount, method, reference, key) { paymentFor = null }
+            },
+            onLater = { paymentFor = null },
+        )
+
+    }
+}
+
+@Composable
+private fun SummarySection(summary: HomeSummary, symbol: String) {
+    val tokens = GameDeskTokens.colors
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            StatTile(
+                label = stringResource(R.string.home_total_stations),
+                value = summary.total.toString(),
+                caption = if (summary.maintenance > 0) {
+                    stringResource(R.string.home_maintenance_caption, summary.maintenance)
+                } else {
+                    null
+                },
+                modifier = Modifier.weight(1f),
+            )
+            StatTile(
+                label = stringResource(R.string.home_available),
+                value = summary.available.toString(),
+                accent = tokens.success,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            StatTile(
+                label = stringResource(R.string.home_running),
+                value = summary.running.toString(),
+                accent = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+
+            StatTile(
+                label = stringResource(R.string.home_paused),
+                value = summary.paused.toString(),
+                accent = tokens.warning,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            StatTile(
+                label = stringResource(R.string.home_revenue_today),
+                value = Formatting.moneyWithSymbol(Money(summary.revenueTodayMinor), symbol),
+                modifier = Modifier.weight(1f),
+            )
+            StatTile(
+                label = stringResource(R.string.home_collected_today),
+                value = Formatting.moneyWithSymbol(Money(summary.collectedTodayMinor), symbol),
+                accent = tokens.success,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun StationCardView(
+    card: StationCard,
+    symbol: String,
+    onStart: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onFinish: () -> Unit,
+) {
+
+    val tokens = GameDeskTokens.colors
+    val (stateText, stateColor) = when (card.state) {
+        CardState.AVAILABLE -> stringResource(R.string.state_available) to tokens.success
+        CardState.RUNNING -> stringResource(R.string.state_running) to MaterialTheme.colorScheme.primary
+        CardState.PAUSED -> stringResource(R.string.state_paused) to tokens.warning
+        CardState.MAINTENANCE -> stringResource(R.string.state_maintenance) to tokens.danger
+    }
+
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = card.station.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = stringResource(R.string.station_number_and_type, card.station.number, card.station.type.label()),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            StatusPill(text = stateText, color = stateColor)
+        }
+
+        val session = card.session
+        if (session != null) {
+            Text(
+                text = Formatting.duration(card.activeMillis),
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    textDirection = TextDirection.Ltr,
+
+                ),
+                fontWeight = FontWeight.Bold,
+                color = if (card.state == CardState.PAUSED) tokens.warning else MaterialTheme.colorScheme.onSurface,
+            )
+            session.customerName?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    text = stringResource(
+                        R.string.label_rate_per_hour,
+                        Formatting.moneyWithSymbol(Money(session.hourlyRateMinor), symbol),
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = Formatting.moneyWithSymbol(Money(card.playChargeMinor), symbol),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        } else {
+            Text(
+                text = stringResource(
+                    R.string.label_rate_per_hour,
+                    Formatting.moneyWithSymbol(Money(card.station.hourlyRateMinor), symbol),
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        when (card.state) {
+            CardState.AVAILABLE -> GDButton(
+
+                text = stringResource(R.string.action_start),
+                onClick = onStart,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            CardState.RUNNING -> Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                GDButton(
+                    text = stringResource(R.string.action_pause),
+                    onClick = onPause,
+                    style = GDButtonStyle.SECONDARY,
+                    modifier = Modifier.weight(1f),
+                )
+                GDButton(
+                    text = stringResource(R.string.action_finish),
+                    onClick = onFinish,
+                    style = GDButtonStyle.DANGER,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            CardState.PAUSED -> Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                GDButton(
+                    text = stringResource(R.string.action_resume),
+                    onClick = onResume,
+                    modifier = Modifier.weight(1f),
+                )
+                GDButton(
+                    text = stringResource(R.string.action_finish),
+                    onClick = onFinish,
+                    style = GDButtonStyle.DANGER,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            CardState.MAINTENANCE -> Text(
+
+                text = stringResource(R.string.station_in_maintenance),
+                color = tokens.danger,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
