@@ -1,0 +1,118 @@
+package com.deeper.gamedesk.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SettingsDao {
+    @Query("SELECT * FROM shop_settings WHERE id = 1")
+    fun observe(): Flow<ShopSettings?>
+
+    @Query("SELECT * FROM shop_settings WHERE id = 1")
+    suspend fun get(): ShopSettings?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(settings: ShopSettings)
+}
+
+@Dao
+interface StationDao {
+    @Query("SELECT * FROM stations WHERE archived = 0 ORDER BY number")
+    fun observeActive(): Flow<List<Station>>
+
+    @Query("SELECT * FROM stations WHERE id = :id")
+    suspend fun get(id: Long): Station?
+
+    @Insert
+    suspend fun insert(station: Station): Long
+
+
+    @Update
+    suspend fun update(station: Station)
+
+    @Query("SELECT COUNT(*) FROM stations WHERE archived = 0 AND number = :number AND id != :exceptId")
+    suspend fun countWithNumber(number: Int, exceptId: Long): Int
+
+    /** Atomically takes the station for a session. Returns 1 if taken, 0 if it was already taken. */
+    @Query("UPDATE stations SET activeSessionId = :sessionId WHERE id = :stationId AND activeSessionId IS NULL")
+    suspend fun claim(stationId: Long, sessionId: Long): Int
+
+    @Query("UPDATE stations SET activeSessionId = NULL WHERE id = :stationId AND activeSessionId = :sessionId")
+    suspend fun release(stationId: Long, sessionId: Long): Int
+}
+
+@Dao
+interface SessionDao {
+    @Insert
+    suspend fun insert(session: Session): Long
+
+    @Update
+    suspend fun update(session: Session)
+
+    @Query("SELECT * FROM sessions WHERE id = :id")
+    suspend fun get(id: Long): Session?
+
+    @Query("SELECT * FROM sessions WHERE status != 'COMPLETED' ORDER BY startedAtWall")
+    fun observeOpen(): Flow<List<Session>>
+
+    @Query(
+        "SELECT COALESCE(SUM(totalMinor), 0) FROM sessions " +
+            "WHERE status = 'COMPLETED' AND endedAtWall >= :fromWall AND endedAtWall < :toWall",
+    )
+
+    fun observeRevenueBetween(fromWall: Long, toWall: Long): Flow<Long>
+
+    @Insert
+    suspend fun insertPause(pause: SessionPause): Long
+
+    @Query("UPDATE session_pauses SET resumedAtWall = :at WHERE sessionId = :sessionId AND resumedAtWall IS NULL")
+    suspend fun closeOpenPause(sessionId: Long, at: Long)
+
+    @Query("SELECT * FROM session_pauses WHERE sessionId = :sessionId ORDER BY id")
+    suspend fun pausesOf(sessionId: Long): List<SessionPause>
+}
+
+@Dao
+interface SessionItemDao {
+    @Query(
+        "SELECT COALESCE(SUM(unitPriceMinor * quantity), 0) FROM session_items " +
+            "WHERE sessionId = :sessionId AND voidedAtWall IS NULL",
+    )
+    suspend fun activeTotal(sessionId: Long): Long
+}
+
+@Dao
+interface PaymentDao {
+    /** Returns -1 when a payment with the same idempotency key already exists. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIgnore(payment: Payment): Long
+
+    @Query("SELECT * FROM payments WHERE idempotencyKey = :key LIMIT 1")
+    suspend fun findByKey(key: String): Payment?
+
+    @Query("SELECT COALESCE(SUM(amountMinor), 0) FROM payments WHERE sessionId = :sessionId AND voidedAtWall IS NULL")
+    suspend fun paidForSession(sessionId: Long): Long
+
+
+    @Query("SELECT COUNT(*) FROM payments WHERE sessionId = :sessionId AND voidedAtWall IS NULL")
+    suspend fun countForSession(sessionId: Long): Int
+
+    @Query(
+        "SELECT COALESCE(SUM(amountMinor), 0) FROM payments " +
+            "WHERE paidAtWall >= :fromWall AND paidAtWall < :toWall AND voidedAtWall IS NULL",
+    )
+    fun observeCollectedBetween(fromWall: Long, toWall: Long): Flow<Long>
+}
+
+@Dao
+interface AuditDao {
+    @Insert
+    suspend fun insert(event: AuditEvent): Long
+
+    @Query("SELECT * FROM audit_events ORDER BY id")
+    suspend fun all(): List<AuditEvent>
+}

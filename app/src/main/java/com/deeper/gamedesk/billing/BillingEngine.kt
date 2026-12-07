@@ -58,12 +58,23 @@ object BillingEngine {
         playCharge: Money,
         items: List<LineItem>,
         discount: Money = Money.ZERO,
+    ): Invoice = buildInvoice(
+        playCharge = playCharge,
+        itemsTotal = items.fold(Money.ZERO) { sum, item -> sum + item.total },
+        discount = discount,
+    )
+
+
+    /** Same as above for a products total that is already summed (for example by the database). */
+    fun buildInvoice(
+        playCharge: Money,
+        itemsTotal: Money,
+        discount: Money = Money.ZERO,
     ): Invoice {
         require(!playCharge.isNegative) { "Play charge cannot be negative" }
+        require(!itemsTotal.isNegative) { "Items total cannot be negative" }
         require(!discount.isNegative) { "Discount cannot be negative" }
-        val itemsTotal = items.fold(Money.ZERO) { sum, item -> sum + item.total }
         require(discount <= playCharge + itemsTotal) { "Discount exceeds the bill" }
-
         return Invoice(playCharge = playCharge, itemsTotal = itemsTotal, discount = discount)
     }
 }

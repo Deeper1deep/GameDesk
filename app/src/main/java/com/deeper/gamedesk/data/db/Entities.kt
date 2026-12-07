@@ -1,0 +1,336 @@
+package com.deeper.gamedesk.data.db
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import com.deeper.gamedesk.billing.ClockMark
+import com.deeper.gamedesk.billing.Money
+import com.deeper.gamedesk.billing.PricingConfig
+import com.deeper.gamedesk.billing.RoundingPolicy
+import com.deeper.gamedesk.billing.SessionClockState
+import com.deeper.gamedesk.billing.SessionStatus
+
+// Enums are stored by NAME (Room's default). Never rename a constant once released.
+
+enum class StationType { PS3, PS4, PS5, XBOX, PC, OTHER }
+
+enum class StationStatus { AVAILABLE, MAINTENANCE }
+
+enum class PaymentMethod { CASH, WALLET, CARD, BANK_TRANSFER, OTHER }
+
+enum class ExpenseCategory { ELECTRICITY, RENT, MAINTENANCE, PURCHASES, SALARIES, OTHER }
+
+enum class SaleStatus { COMPLETED, VOIDED }
+
+enum class Role { OWNER, EMPLOYEE }
+
+/** The single settings row of this installation (id is always 1). All money is in minor units. */
+@Entity(tableName = "shop_settings")
+data class ShopSettings(
+    @PrimaryKey val id: Int = 1,
+    val shopName: String = "",
+
+    /** Blank means "use the app's default symbol". */
+    val currencySymbol: String = "",
+    /** Used by every station that has no rounding of its own. */
+    val roundingPolicy: RoundingPolicy = RoundingPolicy.PER_MINUTE_NEAREST,
+    val minimumChargeMinor: Long = 0L,
+    val logoUri: String? = null,
+    val darkTheme: Boolean = true,
+    val pinHash: String? = null,
+    val pinSalt: String? = null,
+)
+
+@Entity(tableName = "stations", indices = [Index("archived"), Index("number")])
+data class Station(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val number: Int,
+    val name: String,
+    val type: StationType,
+    val hourlyRateMinor: Long,
+    /** Null means "use the shop default". */
+    val roundingPolicy: RoundingPolicy? = null,
+    /** Null means "use the shop default". */
+    val minimumChargeMinor: Long? = null,
+    val status: StationStatus = StationStatus.AVAILABLE,
+    /** Archived stations are hidden but keep all their history. Never deleted. */
+    val archived: Boolean = false,
+    /**
+     * The one open (running or paused) session on this station, or null. Set with a
+     * compare-and-set UPDATE, which is what makes two simultaneous sessions impossible.
+     */
+    val activeSessionId: Long? = null,
+    val createdAtWall: Long,
+)
+
+
+@Entity(
+    tableName = "sessions",
+    foreignKeys = [
+        ForeignKey(
+            entity = Station::class,
+            parentColumns = ["id"],
+            childColumns = ["stationId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+    ],
+    indices = [Index("stationId"), Index("status"), Index("endedAtWall")],
+)
+data class Session(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val stationId: Long,
+    val customerName: String? = null,
+    val status: SessionStatus,
+    // Pricing frozen at start: later edits to the station never touch this session.
+    val hourlyRateMinor: Long,
+    val roundingPolicy: RoundingPolicy,
+    val minimumChargeMinor: Long,
+    // Timer state (see SessionClockState). Nothing here ticks; time is recomputed on demand.
+    val startedAtWall: Long,
+    val accumulatedMillis: Long,
+    val runningSinceWall: Long? = null,
+    val runningSinceElapsed: Long? = null,
+    val runningSinceBootId: Long? = null,
+    val endedAtWall: Long? = null,
+    // Filled in when the session is finished.
+    val playChargeMinor: Long? = null,
+    val discountMinor: Long = 0L,
+
+    val totalMinor: Long? = null,
+    val note: String? = null,
+)
+
+fun Session.clockState(): SessionClockState = SessionClockState(
+    status = status,
+    startedAtWallMillis = startedAtWall,
+    accumulatedMillis = accumulatedMillis,
+    runningSince = if (runningSinceWall != null && runningSinceElapsed != null && runningSinceBootId != null) {
+        ClockMark(runningSinceWall, runningSinceElapsed, runningSinceBootId)
+    } else {
+        null
+    },
+    endedAtWallMillis = endedAtWall,
+)
+
+fun Session.withClock(state: SessionClockState): Session = copy(
+    status = state.status,
+    startedAtWall = state.startedAtWallMillis,
+    accumulatedMillis = state.accumulatedMillis,
+    runningSinceWall = state.runningSince?.wallMillis,
+    runningSinceElapsed = state.runningSince?.elapsedMillis,
+    runningSinceBootId = state.runningSince?.bootId,
+    endedAtWall = state.endedAtWallMillis,
+)
+
+val Session.pricing: PricingConfig
+    get() = PricingConfig(Money(hourlyRateMinor), roundingPolicy, Money(minimumChargeMinor))
+
+/** History of pauses, for reference and audit. Billing uses only the session's timer state. */
+@Entity(
+    tableName = "session_pauses",
+
+    foreignKeys = [
+        ForeignKey(
+            entity = Session::class,
+            parentColumns = ["id"],
+            childColumns = ["sessionId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+    ],
+    indices = [Index("sessionId")],
+)
+data class SessionPause(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sessionId: Long,
+    val pausedAtWall: Long,
+    val resumedAtWall: Long? = null,
+)
+
+@Entity(tableName = "products", indices = [Index("active"), Index("category")])
+data class Product(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val category: String,
+    val priceMinor: Long,
+    val costMinor: Long? = null,
+    val stockQty: Int = 0,
+    val lowStockThreshold: Int = 0,
+    /** When false the product can always be sold and stock is not tracked. */
+    val trackStock: Boolean = true,
+    /** Inactive products are hidden from selling but keep all their history. */
+    val active: Boolean = true,
+)
+
+
+@Entity(
+    tableName = "session_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = Session::class,
+            parentColumns = ["id"],
+            childColumns = ["sessionId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+        ForeignKey(
+            entity = Product::class,
+            parentColumns = ["id"],
+            childColumns = ["productId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+    ],
+    indices = [Index("sessionId"), Index("productId")],
+)
+data class SessionItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sessionId: Long,
+    val productId: Long,
+    /** Name, price and cost as they were at the time of sale. */
+    val productName: String,
+    val unitPriceMinor: Long,
+    val unitCostMinor: Long? = null,
+    val quantity: Int,
+    val addedAtWall: Long,
+    /** Set when the line is cancelled/returned. Voided lines are ignored in totals. */
+    val voidedAtWall: Long? = null,
+)
+
+
+@Entity(tableName = "sales", indices = [Index("createdAtWall")])
+data class Sale(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val createdAtWall: Long,
+    val customerName: String? = null,
+    val status: SaleStatus = SaleStatus.COMPLETED,
+    val discountMinor: Long = 0L,
+    val totalMinor: Long,
+    val note: String? = null,
+    val voidedAtWall: Long? = null,
+)
+
+@Entity(
+    tableName = "sale_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = Sale::class,
+            parentColumns = ["id"],
+            childColumns = ["saleId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+        ForeignKey(
+            entity = Product::class,
+            parentColumns = ["id"],
+            childColumns = ["productId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+    ],
+    indices = [Index("saleId"), Index("productId")],
+)
+data class SaleItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+
+    val saleId: Long,
+    val productId: Long,
+    val productName: String,
+    val unitPriceMinor: Long,
+    val unitCostMinor: Long? = null,
+    val quantity: Int,
+)
+
+/**
+ * One payment against exactly one session OR one sale. The unique [idempotencyKey] makes a repeated
+ * tap or retry record the payment only once. Payments are never edited: a wrong one is voided
+ * ([voidedAtWall]) and a new one is entered, and both appear in the audit log.
+ */
+@Entity(
+    tableName = "payments",
+    foreignKeys = [
+        ForeignKey(
+            entity = Session::class,
+            parentColumns = ["id"],
+            childColumns = ["sessionId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+        ForeignKey(
+            entity = Sale::class,
+            parentColumns = ["id"],
+            childColumns = ["saleId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+    ],
+    indices = [
+        Index("sessionId"),
+        Index("saleId"),
+
+        Index("paidAtWall"),
+        Index(value = ["idempotencyKey"], unique = true),
+    ],
+)
+data class Payment(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val sessionId: Long? = null,
+    val saleId: Long? = null,
+    val amountMinor: Long,
+    val method: PaymentMethod,
+    val paidAtWall: Long,
+    val reference: String? = null,
+    val idempotencyKey: String,
+    val operatorId: Long? = null,
+    val voidedAtWall: Long? = null,
+)
+
+@Entity(tableName = "expenses", indices = [Index("spentAtWall")])
+data class Expense(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val category: ExpenseCategory,
+    val amountMinor: Long,
+    val note: String? = null,
+    val spentAtWall: Long,
+    val operatorId: Long? = null,
+    val voidedAtWall: Long? = null,
+)
+
+/** A saved end-of-day report. Closings are never edited; corrections are separate audited entries. */
+@Entity(tableName = "daily_closings", indices = [Index(value = ["businessDate"], unique = true)])
+data class DailyClosing(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+
+    /** ISO date, e.g. 2026-12-07. */
+    val businessDate: String,
+    val closedAtWall: Long,
+    val playRevenueMinor: Long,
+    val itemsRevenueMinor: Long,
+    val totalSalesMinor: Long,
+    val collectedMinor: Long,
+    val collectedCashMinor: Long,
+    val expensesMinor: Long,
+    val outstandingMinor: Long,
+    val sessionsCount: Int,
+    val expectedCashMinor: Long,
+    val actualCashMinor: Long,
+    val differenceMinor: Long,
+    val note: String? = null,
+    val operatorId: Long? = null,
+)
+
+@Entity(tableName = "operators")
+data class Operator(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val role: Role,
+    val pinHash: String? = null,
+    val pinSalt: String? = null,
+    val active: Boolean = true,
+)
+
+@Entity(tableName = "audit_events", indices = [Index("atWall"), Index("action")])
+data class AuditEvent(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val atWall: Long,
+
+    val operatorId: Long? = null,
+    val action: String,
+    val entityType: String,
+    val entityId: Long? = null,
+    val detail: String? = null,
+)
