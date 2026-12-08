@@ -4,9 +4,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -14,11 +18,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.KeyboardOptions
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.data.db.PaymentMethod
@@ -30,28 +34,93 @@ import com.deeper.gamedesk.ui.home.StationCard
 import com.deeper.gamedesk.ui.theme.Spacing
 import java.util.UUID
 
+private const val MAX_CUSTOM_MINUTES = 1_440 // one day
 
+/**
+ * Starts a session. The duration is either "open" (no limit), one of the quick choices, or a
+ * number of minutes typed by the owner. The automatic stop only applies to a planned duration.
+ */
 @Composable
 fun StartSessionDialog(
     stationName: String,
-    onConfirm: (customerName: String) -> Unit,
+    onConfirm: (customerName: String, plannedMinutes: Int?, autoStop: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
+    var chosenMinutes by remember { mutableStateOf<Int?>(null) }
+    var customText by remember { mutableStateOf("") }
+    var autoStop by remember { mutableStateOf(false) }
+
+    val custom = customText.trim().toIntOrNull()
+    val customValid = customText.isBlank() || (custom != null && custom in 1..MAX_CUSTOM_MINUTES)
+    val plannedMinutes: Int? = if (customText.isBlank()) chosenMinutes else custom
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.dialog_start_title, stationName)) },
         text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text(stringResource(R.string.field_customer_name)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Spacing.md),
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text(stringResource(R.string.field_customer_name)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(stringResource(R.string.field_duration), style = MaterialTheme.typography.labelLarge)
+                ChoiceRow(
+                    options = listOf<Int?>(null, 30, 60, 90, 120),
+                    // While a custom number is typed, no quick choice is highlighted.
+                    selected = if (customText.isBlank()) chosenMinutes else -1,
+                    label = { minutes ->
+                        when (minutes) {
+                            null -> stringResource(R.string.duration_open)
+                            30 -> stringResource(R.string.duration_30)
+                            60 -> stringResource(R.string.duration_60)
+                            90 -> stringResource(R.string.duration_90)
+                            120 -> stringResource(R.string.duration_120)
+                            else -> minutes.toString()
+                        }
+                    },
+                    onSelect = {
+                        chosenMinutes = it
+                        customText = ""
+                    },
+                )
+                OutlinedTextField(
+                    value = customText,
+                    onValueChange = { customText = it },
+                    label = { Text(stringResource(R.string.field_custom_minutes)) },
+                    isError = !customValid,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.field_auto_stop),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = autoStop && plannedMinutes != null,
+                        onCheckedChange = { autoStop = it },
+                        enabled = plannedMinutes != null,
+                    )
+                }
+            }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name) }) { Text(stringResource(R.string.action_start)) }
+            TextButton(
+                enabled = customValid,
+                onClick = { onConfirm(name, plannedMinutes, autoStop && plannedMinutes != null) },
+            ) { Text(stringResource(R.string.action_start)) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
@@ -63,7 +132,6 @@ fun StartSessionDialog(
 private fun SummaryLine(label: String, value: String, bold: Boolean = false) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
-
         Text(value, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal)
     }
 }
@@ -96,7 +164,6 @@ fun FinishSessionDialog(
                     value = discountText,
                     onValueChange = { discountText = it },
                     label = { Text(stringResource(R.string.field_discount)) },
-
                     isError = !discountValid,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -129,7 +196,6 @@ fun PaymentDialog(
     onConfirm: (amount: Money, method: PaymentMethod, reference: String, idempotencyKey: String) -> Unit,
     onLater: () -> Unit,
 ) {
-
     val key = remember { UUID.randomUUID().toString() }
     var amountText by remember { mutableStateOf(Formatting.money(finished.total).replace(",", "")) }
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
@@ -162,7 +228,6 @@ fun PaymentDialog(
                     onSelect = { method = it },
                 )
                 OutlinedTextField(
-
                     value = reference,
                     onValueChange = { reference = it },
                     label = { Text(stringResource(R.string.field_reference)) },

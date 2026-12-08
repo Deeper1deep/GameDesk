@@ -1,5 +1,10 @@
 package com.deeper.gamedesk.ui.home
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,15 +32,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.data.repo.FinishedSession
-
+import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.GDButtonStyle
 import com.deeper.gamedesk.ui.common.GDCard
-import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.StatTile
 import com.deeper.gamedesk.ui.common.StatusPill
 import com.deeper.gamedesk.ui.common.appViewModel
@@ -44,6 +50,8 @@ import com.deeper.gamedesk.ui.session.PaymentDialog
 import com.deeper.gamedesk.ui.session.StartSessionDialog
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
 import com.deeper.gamedesk.ui.theme.Spacing
+
+private const val WARNING_MILLIS = 5 * 60_000L
 
 @Composable
 fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
@@ -58,12 +66,32 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
     var finishForStationId by remember { mutableStateOf<Long?>(null) }
     var paymentFor by remember { mutableStateOf<FinishedSession?>(null) }
 
+    // Notifications are only needed for the "time is up" alert, so they are requested once, the
+    // first time a session with a planned duration is started. Refusing never blocks the session.
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    var askedForNotifications by rememberSaveable { mutableStateOf(false) }
+    fun askForNotificationsOnce() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedForNotifications &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            askedForNotifications = true
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // While this screen is visible, apply the automatic stop the moment a planned time is over.
+    // (When the app is closed the system alarm does it.) Repeating it is harmless.
+    val dueSessionIds = state.cards.filter { it.autoStopDue }.mapNotNull { it.session?.id }
+    LaunchedEffect(dueSessionIds) {
+        dueSessionIds.forEach { viewModel.autoStop(it) }
+    }
+
     val symbol = state.currencySymbol.ifBlank { stringResource(R.string.default_currency_symbol) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-
             contentPadding = PaddingValues(Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
@@ -96,9 +124,9 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
     if (startCard != null) {
         StartSessionDialog(
             stationName = startCard.station.name,
-
-            onConfirm = { name ->
-                viewModel.startSession(startCard.station.id, name)
+            onConfirm = { name, plannedMinutes, autoStop ->
+                if (plannedMinutes != null) askForNotificationsOnce()
+                viewModel.startSession(startCard.station.id, name, plannedMinutes, autoStop)
                 startForStationId = null
             },
             onDismiss = { startForStationId = null },
@@ -129,7 +157,6 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
             },
             onLater = { paymentFor = null },
         )
-
     }
 }
 
@@ -162,7 +189,6 @@ private fun SummarySection(summary: HomeSummary, symbol: String) {
                 accent = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.weight(1f),
             )
-
             StatTile(
                 label = stringResource(R.string.home_paused),
                 value = summary.paused.toString(),
@@ -186,6 +212,58 @@ private fun SummarySection(summary: HomeSummary, symbol: String) {
     }
 }
 
+/**
+ * The big timer of a station with a session. An open-ended session counts up. A session with a
+ * planned duration counts DOWN, turns amber in the last minutes and red when the time is over,
+ * then shows the overtime with a plus sign. The elapsed time stays visible underneath.
+ */
+@Composable
+private fun TimerBlock(card: StationCard) {
+    val tokens = GameDeskTokens.colors
+    val remaining = card.remainingMillis
+    val timerStyle = MaterialTheme.typography.displaySmall.copy(
+        fontFamily = FontFamily.Monospace,
+        textDirection = TextDirection.Ltr,
+    )
+
+    if (remaining == null) {
+        Text(
+            text = Formatting.duration(card.activeMillis),
+            style = timerStyle,
+            fontWeight = FontWeight.Bold,
+            color = if (card.state == CardState.PAUSED) tokens.warning else MaterialTheme.colorScheme.onSurface,
+        )
+        return
+    }
+
+    val labelRes = when {
+        remaining > 0 -> R.string.label_time_left
+        card.state == CardState.RUNNING && remaining < 0 -> R.string.label_overtime
+        else -> R.string.label_time_up
+    }
+    val color = when {
+        remaining <= 0 -> tokens.danger
+        remaining <= WARNING_MILLIS || card.state == CardState.PAUSED -> tokens.warning
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    Text(
+        text = stringResource(labelRes),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+        text = if (remaining >= 0) Formatting.duration(remaining) else "+" + Formatting.duration(-remaining),
+        style = timerStyle,
+        fontWeight = FontWeight.Bold,
+        color = color,
+    )
+    Text(
+        text = stringResource(R.string.label_elapsed) + ": " + Formatting.duration(card.activeMillis),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
 @Composable
 private fun StationCardView(
     card: StationCard,
@@ -195,7 +273,6 @@ private fun StationCardView(
     onResume: () -> Unit,
     onFinish: () -> Unit,
 ) {
-
     val tokens = GameDeskTokens.colors
     val (stateText, stateColor) = when (card.state) {
         CardState.AVAILABLE -> stringResource(R.string.state_available) to tokens.success
@@ -223,16 +300,7 @@ private fun StationCardView(
 
         val session = card.session
         if (session != null) {
-            Text(
-                text = Formatting.duration(card.activeMillis),
-                style = MaterialTheme.typography.displaySmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                    textDirection = TextDirection.Ltr,
-
-                ),
-                fontWeight = FontWeight.Bold,
-                color = if (card.state == CardState.PAUSED) tokens.warning else MaterialTheme.colorScheme.onSurface,
-            )
+            TimerBlock(card)
             session.customerName?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -261,7 +329,6 @@ private fun StationCardView(
 
         when (card.state) {
             CardState.AVAILABLE -> GDButton(
-
                 text = stringResource(R.string.action_start),
                 onClick = onStart,
                 modifier = Modifier.fillMaxWidth(),
@@ -294,7 +361,6 @@ private fun StationCardView(
                 )
             }
             CardState.MAINTENANCE -> Text(
-
                 text = stringResource(R.string.station_in_maintenance),
                 color = tokens.danger,
                 style = MaterialTheme.typography.bodyMedium,

@@ -6,6 +6,7 @@ import com.deeper.gamedesk.R
 import com.deeper.gamedesk.billing.BillingEngine
 import com.deeper.gamedesk.billing.BusinessDay
 import com.deeper.gamedesk.billing.Money
+import com.deeper.gamedesk.billing.PlannedTime
 import com.deeper.gamedesk.billing.SessionClock
 import com.deeper.gamedesk.billing.SessionStatus
 import com.deeper.gamedesk.data.AppContainer
@@ -30,7 +31,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
-
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -45,6 +45,12 @@ data class StationCard(
     val state: CardState,
     val activeMillis: Long,
     val playChargeMinor: Long,
+    /** Planned duration of the session, or null for an open-ended one. */
+    val plannedMillis: Long? = null,
+    /** Time left of the plan; zero or negative once it is over. Null for open-ended sessions. */
+    val remainingMillis: Long? = null,
+    /** True when the automatic stop is armed and the planned time has been reached. */
+    val autoStopDue: Boolean = false,
 )
 
 data class HomeSummary(
@@ -63,7 +69,6 @@ data class HomeUiState(
     /** Raw symbol from settings; blank means the screen should use its default. */
     val currencySymbol: String = "",
 )
-
 
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
@@ -96,7 +101,6 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
 
     val state: StateFlow<HomeUiState> = combine(
         container.stations.observeActive(),
-
         container.sessions.observeOpen(),
         container.settings.observe(),
         todayMoney,
@@ -117,19 +121,23 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             val session = station.activeSessionId?.let { openById[it] }
             if (session != null) {
                 val active = SessionClock.activeMillis(session.clockState(), container.time)
+                val planned = session.plannedMillis
                 StationCard(
                     station = station,
                     session = session,
                     state = if (session.status == SessionStatus.PAUSED) CardState.PAUSED else CardState.RUNNING,
                     activeMillis = active,
                     playChargeMinor = BillingEngine.sessionCharge(active, session.pricing).minor,
+                    plannedMillis = planned,
+                    remainingMillis = planned?.let { PlannedTime.remainingMillis(it, active) },
+                    autoStopDue = session.status == SessionStatus.RUNNING &&
+                        PlannedTime.autoStopDue(planned, session.autoStop, active),
                 )
             } else {
                 StationCard(
                     station = station,
                     session = null,
                     state = if (station.status == StationStatus.MAINTENANCE) CardState.MAINTENANCE else CardState.AVAILABLE,
-
                     activeMillis = 0L,
                     playChargeMinor = 0L,
                 )
@@ -162,7 +170,6 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             try {
                 block()
-
             } finally {
                 busy = false
             }
@@ -173,13 +180,23 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         if (outcome is Outcome.Fail) messageChannel.send(UiMessage(outcome.reason.messageRes()))
     }
 
-    fun startSession(stationId: Long, customerName: String) = guarded {
-        report(container.sessions.start(stationId, customerName))
+    /** [plannedMinutes] null means an open-ended session. */
+    fun startSession(stationId: Long, customerName: String, plannedMinutes: Int?, autoStop: Boolean) = guarded {
+        val plannedMillis = plannedMinutes?.let { it * MILLIS_PER_MINUTE }
+        report(container.sessions.start(stationId, customerName, plannedMillis, autoStop))
     }
 
     fun pause(sessionId: Long) = guarded { report(container.sessions.pause(sessionId)) }
 
     fun resume(sessionId: Long) = guarded { report(container.sessions.resume(sessionId)) }
+
+    /**
+     * Applies the automatic stop of a session whose planned time is over. Not guarded, because it
+     * is triggered by the screen itself and is safe to repeat: it does nothing if already stopped.
+     */
+    fun autoStop(sessionId: Long) {
+        viewModelScope.launch { container.sessions.autoStopIfDue(sessionId) }
+    }
 
     fun finish(sessionId: Long, discount: Money, onFinished: (FinishedSession) -> Unit) = guarded {
         when (val outcome = container.sessions.finish(sessionId, discount)) {
@@ -195,7 +212,6 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         reference: String,
         idempotencyKey: String,
         onDone: () -> Unit,
-
     ) = guarded {
         when (val outcome = container.payments.paySession(sessionId, amount, method, reference, idempotencyKey)) {
             is Outcome.Ok -> {
@@ -204,5 +220,9 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             }
             is Outcome.Fail -> report(outcome)
         }
+    }
+
+    private companion object {
+        const val MILLIS_PER_MINUTE = 60_000L
     }
 }

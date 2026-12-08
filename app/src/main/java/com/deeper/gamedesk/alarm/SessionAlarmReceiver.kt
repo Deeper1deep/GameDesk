@@ -27,12 +27,22 @@ class SessionAlarmReceiver : BroadcastReceiver() {
             try {
                 val session = container.sessions.get(sessionId) ?: return@launch
                 val planned = session.plannedMillis ?: return@launch
-                // An old alarm for a session that was paused, finished or changed: ignore it.
-                if (session.status != SessionStatus.RUNNING) return@launch
-                val active = SessionClock.activeMillis(session.clockState(), container.time)
-                if (active < planned - TOLERANCE_MILLIS) return@launch
 
-                val stopped = (container.sessions.autoStopIfDue(sessionId) as? Outcome.Ok)?.value == true
+                // Two valid cases: still running at the planned end, or the open screen already
+                // stopped it a moment ago (paused with exactly the planned time). Anything else is
+                // an old alarm for a session that was paused early, finished or changed: ignore it.
+                val running = session.status == SessionStatus.RUNNING
+                val stoppedAtEnd = session.status == SessionStatus.PAUSED &&
+                    session.accumulatedMillis >= planned - TOLERANCE_MILLIS
+                if (!running && !stoppedAtEnd) return@launch
+
+                if (running) {
+                    val active = SessionClock.activeMillis(session.clockState(), container.time)
+                    if (active < planned - TOLERANCE_MILLIS) return@launch
+                }
+
+                val stopped = stoppedAtEnd ||
+                    (container.sessions.autoStopIfDue(sessionId) as? Outcome.Ok)?.value == true
                 SessionNotifications.postTimeUp(appContext, sessionId, stationName, stopped)
             } finally {
                 pending.finish()
