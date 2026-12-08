@@ -1,5 +1,6 @@
 package com.deeper.gamedesk.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -30,7 +31,6 @@ enum class Role { OWNER, EMPLOYEE }
 data class ShopSettings(
     @PrimaryKey val id: Int = 1,
     val shopName: String = "",
-
     /** Blank means "use the app's default symbol". */
     val currencySymbol: String = "",
     /** Used by every station that has no rounding of its own. */
@@ -64,7 +64,6 @@ data class Station(
     val createdAtWall: Long,
 )
 
-
 @Entity(
     tableName = "sessions",
     foreignKeys = [
@@ -86,6 +85,10 @@ data class Session(
     val hourlyRateMinor: Long,
     val roundingPolicy: RoundingPolicy,
     val minimumChargeMinor: Long,
+    /** Planned duration (countdown). Null means an open-ended session. */
+    val plannedMillis: Long? = null,
+    /** When true the timer stops by itself at the planned end. One-shot: cleared once it fires. */
+    @ColumnInfo(defaultValue = "0") val autoStop: Boolean = false,
     // Timer state (see SessionClockState). Nothing here ticks; time is recomputed on demand.
     val startedAtWall: Long,
     val accumulatedMillis: Long,
@@ -96,7 +99,6 @@ data class Session(
     // Filled in when the session is finished.
     val playChargeMinor: Long? = null,
     val discountMinor: Long = 0L,
-
     val totalMinor: Long? = null,
     val note: String? = null,
 )
@@ -129,7 +131,6 @@ val Session.pricing: PricingConfig
 /** History of pauses, for reference and audit. Billing uses only the session's timer state. */
 @Entity(
     tableName = "session_pauses",
-
     foreignKeys = [
         ForeignKey(
             entity = Session::class,
@@ -161,7 +162,6 @@ data class Product(
     /** Inactive products are hidden from selling but keep all their history. */
     val active: Boolean = true,
 )
-
 
 @Entity(
     tableName = "session_items",
@@ -195,7 +195,6 @@ data class SessionItem(
     val voidedAtWall: Long? = null,
 )
 
-
 @Entity(tableName = "sales", indices = [Index("createdAtWall")])
 data class Sale(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -228,7 +227,6 @@ data class Sale(
 )
 data class SaleItem(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-
     val saleId: Long,
     val productId: Long,
     val productName: String,
@@ -261,7 +259,6 @@ data class SaleItem(
     indices = [
         Index("sessionId"),
         Index("saleId"),
-
         Index("paidAtWall"),
         Index(value = ["idempotencyKey"], unique = true),
     ],
@@ -294,7 +291,6 @@ data class Expense(
 @Entity(tableName = "daily_closings", indices = [Index(value = ["businessDate"], unique = true)])
 data class DailyClosing(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-
     /** ISO date, e.g. 2026-12-07. */
     val businessDate: String,
     val closedAtWall: Long,
@@ -327,7 +323,6 @@ data class Operator(
 data class AuditEvent(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val atWall: Long,
-
     val operatorId: Long? = null,
     val action: String,
     val entityType: String,

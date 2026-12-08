@@ -9,6 +9,7 @@ object AuditAction {
     const val STATION_ARCHIVED = "STATION_ARCHIVED"
     const val PRICING_CHANGED = "PRICING_CHANGED"
     const val SESSION_FINISHED = "SESSION_FINISHED"
+    const val SESSION_AUTO_STOPPED = "SESSION_AUTO_STOPPED"
     const val DISCOUNT_APPLIED = "DISCOUNT_APPLIED"
     const val PAYMENT_ADDED = "PAYMENT_ADDED"
 }
@@ -30,7 +31,6 @@ class AuditLogger(private val dao: AuditDao, private val time: TimeSource) {
                 entityType = entityType,
                 entityId = entityId,
                 detail = detail,
-
             ),
         )
     }

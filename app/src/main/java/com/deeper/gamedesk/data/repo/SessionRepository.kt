@@ -3,6 +3,7 @@ package com.deeper.gamedesk.data.repo
 import androidx.room.withTransaction
 import com.deeper.gamedesk.billing.BillingEngine
 import com.deeper.gamedesk.billing.Money
+import com.deeper.gamedesk.billing.PlannedTime
 import com.deeper.gamedesk.billing.SessionClock
 import com.deeper.gamedesk.billing.SessionStatus
 import com.deeper.gamedesk.billing.TimeSource
@@ -30,7 +31,6 @@ class SessionRepository(
     private val db: GameDeskDatabase,
     private val time: TimeSource,
     private val audit: AuditLogger,
-
 ) {
     private val stations = db.stationDao()
     private val sessions = db.sessionDao()
@@ -48,11 +48,19 @@ class SessionRepository(
     suspend fun get(sessionId: Long): Session? = sessions.get(sessionId)
 
     /**
-     * Starts a session. The station is claimed with a compare-and-set UPDATE inside the same
-     * transaction as the insert, so two taps (or two threads) can never open two sessions on one
-     * station; the loser is rolled back completely.
+     * Starts a session, optionally with a planned duration ([plannedMillis]) shown as a countdown.
+     * With [autoStop] the timer stops by itself at the planned end (see [autoStopIfDue]).
+     * The station is claimed with a compare-and-set UPDATE inside the same transaction as the
+     * insert, so two taps (or two threads) can never open two sessions on one station; the loser
+     * is rolled back completely.
      */
-    suspend fun start(stationId: Long, customerName: String?): Outcome<Long> {
+    suspend fun start(
+        stationId: Long,
+        customerName: String?,
+        plannedMillis: Long? = null,
+        autoStop: Boolean = false,
+    ): Outcome<Long> {
+        if (plannedMillis != null && plannedMillis <= 0) return Outcome.Fail(FailReason.INVALID_INPUT)
         return try {
             db.withTransaction<Outcome<Long>> {
                 val station = stations.get(stationId)
@@ -63,7 +71,6 @@ class SessionRepository(
                 if (station.activeSessionId != null) {
                     return@withTransaction Outcome.Fail(FailReason.STATION_BUSY)
                 }
-
                 val defaults = settings.get() ?: ShopSettings()
                 val clock = SessionClock.start(time)
                 val sessionId = sessions.insert(
@@ -75,6 +82,8 @@ class SessionRepository(
                         hourlyRateMinor = station.hourlyRateMinor,
                         roundingPolicy = station.roundingPolicy ?: defaults.roundingPolicy,
                         minimumChargeMinor = station.minimumChargeMinor ?: defaults.minimumChargeMinor,
+                        plannedMillis = plannedMillis,
+                        autoStop = autoStop && plannedMillis != null,
                         startedAtWall = clock.startedAtWallMillis,
                         accumulatedMillis = clock.accumulatedMillis,
                     ).withClock(clock),
@@ -96,8 +105,36 @@ class SessionRepository(
         val next = SessionClock.pause(session.clockState(), time)
         sessions.update(session.withClock(next))
         sessions.insertPause(SessionPause(sessionId = session.id, pausedAtWall = time.wallMillis()))
-
         Outcome.Ok(Unit)
+    }
+
+    /**
+     * Stops the timer of a running session whose planned time is over and whose automatic stop is
+     * armed. The session is paused with its play time capped at exactly the planned duration, even
+     * if this is only noticed much later. It then waits to be finished and paid as usual.
+     * Returns Ok(true) if it stopped the session, Ok(false) if there was nothing to do. Safe to
+     * call any number of times from the screen, the alarm or a retry.
+     */
+    suspend fun autoStopIfDue(sessionId: Long): Outcome<Boolean> = db.withTransaction<Outcome<Boolean>> {
+        val session = sessions.get(sessionId)
+            ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
+        val planned = session.plannedMillis
+        if (session.status != SessionStatus.RUNNING || planned == null || !session.autoStop) {
+            return@withTransaction Outcome.Ok(false)
+        }
+        val state = session.clockState()
+        val active = SessionClock.activeMillis(state, time)
+        if (!PlannedTime.autoStopDue(planned, session.autoStop, active)) {
+            return@withTransaction Outcome.Ok(false)
+        }
+        val next = PlannedTime.pauseAtPlannedEnd(state, time, planned)
+        // One-shot: if the owner resumes on purpose, the extra time is billed and not stopped again.
+        sessions.update(session.withClock(next).copy(autoStop = false))
+        sessions.insertPause(
+            SessionPause(sessionId = session.id, pausedAtWall = time.wallMillis() - (active - planned)),
+        )
+        audit.log(AuditAction.SESSION_AUTO_STOPPED, "session", session.id, "planned=$planned")
+        Outcome.Ok(true)
     }
 
     suspend fun resume(sessionId: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
@@ -129,7 +166,6 @@ class SessionRepository(
             if (discount.isNegative || discount > playCharge + itemsTotal) {
                 return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
             }
-
             val invoice = BillingEngine.buildInvoice(playCharge, itemsTotal, discount)
 
             sessions.closeOpenPause(session.id, time.wallMillis())
@@ -162,5 +198,4 @@ class SessionRepository(
                 ),
             )
         }
-
 }

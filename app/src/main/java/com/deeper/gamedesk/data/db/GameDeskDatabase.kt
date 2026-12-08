@@ -4,6 +4,16 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+/** v2: sessions can have a planned duration (countdown) and an automatic stop. */
+val MIGRATION_1_2: Migration = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE sessions ADD COLUMN plannedMillis INTEGER")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN autoStop INTEGER NOT NULL DEFAULT 0")
+    }
+}
 
 @Database(
     entities = [
@@ -21,7 +31,7 @@ import androidx.room.RoomDatabase
         Operator::class,
         AuditEvent::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 abstract class GameDeskDatabase : RoomDatabase() {
@@ -30,14 +40,15 @@ abstract class GameDeskDatabase : RoomDatabase() {
     abstract fun sessionDao(): SessionDao
     abstract fun sessionItemDao(): SessionItemDao
     abstract fun paymentDao(): PaymentDao
-
     abstract fun auditDao(): AuditDao
 
     companion object {
         const val FILE_NAME = "gamedesk.db"
 
-        // No destructive fallback: a schema change must ship with a real, tested migration.
+        // No destructive fallback: a schema change must ship with a real migration.
         fun create(context: Context): GameDeskDatabase =
-            Room.databaseBuilder(context.applicationContext, GameDeskDatabase::class.java, FILE_NAME).build()
+            Room.databaseBuilder(context.applicationContext, GameDeskDatabase::class.java, FILE_NAME)
+                .addMigrations(MIGRATION_1_2)
+                .build()
     }
 }

@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- No permissions: the app works fully offline and stores everything locally. -->
+    <!-- The app works fully offline. These two only serve the "time is up" alert of timed sessions:
+         notifications (Android 13+) and exact alarms so the alert is on time. Both are optional:
+         without them the countdown on the screen still works. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
         android:name=".GameDeskApp"
@@ -19,6 +23,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".alarm.SessionAlarmReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

@@ -1,6 +1,9 @@
 package com.deeper.gamedesk.data
 
 import android.content.Context
+import com.deeper.gamedesk.alarm.SessionAlarmCoordinator
+import com.deeper.gamedesk.alarm.SessionAlarmScheduler
+import com.deeper.gamedesk.alarm.SessionNotifications
 import com.deeper.gamedesk.billing.TimeSource
 import com.deeper.gamedesk.data.db.GameDeskDatabase
 import com.deeper.gamedesk.data.repo.AuditLogger
@@ -8,9 +11,15 @@ import com.deeper.gamedesk.data.repo.PaymentRepository
 import com.deeper.gamedesk.data.repo.SessionRepository
 import com.deeper.gamedesk.data.repo.SettingsRepository
 import com.deeper.gamedesk.data.repo.StationRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /** Wires the app together by hand: one database, one clock, one instance of each repository. */
 class AppContainer(context: Context) {
+    private val appContext = context.applicationContext
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
     val time: TimeSource = SystemTimeSource(context)
     val database: GameDeskDatabase = GameDeskDatabase.create(context)
     private val audit = AuditLogger(database.auditDao(), time)
@@ -19,4 +28,16 @@ class AppContainer(context: Context) {
     val stations = StationRepository(database, time, audit)
     val sessions = SessionRepository(database, time, audit)
     val payments = PaymentRepository(database, time, audit)
+
+    /** Starts the work that must run while the app process is alive (time-up alarms). */
+    fun start() {
+        SessionNotifications.createChannel(appContext)
+        SessionAlarmCoordinator(
+            scope = appScope,
+            sessions = sessions,
+            stations = stations,
+            scheduler = SessionAlarmScheduler(appContext, time),
+            time = time,
+        ).start()
+    }
 }
