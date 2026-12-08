@@ -17,4 +17,5 @@ enum class FailReason {
     INVALID_STATE,
     OVERPAYMENT,
     INSUFFICIENT_STOCK,
+    ALREADY_CLOSED,
 }

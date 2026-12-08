@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Errors of reports and closing -->
+    <string name="err_already_closed">هذا اليوم مُقفل بالفعل ولا يمكن تعديل إقفاله</string>
+</resources>

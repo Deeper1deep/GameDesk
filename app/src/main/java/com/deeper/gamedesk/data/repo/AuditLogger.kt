@@ -20,6 +20,7 @@ object AuditAction {
     const val EXPENSE_ADDED = "EXPENSE_ADDED"
     const val EXPENSE_EDITED = "EXPENSE_EDITED"
     const val EXPENSE_VOIDED = "EXPENSE_VOIDED"
+    const val DAY_CLOSED = "DAY_CLOSED"
 }
 
 /** Writes the audit log. Call it inside the same transaction as the change it records. */
