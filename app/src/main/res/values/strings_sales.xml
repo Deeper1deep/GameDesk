@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Errors of products, stock and sales -->
+    <string name="err_duplicate_name">يوجد منتج بنفس الاسم</string>
+    <string name="err_insufficient_stock">الكمية المطلوبة أكبر من المخزون المتاح</string>
+</resources>

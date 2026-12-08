@@ -41,6 +41,9 @@ abstract class GameDeskDatabase : RoomDatabase() {
     abstract fun sessionItemDao(): SessionItemDao
     abstract fun paymentDao(): PaymentDao
     abstract fun auditDao(): AuditDao
+    abstract fun productDao(): ProductDao
+    abstract fun saleDao(): SaleDao
+    abstract fun expenseDao(): ExpenseDao
 
     companion object {
         const val FILE_NAME = "gamedesk.db"

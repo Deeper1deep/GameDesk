@@ -7,7 +7,10 @@ import com.deeper.gamedesk.alarm.SessionNotifications
 import com.deeper.gamedesk.billing.TimeSource
 import com.deeper.gamedesk.data.db.GameDeskDatabase
 import com.deeper.gamedesk.data.repo.AuditLogger
+import com.deeper.gamedesk.data.repo.ExpenseRepository
 import com.deeper.gamedesk.data.repo.PaymentRepository
+import com.deeper.gamedesk.data.repo.ProductRepository
+import com.deeper.gamedesk.data.repo.SalesRepository
 import com.deeper.gamedesk.data.repo.SessionRepository
 import com.deeper.gamedesk.data.repo.SettingsRepository
 import com.deeper.gamedesk.data.repo.StationRepository
@@ -28,6 +31,9 @@ class AppContainer(context: Context) {
     val stations = StationRepository(database, time, audit)
     val sessions = SessionRepository(database, time, audit)
     val payments = PaymentRepository(database, time, audit)
+    val products = ProductRepository(database, audit)
+    val sales = SalesRepository(database, time, audit)
+    val expenses = ExpenseRepository(database, time, audit)
 
     /** Starts the work that must run while the app process is alive (time-up alarms). */
     fun start() {

@@ -10,9 +10,11 @@ sealed interface Outcome<out T> {
 enum class FailReason {
     INVALID_INPUT,
     DUPLICATE_NUMBER,
+    DUPLICATE_NAME,
     STATION_UNAVAILABLE,
     STATION_BUSY,
     NOT_FOUND,
     INVALID_STATE,
     OVERPAYMENT,
+    INSUFFICIENT_STOCK,
 }

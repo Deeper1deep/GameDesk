@@ -12,6 +12,14 @@ object AuditAction {
     const val SESSION_AUTO_STOPPED = "SESSION_AUTO_STOPPED"
     const val DISCOUNT_APPLIED = "DISCOUNT_APPLIED"
     const val PAYMENT_ADDED = "PAYMENT_ADDED"
+    const val PRODUCT_ADDED = "PRODUCT_ADDED"
+    const val PRODUCT_PRICE_CHANGED = "PRODUCT_PRICE_CHANGED"
+    const val STOCK_ADJUSTED = "STOCK_ADJUSTED"
+    const val SESSION_ITEM_VOIDED = "SESSION_ITEM_VOIDED"
+    const val SALE_VOIDED = "SALE_VOIDED"
+    const val EXPENSE_ADDED = "EXPENSE_ADDED"
+    const val EXPENSE_EDITED = "EXPENSE_EDITED"
+    const val EXPENSE_VOIDED = "EXPENSE_VOIDED"
 }
 
 /** Writes the audit log. Call it inside the same transaction as the change it records. */

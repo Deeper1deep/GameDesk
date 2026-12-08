@@ -30,7 +30,6 @@ interface StationDao {
     @Insert
     suspend fun insert(station: Station): Long
 
-
     @Update
     suspend fun update(station: Station)
 
@@ -63,7 +62,6 @@ interface SessionDao {
         "SELECT COALESCE(SUM(totalMinor), 0) FROM sessions " +
             "WHERE status = 'COMPLETED' AND endedAtWall >= :fromWall AND endedAtWall < :toWall",
     )
-
     fun observeRevenueBetween(fromWall: Long, toWall: Long): Flow<Long>
 
     @Insert
@@ -76,13 +74,38 @@ interface SessionDao {
     suspend fun pausesOf(sessionId: Long): List<SessionPause>
 }
 
+/** Total of the active (not voided) product lines of one open session. */
+data class SessionItemsTotal(val sessionId: Long, val totalMinor: Long)
+
 @Dao
 interface SessionItemDao {
+    @Insert
+    suspend fun insert(item: SessionItem): Long
+
+    @Update
+    suspend fun update(item: SessionItem)
+
+    @Query("SELECT * FROM session_items WHERE id = :id")
+    suspend fun get(id: Long): SessionItem?
+
+    @Query("SELECT * FROM session_items WHERE sessionId = :sessionId ORDER BY id")
+    fun observeFor(sessionId: Long): Flow<List<SessionItem>>
+
+    @Query("SELECT * FROM session_items WHERE sessionId = :sessionId ORDER BY id")
+    suspend fun listFor(sessionId: Long): List<SessionItem>
+
     @Query(
         "SELECT COALESCE(SUM(unitPriceMinor * quantity), 0) FROM session_items " +
             "WHERE sessionId = :sessionId AND voidedAtWall IS NULL",
     )
     suspend fun activeTotal(sessionId: Long): Long
+
+    @Query(
+        "SELECT sessionId, COALESCE(SUM(unitPriceMinor * quantity), 0) AS totalMinor FROM session_items " +
+            "WHERE voidedAtWall IS NULL AND sessionId IN (SELECT id FROM sessions WHERE status != 'COMPLETED') " +
+            "GROUP BY sessionId",
+    )
+    fun observeOpenTotals(): Flow<List<SessionItemsTotal>>
 }
 
 @Dao
@@ -91,15 +114,26 @@ interface PaymentDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(payment: Payment): Long
 
+    @Update
+    suspend fun update(payment: Payment)
+
     @Query("SELECT * FROM payments WHERE idempotencyKey = :key LIMIT 1")
     suspend fun findByKey(key: String): Payment?
 
     @Query("SELECT COALESCE(SUM(amountMinor), 0) FROM payments WHERE sessionId = :sessionId AND voidedAtWall IS NULL")
     suspend fun paidForSession(sessionId: Long): Long
 
-
     @Query("SELECT COUNT(*) FROM payments WHERE sessionId = :sessionId AND voidedAtWall IS NULL")
     suspend fun countForSession(sessionId: Long): Int
+
+    @Query("SELECT COALESCE(SUM(amountMinor), 0) FROM payments WHERE saleId = :saleId AND voidedAtWall IS NULL")
+    suspend fun paidForSale(saleId: Long): Long
+
+    @Query("SELECT COUNT(*) FROM payments WHERE saleId = :saleId AND voidedAtWall IS NULL")
+    suspend fun countForSale(saleId: Long): Int
+
+    @Query("SELECT * FROM payments WHERE saleId = :saleId AND voidedAtWall IS NULL")
+    suspend fun activeForSale(saleId: Long): List<Payment>
 
     @Query(
         "SELECT COALESCE(SUM(amountMinor), 0) FROM payments " +
