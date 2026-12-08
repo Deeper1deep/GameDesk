@@ -47,6 +47,7 @@ import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.common.label
 import com.deeper.gamedesk.ui.session.FinishSessionDialog
 import com.deeper.gamedesk.ui.session.PaymentDialog
+import com.deeper.gamedesk.ui.session.SessionItemsDialog
 import com.deeper.gamedesk.ui.session.StartSessionDialog
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
 import com.deeper.gamedesk.ui.theme.Spacing
@@ -56,6 +57,7 @@ private const val WARNING_MILLIS = 5 * 60_000L
 @Composable
 fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val products by viewModel.products.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     LaunchedEffect(viewModel) {
@@ -64,6 +66,7 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
 
     var startForStationId by remember { mutableStateOf<Long?>(null) }
     var finishForStationId by remember { mutableStateOf<Long?>(null) }
+    var itemsForStationId by remember { mutableStateOf<Long?>(null) }
     var paymentFor by remember { mutableStateOf<FinishedSession?>(null) }
 
     // Notifications are only needed for the "time is up" alert, so they are requested once, the
@@ -113,6 +116,7 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
                         onPause = { card.session?.let { viewModel.pause(it.id) } },
                         onResume = { card.session?.let { viewModel.resume(it.id) } },
                         onFinish = { finishForStationId = card.station.id },
+                        onItems = { itemsForStationId = card.station.id },
                     )
                 }
             }
@@ -130,6 +134,23 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
                 startForStationId = null
             },
             onDismiss = { startForStationId = null },
+        )
+    }
+
+    // Products of a session: the lists stay live, so stock and the bill update as items are added.
+    val itemsCard = state.cards.firstOrNull { it.station.id == itemsForStationId }
+    val itemsSession = itemsCard?.session
+    if (itemsCard != null && itemsSession != null) {
+        val sessionItems by remember(itemsSession.id) { viewModel.itemsOf(itemsSession.id) }
+            .collectAsStateWithLifecycle(initialValue = emptyList())
+        SessionItemsDialog(
+            stationName = itemsCard.station.name,
+            symbol = symbol,
+            products = products,
+            items = sessionItems,
+            onAdd = { productId -> viewModel.addItem(itemsSession.id, productId) },
+            onRemove = { itemId -> viewModel.voidItem(itemId) },
+            onDismiss = { itemsForStationId = null },
         )
     }
 
@@ -272,6 +293,7 @@ private fun StationCardView(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onFinish: () -> Unit,
+    onItems: () -> Unit,
 ) {
     val tokens = GameDeskTokens.colors
     val (stateText, stateColor) = when (card.state) {
@@ -312,11 +334,28 @@ private fun StationCardView(
                     ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // The running bill: play time plus the products added so far.
                 Text(
-                    text = Formatting.moneyWithSymbol(Money(card.playChargeMinor), symbol),
+                    text = Formatting.moneyWithSymbol(Money(card.playChargeMinor + card.itemsMinor), symbol),
                     fontWeight = FontWeight.Bold,
                 )
             }
+            if (card.itemsMinor > 0) {
+                Text(
+                    text = stringResource(
+                        R.string.label_items_in_card,
+                        Formatting.moneyWithSymbol(Money(card.itemsMinor), symbol),
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            GDButton(
+                text = stringResource(R.string.action_add_products),
+                onClick = onItems,
+                style = GDButtonStyle.SECONDARY,
+                modifier = Modifier.fillMaxWidth(),
+            )
         } else {
             Text(
                 text = stringResource(

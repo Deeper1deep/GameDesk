@@ -137,8 +137,9 @@ private fun SummaryLine(label: String, value: String, bold: Boolean = false) {
 }
 
 /**
- * Shows the live bill (the card keeps updating while the dialog is open) and lets the owner
- * apply an optional discount before ending the session.
+ * Shows the live bill (the card keeps updating while the dialog is open): play time plus the
+ * products on the session, with an optional discount applied to the whole. The final amounts are
+ * recomputed by the database when the session is finished.
  */
 @Composable
 fun FinishSessionDialog(
@@ -150,8 +151,10 @@ fun FinishSessionDialog(
     var discountText by remember { mutableStateOf("") }
     val discount = if (discountText.isBlank()) Money.ZERO else Money.parse(discountText)
     val play = Money(card.playChargeMinor)
-    val discountValid = discount != null && discount <= play
-    val total = if (discountValid && discount != null) play - discount else play
+    val items = Money(card.itemsMinor)
+    val subtotal = play + items
+    val discountValid = discount != null && discount <= subtotal
+    val total = if (discountValid && discount != null) subtotal - discount else subtotal
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -160,6 +163,9 @@ fun FinishSessionDialog(
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
                 SummaryLine(stringResource(R.string.label_duration), Formatting.duration(card.activeMillis))
                 SummaryLine(stringResource(R.string.label_play_charge), Formatting.moneyWithSymbol(play, symbol))
+                if (items.isPositive) {
+                    SummaryLine(stringResource(R.string.label_items_total), Formatting.moneyWithSymbol(items, symbol))
+                }
                 OutlinedTextField(
                     value = discountText,
                     onValueChange = { discountText = it },
@@ -211,6 +217,16 @@ fun PaymentDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
                 SummaryLine(stringResource(R.string.label_duration), Formatting.duration(finished.activeMillis))
+                if (finished.itemsTotal.isPositive) {
+                    SummaryLine(
+                        stringResource(R.string.label_play_charge),
+                        Formatting.moneyWithSymbol(finished.playCharge, symbol),
+                    )
+                    SummaryLine(
+                        stringResource(R.string.label_items_total),
+                        Formatting.moneyWithSymbol(finished.itemsTotal, symbol),
+                    )
+                }
                 SummaryLine(stringResource(R.string.label_total), Formatting.moneyWithSymbol(finished.total, symbol), bold = true)
                 OutlinedTextField(
                     value = amountText,

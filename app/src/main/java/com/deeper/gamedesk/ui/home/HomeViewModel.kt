@@ -11,7 +11,9 @@ import com.deeper.gamedesk.billing.SessionClock
 import com.deeper.gamedesk.billing.SessionStatus
 import com.deeper.gamedesk.data.AppContainer
 import com.deeper.gamedesk.data.db.PaymentMethod
+import com.deeper.gamedesk.data.db.Product
 import com.deeper.gamedesk.data.db.Session
+import com.deeper.gamedesk.data.db.SessionItem
 import com.deeper.gamedesk.data.db.Station
 import com.deeper.gamedesk.data.db.StationStatus
 import com.deeper.gamedesk.data.db.clockState
@@ -45,6 +47,8 @@ data class StationCard(
     val state: CardState,
     val activeMillis: Long,
     val playChargeMinor: Long,
+    /** Products on the session so far (cancelled lines excluded). */
+    val itemsMinor: Long = 0L,
     /** Planned duration of the session, or null for an open-ended one. */
     val plannedMillis: Long? = null,
     /** Time left of the plan; zero or negative once it is over. Null for open-ended sessions. */
@@ -99,19 +103,33 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         ) { revenue, collected -> revenue to collected }
     }
 
+    // Open sessions together with the product total of each (session id -> minor units).
+    private val openSessions: Flow<Pair<List<Session>, Map<Long, Long>>> = combine(
+        container.sessions.observeOpen(),
+        container.sales.observeOpenItemTotals(),
+    ) { open, totals -> open to totals.associate { it.sessionId to it.totalMinor } }
+
     val state: StateFlow<HomeUiState> = combine(
         container.stations.observeActive(),
-        container.sessions.observeOpen(),
+        openSessions,
         container.settings.observe(),
         todayMoney,
         tick,
     ) { stations, open, settings, money, _ ->
-        buildState(stations, open, settings.currencySymbol, money.first, money.second)
+        buildState(stations, open.first, open.second, settings.currencySymbol, money.first, money.second)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+    /** Products that can be sold, for the "add products" picker. */
+    val products: StateFlow<List<Product>> = container.products.observeActive()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Product lines of one session, live. */
+    fun itemsOf(sessionId: Long): Flow<List<SessionItem>> = container.sales.observeSessionItems(sessionId)
 
     private fun buildState(
         stations: List<Station>,
         open: List<Session>,
+        itemTotals: Map<Long, Long>,
         symbol: String,
         revenue: Long,
         collected: Long,
@@ -128,6 +146,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                     state = if (session.status == SessionStatus.PAUSED) CardState.PAUSED else CardState.RUNNING,
                     activeMillis = active,
                     playChargeMinor = BillingEngine.sessionCharge(active, session.pricing).minor,
+                    itemsMinor = itemTotals[session.id] ?: 0L,
                     plannedMillis = planned,
                     remainingMillis = planned?.let { PlannedTime.remainingMillis(it, active) },
                     autoStopDue = session.status == SessionStatus.RUNNING &&
@@ -197,6 +216,14 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     fun autoStop(sessionId: Long) {
         viewModelScope.launch { container.sessions.autoStopIfDue(sessionId) }
     }
+
+    /** Puts one unit of a product on the session's bill (and takes it from stock). */
+    fun addItem(sessionId: Long, productId: Long) = guarded {
+        report(container.sales.addToSession(sessionId, productId, 1))
+    }
+
+    /** Cancels one product line of an open session and returns it to stock. */
+    fun voidItem(itemId: Long) = guarded { report(container.sales.voidSessionItem(itemId)) }
 
     fun finish(sessionId: Long, discount: Money, onFinished: (FinishedSession) -> Unit) = guarded {
         when (val outcome = container.sessions.finish(sessionId, discount)) {

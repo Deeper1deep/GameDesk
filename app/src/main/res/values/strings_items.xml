@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Products on a running session -->
+    <string name="action_add_products">إضافة مشروبات</string>
+    <string name="dialog_items_title">منتجات %1$s</string>
+    <string name="label_items_in_bill">في حساب الجلسة الآن</string>
+    <string name="items_empty">لم تُضف منتجات بعد</string>
+    <string name="label_items_line">%1$s × %2$d</string>
+    <string name="label_items_total">إجمالي المنتجات</string>
+    <string name="label_items_in_card">منها منتجات: %1$s</string>
+    <string name="action_remove_item">إلغاء واحد</string>
+    <string name="label_add_products">إضافة منتج</string>
+    <string name="items_no_products">لا توجد منتجات. أضفها من تبويب المبيعات.</string>
+    <string name="action_add_item">إضافة</string>
+    <string name="label_sold_out">نفد</string>
+    <string name="action_done">تم</string>
+</resources>
