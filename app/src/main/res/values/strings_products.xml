@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sales tab -->
+    <string name="sales_section_products">المنتجات</string>
+    <string name="sales_section_expenses">المصروفات</string>
+
+    <!-- Products -->
+    <string name="products_empty">لا توجد منتجات بعد. اضغط «إضافة منتج» لإضافة أول مشروب.</string>
+    <string name="action_add_product">إضافة منتج</string>
+    <string name="action_adjust_stock">تعديل المخزون</string>
+    <string name="action_hide_product">إخفاء المنتج</string>
+    <string name="action_show_product">إظهار المنتج</string>
+    <string name="dialog_product_add">إضافة منتج</string>
+    <string name="dialog_product_edit">تعديل المنتج</string>
+    <string name="field_product_name">اسم المنتج</string>
+    <string name="field_product_category">التصنيف (مثال: مشروبات)</string>
+    <string name="field_product_price">سعر البيع</string>
+    <string name="field_product_cost">سعر الشراء (اختياري)</string>
+    <string name="field_track_stock">تتبّع المخزون</string>
+    <string name="field_product_stock">الكمية الحالية</string>
+    <string name="field_product_low_stock">تنبيه عند وصول الكمية إلى</string>
+    <string name="label_stock_qty">المتاح: %1$d</string>
+    <string name="label_stock_untracked">بدون تتبّع مخزون</string>
+    <string name="label_low_stock">مخزون منخفض</string>
+    <string name="label_product_inactive">مخفي</string>
+
+    <!-- Stock adjustment -->
+    <string name="dialog_stock_title">تعديل مخزون %1$s</string>
+    <string name="stock_mode_add">إضافة (شراء)</string>
+    <string name="stock_mode_remove">خصم (تالف أو تصحيح)</string>
+    <string name="field_stock_amount">الكمية</string>
+    <string name="field_stock_note">ملاحظة (اختياري)</string>
+    <string name="label_stock_after">بعد التعديل: %1$d</string>
+
+    <!-- Expenses -->
+    <string name="expenses_today_total">مصروفات اليوم</string>
+    <string name="expenses_empty">لا توجد مصروفات اليوم.</string>
+    <string name="action_add_expense">إضافة مصروف</string>
+    <string name="action_void_expense">إلغاء المصروف</string>
+    <string name="dialog_expense_add">إضافة مصروف</string>
+    <string name="dialog_expense_edit">تعديل المصروف</string>
+    <string name="field_expense_category">نوع المصروف</string>
+    <string name="field_expense_amount">المبلغ</string>
+    <string name="field_expense_note">ملاحظة (اختياري)</string>
+    <string name="expense_electricity">كهرباء</string>
+    <string name="expense_rent">إيجار</string>
+    <string name="expense_maintenance">صيانة</string>
+    <string name="expense_purchases">مشتريات</string>
+    <string name="expense_salaries">رواتب</string>
+    <string name="expense_other">أخرى</string>
+</resources>

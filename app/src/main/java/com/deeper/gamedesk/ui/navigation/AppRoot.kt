@@ -28,8 +28,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.ui.home.HomeScreen
+import com.deeper.gamedesk.ui.sales.SalesScreen
 import com.deeper.gamedesk.ui.stations.StationsScreen
-
 
 /** The five top-level destinations, in the order they appear in the bottom bar. */
 enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
@@ -63,7 +63,6 @@ fun AppRoot() {
                             indicatorColor = MaterialTheme.colorScheme.primary,
                             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-
                         ),
                     )
                 }
@@ -78,6 +77,7 @@ fun AppRoot() {
             when (selected) {
                 Tab.HOME -> HomeScreen()
                 Tab.STATIONS -> StationsScreen()
+                Tab.SALES -> SalesScreen()
                 // Real screens replace this placeholder one phase at a time.
                 else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
