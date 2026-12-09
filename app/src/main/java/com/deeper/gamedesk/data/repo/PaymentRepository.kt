@@ -37,6 +37,9 @@ class PaymentRepository(
      * recorded too: the extra is change owed back to the customer ([Settlement.change]).
      * Sending the same [idempotencyKey] again (double tap, retry) returns the current state
      * without recording a second payment.
+     * When the amount is more than the bill still needs, the excess is change owed back to the
+     * customer; with [tip] chosen, the excess is kept as a tip instead: it is stored in
+     * [Payment.tipMinor], does not pay down the bill, and the bill closes at exactly its total.
      */
     suspend fun paySession(
         sessionId: Long,
@@ -44,6 +47,7 @@ class PaymentRepository(
         method: PaymentMethod,
         reference: String?,
         idempotencyKey: String,
+        tip: Boolean = false,
     ): Outcome<Settlement> {
         if (!amount.isPositive || idempotencyKey.isBlank()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Settlement>> {
@@ -57,10 +61,17 @@ class PaymentRepository(
             if (payments.findByKey(idempotencyKey) != null) {
                 return@withTransaction Outcome.Ok(settlement) // already recorded
             }
+            // The tip is only the part above the bill; the bill itself closes at its total.
+            val tipMinor = if (tip && amount > settlement.remaining) {
+                (amount - settlement.remaining).minor
+            } else {
+                0L
+            }
             val rowId = payments.insertIgnore(
                 Payment(
                     sessionId = sessionId,
                     amountMinor = amount.minor,
+                    tipMinor = tipMinor,
                     method = method,
 
                     paidAtWall = time.wallMillis(),
@@ -73,9 +84,9 @@ class PaymentRepository(
                 AuditAction.PAYMENT_ADDED,
                 "session",
                 sessionId,
-                "amount=${amount.minor}; method=$method",
+                "amount=${amount.minor}; method=$method; tip=$tipMinor",
             )
-            Outcome.Ok(settlement.withPayment(amount))
+            Outcome.Ok(settlement.withPayment(amount - Money(tipMinor)))
         }
     }
 }

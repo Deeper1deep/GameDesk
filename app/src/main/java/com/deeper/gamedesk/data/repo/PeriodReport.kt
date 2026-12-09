@@ -26,6 +26,8 @@ data class PeriodReport(
     val salesGross: Money,
     val salesDiscounts: Money,
     val collectedByMethod: Map<PaymentMethod, Money>,
+    /** Change customers chose to leave as a tip instead of taking it back. */
+    val tips: Money,
     val outstanding: Money,
     val expenses: Money,
     val openSessions: Int,
@@ -38,6 +40,9 @@ data class PeriodReport(
 
     /** What customers were charged in the period (after discounts), paid or not. */
     val totalSales: Money get() = grossSales - discounts
+
+    /** Everything the shop earned: what customers were charged plus tips they left. */
+    val totalRevenue: Money get() = totalSales + tips
 
     /** Money actually received in the period, by any method. */
     val collected: Money get() = collectedByMethod.values.fold(Money.ZERO) { sum, value -> sum + value }

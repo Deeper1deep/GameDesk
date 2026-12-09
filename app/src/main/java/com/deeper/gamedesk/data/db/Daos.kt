@@ -120,7 +120,8 @@ interface PaymentDao {
     @Query("SELECT * FROM payments WHERE idempotencyKey = :key LIMIT 1")
     suspend fun findByKey(key: String): Payment?
 
-    @Query("SELECT COALESCE(SUM(amountMinor), 0) FROM payments WHERE sessionId = :sessionId AND voidedAtWall IS NULL")
+    // Tips do not pay down the bill: only the net portion (amount - tip) counts as paid.
+    @Query("SELECT COALESCE(SUM(amountMinor - tipMinor), 0) FROM payments WHERE sessionId = :sessionId AND voidedAtWall IS NULL")
     suspend fun paidForSession(sessionId: Long): Long
 
     @Query("SELECT COUNT(*) FROM payments WHERE sessionId = :sessionId AND voidedAtWall IS NULL")

@@ -200,13 +200,14 @@ fun FinishSessionDialog(
 fun PaymentDialog(
     finished: FinishedSession,
     symbol: String,
-    onConfirm: (amount: Money, method: PaymentMethod, reference: String, idempotencyKey: String) -> Unit,
+    onConfirm: (amount: Money, method: PaymentMethod, reference: String, idempotencyKey: String, tip: Boolean) -> Unit,
     onLater: () -> Unit,
 ) {
     val key = remember { UUID.randomUUID().toString() }
     var amountText by remember { mutableStateOf(Formatting.money(finished.total).replace(",", "")) }
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
     var reference by remember { mutableStateOf("") }
+    var tip by remember { mutableStateOf(false) }
 
     val amount = Money.parseWholeMajor(amountText)
     val valid = amount != null && amount.isPositive
@@ -256,6 +257,15 @@ fun PaymentDialog(
                         stringResource(R.string.label_change),
                         Formatting.moneyWithSymbol(Money(-difference.minor), symbol),
                     )
+                    // Overpay: give the change back, or keep it as a tip for the shop.
+                    ChoiceRow(
+                        options = listOf(false, true),
+                        selected = tip,
+                        label = {
+                            stringResource(if (it) R.string.action_tip else R.string.action_return_change)
+                        },
+                        onSelect = { tip = it },
+                    )
                 } else {
                     SummaryLine(
                         stringResource(R.string.label_remaining),
@@ -267,7 +277,7 @@ fun PaymentDialog(
         confirmButton = {
             TextButton(
                 enabled = valid,
-                onClick = { amount?.let { onConfirm(it, method, reference, key) } },
+                onClick = { amount?.let { onConfirm(it, method, reference, key, tip && difference.isNegative) } },
             ) { Text(stringResource(R.string.action_confirm_payment)) }
         },
         dismissButton = {

@@ -238,9 +238,10 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         method: PaymentMethod,
         reference: String,
         idempotencyKey: String,
+        tip: Boolean,
         onDone: () -> Unit,
     ) = guarded {
-        when (val outcome = container.payments.paySession(sessionId, amount, method, reference, idempotencyKey)) {
+        when (val outcome = container.payments.paySession(sessionId, amount, method, reference, idempotencyKey, tip)) {
             is Outcome.Ok -> {
                 messageChannel.send(UiMessage(R.string.msg_payment_saved))
                 onDone()

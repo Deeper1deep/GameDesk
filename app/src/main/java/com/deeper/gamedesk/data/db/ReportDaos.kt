@@ -61,8 +61,9 @@ interface ReportDao {
     )
     suspend fun collectedByMethod(fromWall: Long, toWall: Long): List<MethodTotal>
 
+    // Tips do not pay down the bill: the paid part of a session payment is amount - tip.
     @Query(
-        "SELECT COALESCE(SUM(s.totalMinor - COALESCE((SELECT SUM(p.amountMinor) FROM payments p " +
+        "SELECT COALESCE(SUM(s.totalMinor - COALESCE((SELECT SUM(p.amountMinor - p.tipMinor) FROM payments p " +
             "WHERE p.sessionId = s.id AND p.voidedAtWall IS NULL), 0)), 0) FROM sessions s " +
             "WHERE s.status = 'COMPLETED' AND s.endedAtWall >= :fromWall AND s.endedAtWall < :toWall",
     )
@@ -74,6 +75,13 @@ interface ReportDao {
             "WHERE a.status = 'COMPLETED' AND a.createdAtWall >= :fromWall AND a.createdAtWall < :toWall",
     )
     suspend fun outstandingOnSales(fromWall: Long, toWall: Long): Long
+
+    /** Tips customers left in the period (change they chose not to take back). */
+    @Query(
+        "SELECT COALESCE(SUM(tipMinor), 0) FROM payments " +
+            "WHERE paidAtWall >= :fromWall AND paidAtWall < :toWall AND voidedAtWall IS NULL",
+    )
+    suspend fun tipsBetween(fromWall: Long, toWall: Long): Long
 
     @Query(
         "SELECT COALESCE(SUM(amountMinor), 0) FROM expenses " +

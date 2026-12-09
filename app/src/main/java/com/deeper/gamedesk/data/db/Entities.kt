@@ -268,6 +268,13 @@ data class Payment(
     val sessionId: Long? = null,
     val saleId: Long? = null,
     val amountMinor: Long,
+    /**
+     * Part of [amountMinor] the customer chose to leave as a tip instead of getting it back as
+     * change. Tips do not pay down the bill: the bill-applied portion of a payment is
+     * [amountMinor] - [tipMinor]. Tips stay inside [amountMinor] because that money physically
+     * entered the drawer, so collected figures keep counting it.
+     */
+    val tipMinor: Long = 0,
     val method: PaymentMethod,
     val paidAtWall: Long,
     val reference: String? = null,

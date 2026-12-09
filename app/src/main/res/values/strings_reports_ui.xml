@@ -22,6 +22,8 @@
     <string name="report_play_revenue">إيراد الأجهزة</string>
     <string name="report_products_revenue">مبيعات المنتجات</string>
     <string name="report_discounts">الخصومات</string>
+    <string name="report_tips">بقشيش</string>
+    <string name="report_total_revenue">إجمالي الإيراد مع البقشيش</string>
     <string name="report_sessions_count">عدد الجلسات</string>
     <string name="report_play_time">إجمالي وقت التشغيل</string>
     <string name="report_open_sessions">جلسات مفتوحة حاليًا: %1$d (تُحسب في اليوم الذي تنتهي فيه)</string>

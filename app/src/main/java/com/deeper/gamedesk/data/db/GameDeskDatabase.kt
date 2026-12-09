@@ -15,6 +15,13 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     }
 }
 
+/** v3: payments can carry a tip (change the customer chose to leave). */
+val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE payments ADD COLUMN tipMinor INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
 @Database(
     entities = [
         ShopSettings::class,
@@ -31,7 +38,7 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
         Operator::class,
         AuditEvent::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class GameDeskDatabase : RoomDatabase() {
@@ -53,7 +60,7 @@ abstract class GameDeskDatabase : RoomDatabase() {
         // No destructive fallback: a schema change must ship with a real migration.
         fun create(context: Context): GameDeskDatabase =
             Room.databaseBuilder(context.applicationContext, GameDeskDatabase::class.java, FILE_NAME)
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

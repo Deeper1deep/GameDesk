@@ -32,6 +32,7 @@ class ReportRepository(private val db: GameDeskDatabase) {
             salesGross = Money(sales.totalMinor + sales.discountMinor),
             salesDiscounts = Money(sales.discountMinor),
             collectedByMethod = collected,
+            tips = Money(dao.tipsBetween(fromWall, toWall)),
             outstanding = Money(dao.outstandingOnSessions(fromWall, toWall) + dao.outstandingOnSales(fromWall, toWall)),
             expenses = Money(dao.expensesTotal(fromWall, toWall)),
             openSessions = dao.openSessionsCount(),

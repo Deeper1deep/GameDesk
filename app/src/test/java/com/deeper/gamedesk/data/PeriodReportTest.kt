@@ -26,6 +26,7 @@ class PeriodReportTest {
         salesGross = Money(2_500),
         salesDiscounts = Money.ZERO,
         collectedByMethod = collected,
+        tips = Money.ZERO,
         outstanding = Money(1_500),
         expenses = expenses,
         openSessions = 1,

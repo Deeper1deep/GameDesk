@@ -143,6 +143,19 @@ class ReportsAndClosingTest {
     }
 
     @Test
+    fun tipsAreRevenueButNotBillPayment() = runBlocking {
+        val sessionId = busyDay() // 45.00 bill, 30.00 paid, 15.00 still owed
+        // The customer pays the 15.00 debt with 20.00 and leaves the 5.00 as a tip.
+        payments.paySession(sessionId, Money(2_000), PaymentMethod.CASH, null, "pay-2", tip = true).value()
+        val r = reportOf(today)
+        assertEquals(500L, r.tips.minor)
+        assertEquals(7_000L, r.totalSales.minor) // tips are not sales
+        assertEquals(7_500L, r.totalRevenue.minor) // sales + tips
+        assertEquals(0L, r.outstanding.minor) // bill fully paid; the tip never paid the bill
+        assertEquals(7_500L, r.collected.minor) // all physical money, tip included
+    }
+
+    @Test
     fun collectingADebtLaterBelongsToTheDayOfPaymentNotTheDayOfSale() = runBlocking {
         val session = busyDay()
         val saleDay = today

@@ -241,6 +241,28 @@ class SessionRepositoryTest {
     }
 
     @Test
+    fun overpaymentKeptAsTipClosesTheBillWithNoChange() = runBlocking {
+        val result = finished(addStation(), 60) // 30.00
+        val settlement = payments.paySession(result.sessionId, Money.ofMajor(35), PaymentMethod.CASH, null, "k1", tip = true).value()
+        assertEquals(PaymentStatus.PAID, settlement.status)
+        assertEquals(0L, settlement.remaining.minor)
+        assertEquals(0L, settlement.change.minor) // the 5.00 extra is kept as a tip, not returned
+        val row = db.paymentDao().findByKey("k1")!!
+        assertEquals(3_500L, row.amountMinor) // all the money that entered the drawer
+        assertEquals(500L, row.tipMinor)
+        assertEquals(3_000L, db.paymentDao().paidForSession(result.sessionId)) // the tip does not pay the bill
+    }
+
+    @Test
+    fun tipBelowTheBillKeepsTheRestAsDebt() = runBlocking {
+        val result = finished(addStation(), 60) // 30.00
+        val settlement = payments.paySession(result.sessionId, Money.ofMajor(20), PaymentMethod.CASH, null, "k1", tip = true).value()
+        assertEquals(PaymentStatus.PARTIAL, settlement.status)
+        assertEquals(1_000L, settlement.remaining.minor)
+        assertEquals(0L, db.paymentDao().findByKey("k1")!!.tipMinor) // nothing above the bill, so no tip
+    }
+
+    @Test
     fun theSamePaymentKeyIsRecordedOnlyOnce() = runBlocking {
         val result = finished(addStation(), 60) // 30.00
         repeat(3) {

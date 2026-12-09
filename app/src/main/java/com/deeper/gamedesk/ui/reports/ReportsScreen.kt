@@ -417,6 +417,10 @@ private fun BreakdownCard(report: PeriodReport, symbol: String) {
             KeyValue(stringResource(R.string.report_discounts), "- " + text(report.discounts))
         }
         KeyValue(stringResource(R.string.report_total_sales), text(report.totalSales), bold = true)
+        if (report.tips.isPositive) {
+            KeyValue(stringResource(R.string.report_tips), text(report.tips))
+            KeyValue(stringResource(R.string.report_total_revenue), text(report.totalRevenue), bold = true)
+        }
         KeyValue(stringResource(R.string.report_sessions_count), report.sessionsCount.toString())
         KeyValue(stringResource(R.string.report_play_time), Formatting.duration(report.activeMillis))
     }

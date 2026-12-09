@@ -58,6 +58,8 @@
     <string name="label_amount_paid">المبلغ المدفوع</string>
     <string name="label_remaining">المتبقي على الزبون</string>
     <string name="label_change">الباقي للزبون</string>
+    <string name="action_return_change">إرجاع الباقي</string>
+    <string name="action_tip">بقشيش</string>
     <string name="field_reference">رقم العملية أو ملاحظة (اختياري)</string>
     <string name="msg_payment_saved">تم تسجيل الدفعة</string>
 
