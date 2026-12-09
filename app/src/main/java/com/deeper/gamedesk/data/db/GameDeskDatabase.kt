@@ -22,6 +22,40 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
     }
 }
 
+/**
+ * v4: overpayments whose change was RETURNED were recorded with the full handed amount, which
+ * inflated the collected figures and pushed session debts negative. Repair: for every session,
+ * replay its payments in order and cap the bill-applied part at what was still owed; the
+ * returned change is dropped from amountMinor. Tips (already split into tipMinor) are kept.
+ */
+val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.query("SELECT id, totalMinor FROM sessions WHERE totalMinor IS NOT NULL").use { sessions ->
+            while (sessions.moveToNext()) {
+                val sessionId = sessions.getLong(0)
+                val total = sessions.getLong(1)
+                var applied = 0L
+                val fixes = mutableListOf<Pair<Long, Long>>()
+                db.query(
+                    "SELECT id, amountMinor, tipMinor FROM payments " +
+                        "WHERE sessionId = $sessionId AND voidedAtWall IS NULL ORDER BY paidAtWall, id",
+                ).use { pays ->
+                    while (pays.moveToNext()) {
+                        val amount = pays.getLong(1)
+                        val tip = pays.getLong(2)
+                        val kept = minOf(amount - tip, maxOf(total - applied, 0L)) + tip
+                        applied += kept - tip
+                        if (kept != amount) fixes.add(pays.getLong(0) to kept)
+                    }
+                }
+                fixes.forEach { (id, kept) ->
+                    db.execSQL("UPDATE payments SET amountMinor = $kept WHERE id = $id")
+                }
+            }
+        }
+    }
+}
+
 @Database(
     entities = [
         ShopSettings::class,
@@ -38,7 +72,7 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
         Operator::class,
         AuditEvent::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class GameDeskDatabase : RoomDatabase() {
@@ -60,7 +94,7 @@ abstract class GameDeskDatabase : RoomDatabase() {
         // No destructive fallback: a schema change must ship with a real migration.
         fun create(context: Context): GameDeskDatabase =
             Room.databaseBuilder(context.applicationContext, GameDeskDatabase::class.java, FILE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

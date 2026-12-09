@@ -156,6 +156,18 @@ class ReportsAndClosingTest {
     }
 
     @Test
+    fun returnedChangeStaysOutOfCollectedAndDebt() = runBlocking {
+        val sessionId = busyDay() // 45.00 bill, 30.00 paid, 15.00 still owed
+        // The customer settles the 15.00 debt with 20.00 and takes the 5.00 change back.
+        payments.paySession(sessionId, Money(2_000), PaymentMethod.CASH, null, "pay-3").value()
+        val r = reportOf(today)
+        assertEquals(0L, r.outstanding.minor) // never negative
+        assertEquals(7_000L, r.collected.minor) // only the kept 15.00 counts, not the handed 20.00
+        assertEquals(0L, r.tips.minor)
+        assertEquals(7_000L, r.totalRevenue.minor) // same as totalSales when there are no tips
+    }
+
+    @Test
     fun collectingADebtLaterBelongsToTheDayOfPaymentNotTheDayOfSale() = runBlocking {
         val session = busyDay()
         val saleDay = today

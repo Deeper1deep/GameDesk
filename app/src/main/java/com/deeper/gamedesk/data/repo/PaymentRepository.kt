@@ -33,13 +33,14 @@ class PaymentRepository(
 
     /**
      * Records one payment against a finished session. A payment may be partial; any amount left
-     * stays as debt and can be paid later with another call. Paying more than the total is
-     * recorded too: the extra is change owed back to the customer ([Settlement.change]).
+     * stays as debt and can be paid later with another call. [amount] is what the customer
+     * handed over; when it is more than the bill still needs, the excess is change the customer
+     * takes back, so only the kept part is recorded (returned change never counts as collected
+     * money and never pays down the bill beyond its total). With [tip] chosen, the excess is
+     * kept instead: it is stored in [Payment.tipMinor] as extra revenue and the bill still
+     * closes at exactly its total.
      * Sending the same [idempotencyKey] again (double tap, retry) returns the current state
      * without recording a second payment.
-     * When the amount is more than the bill still needs, the excess is change owed back to the
-     * customer; with [tip] chosen, the excess is kept as a tip instead: it is stored in
-     * [Payment.tipMinor], does not pay down the bill, and the bill closes at exactly its total.
      */
     suspend fun paySession(
         sessionId: Long,
@@ -61,16 +62,16 @@ class PaymentRepository(
             if (payments.findByKey(idempotencyKey) != null) {
                 return@withTransaction Outcome.Ok(settlement) // already recorded
             }
-            // The tip is only the part above the bill; the bill itself closes at its total.
-            val tipMinor = if (tip && amount > settlement.remaining) {
-                (amount - settlement.remaining).minor
-            } else {
-                0L
-            }
+            // Only what the shop actually keeps is recorded: the bill-applied part is capped
+            // at what is still owed, and the part above the bill is either returned change
+            // (not recorded at all) or, with the tip choice, kept as a tip.
+            val appliedMinor = minOf(amount.minor, settlement.remaining.minor)
+            val tipMinor = if (tip) amount.minor - appliedMinor else 0L
+            val keptMinor = appliedMinor + tipMinor
             val rowId = payments.insertIgnore(
                 Payment(
                     sessionId = sessionId,
-                    amountMinor = amount.minor,
+                    amountMinor = keptMinor,
                     tipMinor = tipMinor,
                     method = method,
 
@@ -84,9 +85,10 @@ class PaymentRepository(
                 AuditAction.PAYMENT_ADDED,
                 "session",
                 sessionId,
-                "amount=${amount.minor}; method=$method; tip=$tipMinor",
+                "amount=$keptMinor; handed=${amount.minor}; change=${amount.minor - keptMinor}; method=$method; tip=$tipMinor",
             )
-            Outcome.Ok(settlement.withPayment(amount - Money(tipMinor)))
+            if (appliedMinor == 0L) return@withTransaction Outcome.Ok(settlement) // already fully paid
+            Outcome.Ok(settlement.withPayment(Money(appliedMinor)))
         }
     }
 }

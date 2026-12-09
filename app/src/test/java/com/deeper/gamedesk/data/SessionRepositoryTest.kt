@@ -231,13 +231,17 @@ class SessionRepositoryTest {
 
 
     @Test
-    fun overpaymentIsRecordedAndShowsChange() = runBlocking {
+    fun overpaymentIsReturnedAsChangeAndOnlyTheKeptPartIsRecorded() = runBlocking {
         val result = finished(addStation(), 60) // 30.00
         val settlement = payments.paySession(result.sessionId, Money.ofMajor(31), PaymentMethod.CASH, null, "k1").value()
         assertEquals(PaymentStatus.PAID, settlement.status)
         assertEquals(0L, settlement.remaining.minor)
-        assertEquals(100L, settlement.change.minor) // 31 paid against a 30.00 bill -> 1.00 back
-        assertEquals(1, db.paymentDao().countForSession(result.sessionId))
+        assertEquals(0L, settlement.change.minor) // the 1.00 change is handed back, not recorded
+        val row = db.paymentDao().findByKey("k1")!!
+        assertEquals(3_000L, row.amountMinor) // only what the shop kept
+        assertEquals(0L, row.tipMinor)
+        assertEquals(3_000L, db.paymentDao().paidForSession(result.sessionId))
+        assertEquals(3_000L, payments.observeCollectedBetween(0L, Long.MAX_VALUE).first())
     }
 
     @Test
@@ -248,7 +252,7 @@ class SessionRepositoryTest {
         assertEquals(0L, settlement.remaining.minor)
         assertEquals(0L, settlement.change.minor) // the 5.00 extra is kept as a tip, not returned
         val row = db.paymentDao().findByKey("k1")!!
-        assertEquals(3_500L, row.amountMinor) // all the money that entered the drawer
+        assertEquals(3_500L, row.amountMinor) // all the money that stayed in the drawer
         assertEquals(500L, row.tipMinor)
         assertEquals(3_000L, db.paymentDao().paidForSession(result.sessionId)) // the tip does not pay the bill
     }
