@@ -63,8 +63,9 @@ fun StationEditDialog(
     var maintenance by remember { mutableStateOf(station?.status == StationStatus.MAINTENANCE) }
 
     val number = numberText.trim().toIntOrNull()
-    val rate = Money.parse(rateText)
-    val minimum = if (minimumText.isBlank()) null else Money.parse(minimumText)
+    // Whole pounds only: prices never carry piasters.
+    val rate = Money.parseWholeMajor(rateText)
+    val minimum = if (minimumText.isBlank()) null else Money.parseWholeMajor(minimumText)
     val minimumValid = minimumText.isBlank() || minimum != null
     val busy = station?.activeSessionId != null
     val valid = number != null && number > 0 && name.isNotBlank() &&
@@ -113,7 +114,7 @@ fun StationEditDialog(
                     label = { Text(stringResource(R.string.field_hourly_rate)) },
                     isError = rate == null || !rate.isPositive,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(stringResource(R.string.field_rounding), style = MaterialTheme.typography.labelLarge)
@@ -129,7 +130,7 @@ fun StationEditDialog(
                     label = { Text(stringResource(R.string.field_min_charge)) },
                     isError = !minimumValid,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(

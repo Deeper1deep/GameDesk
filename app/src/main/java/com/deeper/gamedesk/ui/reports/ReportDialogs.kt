@@ -103,7 +103,8 @@ fun DebtPaymentDialog(
     var method by remember { mutableStateOf(methods.first()) }
     var reference by remember { mutableStateOf("") }
 
-    val amount = Money.parse(amountText)
+    // Whole pounds only: payments never carry piasters.
+    val amount = Money.parseWholeMajor(amountText)
     val valid = amount != null && amount.isPositive && amount <= remainingNow
     val remainingAfter = if (valid && amount != null) remainingNow - amount else remainingNow
 
@@ -123,7 +124,7 @@ fun DebtPaymentDialog(
                     label = { Text(stringResource(R.string.label_amount_paid)) },
                     isError = !valid,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ChoiceRow(
