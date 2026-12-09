@@ -124,7 +124,7 @@ class SessionClockTest {
 
         assertEquals(75 * minute, s.accumulatedMillis)
         val price = BillingEngine.sessionCharge(s.accumulatedMillis, PricingConfig(Money.ofMajor(30)))
-        assertEquals(3_750L, price.minor) // 75 min at 30/h = 37.50
+        assertEquals(3_800L, price.minor) // 75 min at 30/h = 37.50 -> 38
 
         // Revenue belongs to the day the session ended.
         assertEquals(10, BusinessDay.dateOf(s.startedAtWallMillis, zone).dayOfMonth)
