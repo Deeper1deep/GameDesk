@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.ui.home.HomeScreen
+import com.deeper.gamedesk.ui.reports.ReportsScreen
 import com.deeper.gamedesk.ui.sales.SalesScreen
 import com.deeper.gamedesk.ui.stations.StationsScreen
 
@@ -78,6 +79,7 @@ fun AppRoot() {
                 Tab.HOME -> HomeScreen()
                 Tab.STATIONS -> StationsScreen()
                 Tab.SALES -> SalesScreen()
+                Tab.REPORTS -> ReportsScreen()
                 // Real screens replace this placeholder one phase at a time.
                 else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(

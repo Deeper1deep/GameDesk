@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="action_confirm">تأكيد</string>
+    <string name="action_previous">السابق</string>
+    <string name="action_next">التالي</string>
+
+    <!-- Period -->
+    <string name="reports_loading">جارٍ تحميل التقرير…</string>
+    <string name="reports_mode_day">يوم</string>
+    <string name="reports_mode_week">آخر 7 أيام</string>
+    <string name="reports_mode_month">شهر</string>
+    <string name="reports_mode_custom">فترة محددة</string>
+
+    <!-- Figures -->
+    <string name="report_total_sales">إجمالي المبيعات</string>
+    <string name="report_collected">المحصّل</string>
+    <string name="report_outstanding">المتبقي عند الزبائن</string>
+    <string name="report_expenses">المصروفات</string>
+    <string name="report_net_cash">صافي حركة النقدية</string>
+    <string name="report_expected_cash">النقدية المتوقعة في الدرج</string>
+    <string name="report_section_breakdown">تفصيل المبيعات</string>
+    <string name="report_play_revenue">إيراد الأجهزة</string>
+    <string name="report_products_revenue">مبيعات المنتجات</string>
+    <string name="report_discounts">الخصومات</string>
+    <string name="report_sessions_count">عدد الجلسات</string>
+    <string name="report_play_time">إجمالي وقت التشغيل</string>
+    <string name="report_open_sessions">جلسات مفتوحة حاليًا: %1$d (تُحسب في اليوم الذي تنتهي فيه)</string>
+
+    <!-- Sections -->
+    <string name="report_section_collected">المحصّل حسب طريقة الدفع</string>
+    <string name="report_section_stations">أداء الأجهزة</string>
+    <string name="report_station_line">%1$d جلسة • %2$s</string>
+    <string name="report_section_products">أكثر المنتجات مبيعًا</string>
+    <string name="report_product_line">%1$d وحدة</string>
+
+    <!-- Debts -->
+    <string name="report_section_debts">الديون والمبالغ غير المحصّلة</string>
+    <string name="report_debts_total">إجمالي المستحق: %1$s</string>
+    <string name="report_debts_empty">لا توجد ديون. كل الحسابات مسدّدة.</string>
+    <string name="report_debt_session">جلسة</string>
+    <string name="report_debt_sale">بيع</string>
+    <string name="report_debt_customer_unknown">بدون اسم</string>
+    <string name="report_debt_remaining">المتبقي %1$s من %2$s</string>
+    <string name="action_pay_debt">سداد</string>
+    <string name="dialog_debt_title">سداد دين</string>
+
+    <!-- Daily closing -->
+    <string name="action_close_day">إقفال اليوم</string>
+    <string name="section_day_closing">إقفال اليوم</string>
+    <string name="label_day_closed">مُقفل</string>
+    <string name="dialog_closing_title">إقفال يوم %1$s</string>
+    <string name="closing_expected_cash">النقدية المتوقعة</string>
+    <string name="closing_actual_cash">النقدية الفعلية في الدرج</string>
+    <string name="closing_difference">الفرق</string>
+    <string name="closing_note">ملاحظة (اختياري)</string>
+    <string name="closing_confirm">تأكيد الإقفال</string>
+    <string name="closing_warning_open_sessions">تنبيه: يوجد %1$d جلسة مفتوحة، ستُحسب في اليوم الذي تنتهي فيه.</string>
+    <string name="closing_done_note">تم إقفال هذا اليوم ولا يمكن تعديله.</string>
+    <string name="section_closings_history">سجل الإقفالات</string>
+    <string name="closing_history_line">متوقع %1$s • فعلي %2$s • الفرق %3$s</string>
+</resources>

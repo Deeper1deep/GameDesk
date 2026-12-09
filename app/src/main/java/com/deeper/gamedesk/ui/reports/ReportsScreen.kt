@@ -1,0 +1,464 @@
+package com.deeper.gamedesk.ui.reports
+
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deeper.gamedesk.R
+import com.deeper.gamedesk.billing.Money
+import com.deeper.gamedesk.data.db.DailyClosing
+import com.deeper.gamedesk.data.db.DebtRow
+import com.deeper.gamedesk.data.db.PaymentMethod
+import com.deeper.gamedesk.data.repo.PeriodReport
+import com.deeper.gamedesk.ui.common.ChoiceRow
+import com.deeper.gamedesk.ui.common.Formatting
+import com.deeper.gamedesk.ui.common.GDButton
+import com.deeper.gamedesk.ui.common.GDCard
+import com.deeper.gamedesk.ui.common.StatTile
+import com.deeper.gamedesk.ui.common.StatusPill
+import com.deeper.gamedesk.ui.common.appViewModel
+import com.deeper.gamedesk.ui.common.label
+import com.deeper.gamedesk.ui.theme.GameDeskTokens
+import com.deeper.gamedesk.ui.theme.Spacing
+import java.time.Instant
+import java.time.ZoneId
+
+@StringRes
+private fun PeriodMode.labelRes(): Int = when (this) {
+    PeriodMode.DAY -> R.string.reports_mode_day
+    PeriodMode.LAST_7_DAYS -> R.string.reports_mode_week
+    PeriodMode.MONTH -> R.string.reports_mode_month
+    PeriodMode.CUSTOM -> R.string.reports_mode_custom
+}
+
+private fun rangeLabel(selection: PeriodSelection): String = when {
+    selection.mode == PeriodMode.MONTH -> selection.startDate.toString().take(7)
+    selection.startDate == selection.endDate -> selection.startDate.toString()
+    else -> "${selection.startDate} — ${selection.endDate}"
+}
+
+private fun dateText(epochMillis: Long): String =
+    Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+
+@Composable
+fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(it) }) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { snackbar.showSnackbar(context.getString(it.resId)) }
+    }
+
+    var showCustomPicker by remember { mutableStateOf(false) }
+    var payingDebt by remember { mutableStateOf<DebtRow?>(null) }
+    var showClosing by remember { mutableStateOf(false) }
+
+    val symbol = state.currencySymbol.ifBlank { stringResource(R.string.default_currency_symbol) }
+    fun money(minor: Long): String = Formatting.moneyWithSymbol(Money(minor), symbol)
+
+    val selection = state.selection
+    val report = state.report
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(Spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md),
+        ) {
+            if (selection == null || report == null) {
+                item {
+                    Text(
+                        text = stringResource(R.string.reports_loading),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                item {
+                    PeriodSelector(
+                        selection = selection,
+                        today = state.today,
+                        onMode = { mode ->
+                            if (mode == PeriodMode.CUSTOM) showCustomPicker = true else viewModel.setMode(mode)
+                        },
+                        onShift = { direction -> viewModel.shift(direction) },
+                    )
+                }
+                item { FiguresSection(report, symbol) }
+                item { BreakdownCard(report, symbol) }
+                if (report.openSessions > 0) {
+                    item {
+                        Text(
+                            text = stringResource(R.string.report_open_sessions, report.openSessions),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GameDeskTokens.colors.warning,
+                        )
+                    }
+                }
+                if (selection.mode == PeriodMode.DAY) {
+                    item {
+                        ClosingSection(
+                            closing = state.closingOfDay,
+                            symbol = symbol,
+                            onClose = { showClosing = true },
+                        )
+                    }
+                }
+
+                val methods = PaymentMethod.entries.mapNotNull { method ->
+                    report.collectedByMethod[method]?.takeIf { it.isPositive }?.let { method to it }
+                }
+                if (methods.isNotEmpty()) {
+                    item {
+                        GDCard(modifier = Modifier.fillMaxWidth()) {
+                            SectionTitle(stringResource(R.string.report_section_collected))
+                            methods.forEach { (method, amount) ->
+                                KeyValue(method.label(), Formatting.moneyWithSymbol(amount, symbol))
+                            }
+                        }
+                    }
+                }
+
+                if (state.stations.isNotEmpty()) {
+                    item {
+                        GDCard(modifier = Modifier.fillMaxWidth()) {
+                            SectionTitle(stringResource(R.string.report_section_stations))
+                            state.stations.forEach { station ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(station.name, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = stringResource(
+                                                R.string.report_station_line,
+                                                station.sessionsCount,
+                                                Formatting.duration(station.activeMillis),
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Text(money(station.revenueMinor), fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (state.topProducts.isNotEmpty()) {
+                    item {
+                        GDCard(modifier = Modifier.fillMaxWidth()) {
+                            SectionTitle(stringResource(R.string.report_section_products))
+                            state.topProducts.forEach { product ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(product.name, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = stringResource(R.string.report_product_line, product.quantity),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Text(money(product.amountMinor), fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    val totalDebt = state.debts.sumOf { it.totalMinor - it.paidMinor }
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                        SectionTitle(stringResource(R.string.report_section_debts))
+                        Text(
+                            text = if (state.debts.isEmpty()) {
+                                stringResource(R.string.report_debts_empty)
+                            } else {
+                                stringResource(R.string.report_debts_total, money(totalDebt))
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                items(state.debts, key = { "${it.kind}-${it.id}" }) { debt ->
+                    GDCard(modifier = Modifier.fillMaxWidth()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = debt.customerName ?: stringResource(R.string.report_debt_customer_unknown),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = stringResource(
+                                        if (debt.kind == "SESSION") R.string.report_debt_session else R.string.report_debt_sale,
+                                    ) + " • " + dateText(debt.atWall),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    text = stringResource(
+                                        R.string.report_debt_remaining,
+                                        money(debt.totalMinor - debt.paidMinor),
+                                        money(debt.totalMinor),
+                                    ),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = GameDeskTokens.colors.warning,
+                                )
+                            }
+                            TextButton(onClick = { payingDebt = debt }) {
+                                Text(stringResource(R.string.action_pay_debt))
+                            }
+                        }
+                    }
+                }
+
+                if (state.closings.isNotEmpty()) {
+                    item { SectionTitle(stringResource(R.string.section_closings_history)) }
+                    items(state.closings, key = { it.id }) { closing ->
+                        GDCard(modifier = Modifier.fillMaxWidth()) {
+                            Text(closing.businessDate, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = stringResource(
+                                    R.string.closing_history_line,
+                                    money(closing.expectedCashMinor),
+                                    money(closing.actualCashMinor),
+                                    money(closing.differenceMinor),
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (closing.differenceMinor == 0L) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    GameDeskTokens.colors.warning
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
+    }
+
+    if (showCustomPicker) {
+        CustomRangeDialog(
+            onConfirm = { start, end ->
+                viewModel.setCustomRange(start, end)
+                showCustomPicker = false
+            },
+            onDismiss = { showCustomPicker = false },
+        )
+    }
+
+    payingDebt?.let { debt ->
+        DebtPaymentDialog(
+            debt = debt,
+            symbol = symbol,
+            onConfirm = { amount, method, reference, key ->
+                viewModel.payDebt(debt, amount, method, reference, key) { payingDebt = null }
+            },
+            onDismiss = { payingDebt = null },
+        )
+    }
+
+    if (showClosing && selection != null && report != null) {
+        DayClosingDialog(
+            date = selection.anchor,
+            report = report,
+            symbol = symbol,
+            onConfirm = { actual, note ->
+                viewModel.closeDay(actual, note) { showClosing = false }
+            },
+            onDismiss = { showClosing = false },
+        )
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+@Composable
+private fun KeyValue(
+    label: String,
+    value: String,
+    bold: Boolean = false,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal, color = valueColor)
+    }
+}
+
+@Composable
+private fun PeriodSelector(
+    selection: PeriodSelection,
+    today: java.time.LocalDate,
+    onMode: (PeriodMode) -> Unit,
+    onShift: (Int) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        ChoiceRow(
+            options = PeriodMode.entries,
+            selected = selection.mode,
+            label = { stringResource(it.labelRes()) },
+            onSelect = onMode,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            IconButton(onClick = { onShift(-1) }, enabled = selection.mode != PeriodMode.CUSTOM) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.action_previous))
+            }
+            Text(
+                text = rangeLabel(selection),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            IconButton(onClick = { onShift(1) }, enabled = selection.canGoForward(today)) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = stringResource(R.string.action_next))
+            }
+        }
+    }
+}
+
+@Composable
+private fun FiguresSection(report: PeriodReport, symbol: String) {
+    val tokens = GameDeskTokens.colors
+    fun text(money: Money) = Formatting.moneyWithSymbol(money, symbol)
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            StatTile(
+                label = stringResource(R.string.report_total_sales),
+                value = text(report.totalSales),
+                modifier = Modifier.weight(1f),
+            )
+            StatTile(
+                label = stringResource(R.string.report_collected),
+                value = text(report.collected),
+                accent = tokens.success,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            StatTile(
+                label = stringResource(R.string.report_outstanding),
+                value = text(report.outstanding),
+                accent = tokens.warning,
+                modifier = Modifier.weight(1f),
+            )
+            StatTile(
+                label = stringResource(R.string.report_expenses),
+                value = text(report.expenses),
+                accent = tokens.danger,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            StatTile(
+                label = stringResource(R.string.report_net_cash),
+                value = text(report.netCashFlow),
+                modifier = Modifier.weight(1f),
+            )
+            StatTile(
+                label = stringResource(R.string.report_expected_cash),
+                value = text(report.expectedCash),
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BreakdownCard(report: PeriodReport, symbol: String) {
+    fun text(money: Money) = Formatting.moneyWithSymbol(money, symbol)
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        SectionTitle(stringResource(R.string.report_section_breakdown))
+        KeyValue(stringResource(R.string.report_play_revenue), text(report.playRevenue))
+        KeyValue(stringResource(R.string.report_products_revenue), text(report.productsRevenue))
+        if (report.discounts.isPositive) {
+            KeyValue(stringResource(R.string.report_discounts), "- " + text(report.discounts))
+        }
+        KeyValue(stringResource(R.string.report_total_sales), text(report.totalSales), bold = true)
+        KeyValue(stringResource(R.string.report_sessions_count), report.sessionsCount.toString())
+        KeyValue(stringResource(R.string.report_play_time), Formatting.duration(report.activeMillis))
+    }
+}
+
+@Composable
+private fun ClosingSection(closing: DailyClosing?, symbol: String, onClose: () -> Unit) {
+    val tokens = GameDeskTokens.colors
+    fun text(minor: Long) = Formatting.moneyWithSymbol(Money(minor), symbol)
+
+    if (closing == null) {
+        GDButton(
+            text = stringResource(R.string.action_close_day),
+            onClick = onClose,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        return
+    }
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            SectionTitle(stringResource(R.string.section_day_closing))
+            StatusPill(stringResource(R.string.label_day_closed), tokens.success)
+        }
+        KeyValue(stringResource(R.string.closing_expected_cash), text(closing.expectedCashMinor))
+        KeyValue(stringResource(R.string.closing_actual_cash), text(closing.actualCashMinor))
+        KeyValue(
+            label = stringResource(R.string.closing_difference),
+            value = text(closing.differenceMinor),
+            bold = true,
+            valueColor = if (closing.differenceMinor == 0L) tokens.success else tokens.warning,
+        )
+        closing.note?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text(
+            text = stringResource(R.string.closing_done_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
