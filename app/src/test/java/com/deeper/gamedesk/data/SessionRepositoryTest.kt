@@ -231,11 +231,13 @@ class SessionRepositoryTest {
 
 
     @Test
-    fun overpaymentIsRejectedAndNothingIsRecorded() = runBlocking {
+    fun overpaymentIsRecordedAndShowsChange() = runBlocking {
         val result = finished(addStation(), 60) // 30.00
-        val outcome = payments.paySession(result.sessionId, Money.ofMajor(31), PaymentMethod.CASH, null, "k1")
-        assertEquals(FailReason.OVERPAYMENT, outcome.failure())
-        assertEquals(0, db.paymentDao().countForSession(result.sessionId))
+        val settlement = payments.paySession(result.sessionId, Money.ofMajor(31), PaymentMethod.CASH, null, "k1").value()
+        assertEquals(PaymentStatus.PAID, settlement.status)
+        assertEquals(0L, settlement.remaining.minor)
+        assertEquals(1_000L, settlement.change.minor)
+        assertEquals(1, db.paymentDao().countForSession(result.sessionId))
     }
 
     @Test

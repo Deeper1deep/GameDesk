@@ -43,15 +43,18 @@ object BillingEngine {
 
     /**
      * The price of [activeMillis] of play time: hourly rate pro rata over the billable time,
-     * rounded half up to the minor unit once, then raised to the minimum charge if needed.
-     * Nothing is charged (not even the minimum) when the billable time is zero.
+     * rounded half up to the nearest whole pound (38.33 -> 38, 38.50 -> 39), then raised to the
+     * minimum charge if needed. Nothing is charged (not even the minimum) when the billable
+     * time is zero.
      */
     fun sessionCharge(activeMillis: Long, config: PricingConfig): Money {
         val billable = billableMillis(activeMillis, config.rounding)
         if (billable == 0L) return Money.ZERO
         val numerator = Math.multiplyExact(config.hourlyRate.minor, billable)
         val raw = (numerator + MILLIS_PER_HOUR / 2) / MILLIS_PER_HOUR // half up, numerator >= 0
-        return Money(maxOf(raw, config.minimumCharge.minor))
+        val wholePounds =
+            ((raw + Money.MINOR_PER_MAJOR / 2) / Money.MINOR_PER_MAJOR) * Money.MINOR_PER_MAJOR
+        return Money(maxOf(wholePounds, config.minimumCharge.minor))
     }
 
     fun buildInvoice(

@@ -62,7 +62,35 @@ value class Money(val minor: Long) : Comparable<Money> {
             }
         }
 
+        /**
+         * Parses a whole number of pounds: "30", "٣٠" (Arabic-Indic digits accepted).
+         * Returns null for anything with a decimal part, negatives, and absurd values.
+         */
+        fun parseWholeMajor(text: String): Money? {
+            val normalized = buildString {
+                for (c in text.trim()) {
+                    append(
+                        when (c) {
+                            in '\u0660'..'\u0669' -> '0' + (c - '\u0660')
+                            in '\u06F0'..'\u06F9' -> '0' + (c - '\u06F0')
+                            else -> c
+                        },
+                    )
+                }
+            }
+            if (!WHOLE.matches(normalized)) return null
+            return try {
+                ofMajor(normalized.toLong())
+            } catch (e: NumberFormatException) {
+                null
+            } catch (e: ArithmeticException) {
+                null
+            }
+        }
+
         private val DECIMAL = Regex("""\d+(\.\d+)?""")
+
+        private val WHOLE = Regex("""\d+""")
 
     }
 }

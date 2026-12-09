@@ -8,23 +8,26 @@ import org.junit.Test
 class FormattingTest {
 
     @Test
-    fun moneyShowsDecimalsOnlyWhenNeeded() {
+    fun moneyShowsWholePoundsOnly() {
         assertEquals("45", Formatting.money(Money(4_500)))
-        assertEquals("45.50", Formatting.money(Money(4_550)))
-        assertEquals("0.05", Formatting.money(Money(5)))
+        assertEquals("46", Formatting.money(Money(4_550))) // 45.50 rounds up
+        assertEquals("45", Formatting.money(Money(4_549))) // 45.49 rounds down
+        assertEquals("0", Formatting.money(Money(49)))
+        assertEquals("1", Formatting.money(Money(50))) // 0.50 rounds up
         assertEquals("0", Formatting.money(Money.ZERO))
     }
 
     @Test
     fun moneyGroupsThousands() {
         assertEquals("1,250", Formatting.money(Money(125_000)))
-        assertEquals("1,234,567.89", Formatting.money(Money(123_456_789)))
+        assertEquals("1,234,568", Formatting.money(Money(123_456_789))) // .89 rounds up
         assertEquals("999", Formatting.money(Money(99_900)))
     }
 
     @Test
     fun moneyHandlesNegativeAmounts() {
-        assertEquals("-12.50", Formatting.money(Money(-1_250)))
+        assertEquals("-13", Formatting.money(Money(-1_250))) // -12.50 rounds to -13
+        assertEquals("-12", Formatting.money(Money(-1_249)))
     }
 
     @Test

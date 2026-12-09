@@ -29,29 +29,29 @@ class BillingEngineTest {
     }
 
     @Test
-    fun perMinuteIsProRataWithNoHourRounding() {
+    fun perMinuteIsProRataThenRoundsToWholePounds() {
 
-        assertEquals(50L, charge(1, config()))
-        assertEquals(1_550L, charge(31, config()))
+        assertEquals(100L, charge(1, config())) // 0.50 -> 1
+        assertEquals(1_600L, charge(31, config())) // 15.50 -> 16
     }
 
     @Test
     fun defaultRoundsToTheNearestMinute() {
         val c = config()
         assertEquals(0L, BillingEngine.sessionCharge(29_999L, c).minor) // under 30 s -> 0 min
-        assertEquals(50L, BillingEngine.sessionCharge(30_000L, c).minor) // 30 s -> 1 min
-        assertEquals(50L, BillingEngine.sessionCharge(61_000L, c).minor) // 61 s -> 1 min
-        assertEquals(50L, BillingEngine.sessionCharge(89_999L, c).minor) // 89.9 s -> 1 min
-        assertEquals(100L, BillingEngine.sessionCharge(90_000L, c).minor) // 90 s -> 2 min
+        assertEquals(100L, BillingEngine.sessionCharge(30_000L, c).minor) // 30 s -> 1 min = 0.50 -> 1
+        assertEquals(100L, BillingEngine.sessionCharge(61_000L, c).minor) // 61 s -> 1 min
+        assertEquals(100L, BillingEngine.sessionCharge(89_999L, c).minor) // 89.9 s -> 1 min
+        assertEquals(100L, BillingEngine.sessionCharge(90_000L, c).minor) // 90 s -> 2 min = 1.00
         assertEquals(1_500L, BillingEngine.sessionCharge(30 * minute + 29_000L, c).minor)
-        assertEquals(1_550L, BillingEngine.sessionCharge(30 * minute + 30_000L, c).minor)
+        assertEquals(1_600L, BillingEngine.sessionCharge(30 * minute + 30_000L, c).minor) // 15.50 -> 16
     }
 
     @Test
     fun roundUpPerMinuteChargesEveryStartedMinute() {
         val c = config(RoundingPolicy.PER_MINUTE_UP)
         assertEquals(100L, BillingEngine.sessionCharge(61_000L, c).minor) // 2 started minutes
-        assertEquals(50L, BillingEngine.sessionCharge(1L, c).minor) // even 1 ms starts a minute
+        assertEquals(100L, BillingEngine.sessionCharge(1L, c).minor) // even 1 ms starts a minute
         assertEquals(1_500L, BillingEngine.sessionCharge(30 * minute, c).minor)
     }
 
@@ -66,10 +66,10 @@ class BillingEngineTest {
 
     fun roundUpToFifteenMinutes() {
         val c = config(RoundingPolicy.UP_15_MIN)
-        assertEquals(750L, charge(15, c))
+        assertEquals(800L, charge(15, c)) // 7.50 -> 8
         assertEquals(1_500L, charge(16, c)) // 16 -> 30
-        assertEquals(750L, charge(1, c)) // 1 -> 15
-        assertEquals(2_250L, charge(45, c))
+        assertEquals(800L, charge(1, c)) // 1 -> 15
+        assertEquals(2_300L, charge(45, c)) // 22.50 -> 23
     }
 
     @Test
@@ -103,13 +103,14 @@ class BillingEngineTest {
     }
 
     @Test
-    fun amountsAreRoundedHalfUpToTheMinorUnit() {
-        // 90 piastres/hour: 1 minute = 1.5 piastres -> 2; 3 minutes = 4.5 -> 5
-        val c = config(rate = Money(90))
-        assertEquals(2L, charge(1, c))
-        assertEquals(5L, charge(3, c))
-        // 10 pounds/hour: 1 minute = 16.67 piastres -> 17
-        assertEquals(17L, charge(1, config(rate = Money.ofMajor(10))))
+    fun amountsRoundHalfUpToTheWholePound() {
+        // 30 minutes at 77/hour = 38.50 -> 39; at 76/hour = 38.00 -> 38
+        assertEquals(3_900L, charge(30, config(rate = Money.ofMajor(77))))
+        assertEquals(3_800L, charge(30, config(rate = Money.ofMajor(76))))
+        // 30 minutes at 45/hour = 22.50 -> 23
+        assertEquals(2_300L, charge(30, config(rate = Money.ofMajor(45))))
+        // a tiny amount rounds away: 1 minute at 10/hour = 0.17 -> 0
+        assertEquals(0L, charge(1, config(rate = Money.ofMajor(10))))
     }
 
     @Test

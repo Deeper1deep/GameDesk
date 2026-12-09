@@ -192,8 +192,9 @@ fun FinishSessionDialog(
 
 /**
  * Records a payment against a finished session. Paying less than the total leaves the rest as
- * debt; dismissing leaves the whole bill as debt. The key is generated once per dialog so a
- * double tap on "confirm" can never record the payment twice.
+ * debt; paying more shows the change owed back to the customer; dismissing leaves the whole
+ * bill as debt. The amount is a whole number of pounds. The key is generated once per dialog
+ * so a double tap on "confirm" can never record the payment twice.
  */
 @Composable
 fun PaymentDialog(
@@ -207,9 +208,9 @@ fun PaymentDialog(
     var method by remember { mutableStateOf(PaymentMethod.CASH) }
     var reference by remember { mutableStateOf("") }
 
-    val amount = Money.parse(amountText)
-    val valid = amount != null && amount.isPositive && amount <= finished.total
-    val remaining = if (valid && amount != null) finished.total - amount else finished.total
+    val amount = Money.parseWholeMajor(amountText)
+    val valid = amount != null && amount.isPositive
+    val difference = if (amount != null) finished.total - amount else finished.total
 
     AlertDialog(
         onDismissRequest = onLater,
@@ -234,7 +235,7 @@ fun PaymentDialog(
                     label = { Text(stringResource(R.string.label_amount_paid)) },
                     isError = !valid,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ChoiceRow(
@@ -250,7 +251,17 @@ fun PaymentDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                SummaryLine(stringResource(R.string.label_remaining), Formatting.moneyWithSymbol(remaining, symbol))
+                if (difference.isNegative) {
+                    SummaryLine(
+                        stringResource(R.string.label_change),
+                        Formatting.moneyWithSymbol(Money(-difference.minor), symbol),
+                    )
+                } else {
+                    SummaryLine(
+                        stringResource(R.string.label_remaining),
+                        Formatting.moneyWithSymbol(difference, symbol),
+                    )
+                }
             }
         },
         confirmButton = {

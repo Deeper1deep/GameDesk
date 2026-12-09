@@ -31,12 +31,16 @@ class SettlementTest {
 
     @Test
 
-    fun overpaymentIsRejected() {
-        assertThrows(IllegalArgumentException::class.java) {
-            Settlement.of(Money.ofMajor(50), listOf(Money.ofMajor(60)))
-        }
-        val s = Settlement.of(Money.ofMajor(50), listOf(Money.ofMajor(40)))
-        assertThrows(IllegalArgumentException::class.java) { s.withPayment(Money.ofMajor(11)) }
+    fun overpaymentSettlesTheBillAndShowsChange() {
+        val s = Settlement.of(Money.ofMajor(50), listOf(Money.ofMajor(60)))
+        assertEquals(PaymentStatus.PAID, s.status)
+        assertEquals(0L, s.remaining.minor)
+        assertEquals(1_000L, s.change.minor)
+
+        val later = Settlement.of(Money.ofMajor(50), listOf(Money.ofMajor(40))).withPayment(Money.ofMajor(20))
+        assertEquals(PaymentStatus.PAID, later.status)
+        assertEquals(0L, later.remaining.minor)
+        assertEquals(1_000L, later.change.minor)
     }
 
     @Test

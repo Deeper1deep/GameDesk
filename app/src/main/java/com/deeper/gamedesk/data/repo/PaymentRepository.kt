@@ -33,8 +33,10 @@ class PaymentRepository(
 
     /**
      * Records one payment against a finished session. A payment may be partial; any amount left
-     * stays as debt and can be paid later with another call. Sending the same [idempotencyKey]
-     * again (double tap, retry) returns the current state without recording a second payment.
+     * stays as debt and can be paid later with another call. Paying more than the total is
+     * recorded too: the extra is change owed back to the customer ([Settlement.change]).
+     * Sending the same [idempotencyKey] again (double tap, retry) returns the current state
+     * without recording a second payment.
      */
     suspend fun paySession(
         sessionId: Long,
@@ -54,9 +56,6 @@ class PaymentRepository(
 
             if (payments.findByKey(idempotencyKey) != null) {
                 return@withTransaction Outcome.Ok(settlement) // already recorded
-            }
-            if (amount > settlement.remaining) {
-                return@withTransaction Outcome.Fail(FailReason.OVERPAYMENT)
             }
             val rowId = payments.insertIgnore(
                 Payment(

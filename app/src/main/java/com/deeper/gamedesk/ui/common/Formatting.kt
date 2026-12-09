@@ -5,18 +5,13 @@ import com.deeper.gamedesk.billing.Money
 /** Pure text formatting, kept free of Android so it can be unit tested. */
 object Formatting {
 
-    /** "1,250", "45.50": thousands separated, decimals only when there are some. No floating point. */
+    /** "1,250": whole pounds only, thousands separated; fractions round half up. No floating point. */
     fun money(amount: Money): String {
         val absolute = if (amount.minor < 0) -amount.minor else amount.minor
-        val major = absolute / Money.MINOR_PER_MAJOR
-        val fraction = absolute % Money.MINOR_PER_MAJOR
+        val major = (absolute + Money.MINOR_PER_MAJOR / 2) / Money.MINOR_PER_MAJOR
         val grouped = major.toString().reversed().chunked(3).joinToString(",").reversed()
         val sign = if (amount.minor < 0) "-" else ""
-        return if (fraction == 0L) {
-            "$sign$grouped"
-        } else {
-            "$sign$grouped.${fraction.toString().padStart(2, '0')}"
-        }
+        return "$sign$grouped"
     }
 
     fun moneyWithSymbol(amount: Money, symbol: String): String = "${money(amount)} $symbol"
