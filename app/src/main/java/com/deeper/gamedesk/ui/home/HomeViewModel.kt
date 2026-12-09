@@ -72,6 +72,10 @@ data class HomeSummary(
 data class HomeUiState(
     val cards: List<StationCard> = emptyList(),
     val summary: HomeSummary = HomeSummary(),
+    /** Shop name from settings; blank means the screen should use the app name. */
+    val shopName: String = "",
+    /** Shop logo URI from settings, or null when none was chosen. */
+    val logoUri: String? = null,
     /** Raw symbol from settings; blank means the screen should use its default. */
     val currencySymbol: String = "",
     /** Payment methods the payment dialog may offer, from settings. */
@@ -175,7 +179,14 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             revenueTodayMinor = revenue,
             collectedTodayMinor = collected,
         )
-        return HomeUiState(cards, summary, settings.currencySymbol, settings.enabledMethods())
+        return HomeUiState(
+            cards = cards,
+            summary = summary,
+            shopName = settings.shopName,
+            logoUri = settings.logoUri,
+            currencySymbol = settings.currencySymbol,
+            paymentMethods = settings.enabledMethods(),
+        )
     }
 
     // ---- actions -------------------------------------------------------------------------

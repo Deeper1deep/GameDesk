@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,6 +42,7 @@ import com.deeper.gamedesk.data.repo.FinishedSession
 import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.GDButtonStyle
+import com.deeper.gamedesk.ui.common.ShopLogoImage
 import com.deeper.gamedesk.ui.common.GDCard
 import com.deeper.gamedesk.ui.common.StatTile
 import com.deeper.gamedesk.ui.common.StatusPill
@@ -51,8 +54,25 @@ import com.deeper.gamedesk.ui.session.SessionItemsDialog
 import com.deeper.gamedesk.ui.session.StartSessionDialog
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
 import com.deeper.gamedesk.ui.theme.Spacing
+import androidx.compose.ui.unit.dp
 
 private const val WARNING_MILLIS = 5 * 60_000L
+
+@Composable
+private fun HomeHeader(shopName: String, logoUri: String?) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        ShopLogoImage(uriString = logoUri, modifier = Modifier.size(44.dp))
+        Text(
+            text = shopName.ifBlank { stringResource(R.string.app_name) },
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
 
 @Composable
 fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
@@ -98,6 +118,7 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
             contentPadding = PaddingValues(Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
+            item { HomeHeader(state.shopName, state.logoUri) }
             item { SummarySection(state.summary, symbol) }
             if (state.cards.isEmpty()) {
                 item {
