@@ -31,6 +31,9 @@ abstract class ActionViewModel : ViewModel() {
         }
     }
 
+    /** Shows a one-off confirmation or info message in the snackbar. */
+    protected suspend fun notify(resId: Int) = messageChannel.send(UiMessage(resId))
+
     /** Reports a failure to the user, or calls [onOk] when the change was really saved. */
     protected suspend fun handle(outcome: Outcome<*>, onOk: () -> Unit = {}) {
         when (outcome) {

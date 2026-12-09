@@ -36,11 +36,25 @@ data class ShopSettings(
     /** Used by every station that has no rounding of its own. */
     val roundingPolicy: RoundingPolicy = RoundingPolicy.PER_MINUTE_NEAREST,
     val minimumChargeMinor: Long = 0L,
+    /** Prefills the hourly rate of a newly added station. Null means "no default". */
+    val defaultHourlyRateMinor: Long? = null,
+    /** Payment methods offered in the payment dialogs, as enum names joined by commas. Null means all. */
+    val enabledPaymentMethods: String? = null,
     val logoUri: String? = null,
     val darkTheme: Boolean = true,
     val pinHash: String? = null,
     val pinSalt: String? = null,
 )
+
+/** The payment methods offered to the cashier, in their fixed display order. Never empty. */
+fun ShopSettings.enabledMethods(): List<PaymentMethod> {
+    val parsed = enabledPaymentMethods
+        ?.split(',')
+        ?.mapNotNull { name -> PaymentMethod.entries.firstOrNull { it.name == name.trim() } }
+        ?.distinct()
+        .orEmpty()
+    return parsed.ifEmpty { PaymentMethod.entries }
+}
 
 @Entity(tableName = "stations", indices = [Index("archived"), Index("number")])
 data class Station(

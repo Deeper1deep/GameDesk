@@ -6,6 +6,7 @@ import com.deeper.gamedesk.R
 import com.deeper.gamedesk.billing.RoundingPolicy
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.StationType
+import com.deeper.gamedesk.data.repo.AuditAction
 
 @Composable
 fun StationType.label(): String = when (this) {
@@ -26,6 +27,32 @@ fun RoundingPolicy?.label(): String = when (this) {
     RoundingPolicy.UP_15_MIN -> stringResource(R.string.rounding_15)
     RoundingPolicy.UP_30_MIN -> stringResource(R.string.rounding_30)
     RoundingPolicy.UP_60_MIN -> stringResource(R.string.rounding_60)
+}
+
+/** An audit action constant as a short Arabic label; unknown actions show as recorded. */
+@Composable
+fun String.auditLabel(): String = when (this) {
+    AuditAction.STATION_ADDED -> stringResource(R.string.audit_station_added)
+    AuditAction.STATION_ARCHIVED -> stringResource(R.string.audit_station_archived)
+    AuditAction.PRICING_CHANGED -> stringResource(R.string.audit_pricing_changed)
+    AuditAction.SESSION_FINISHED -> stringResource(R.string.audit_session_finished)
+    AuditAction.SESSION_AUTO_STOPPED -> stringResource(R.string.audit_session_auto_stopped)
+    AuditAction.DISCOUNT_APPLIED -> stringResource(R.string.audit_discount_applied)
+    AuditAction.PAYMENT_ADDED -> stringResource(R.string.audit_payment_added)
+    AuditAction.PRODUCT_ADDED -> stringResource(R.string.audit_product_added)
+    AuditAction.PRODUCT_PRICE_CHANGED -> stringResource(R.string.audit_product_price_changed)
+    AuditAction.STOCK_ADJUSTED -> stringResource(R.string.audit_stock_adjusted)
+    AuditAction.SESSION_ITEM_VOIDED -> stringResource(R.string.audit_session_item_voided)
+    AuditAction.SALE_VOIDED -> stringResource(R.string.audit_sale_voided)
+    AuditAction.EXPENSE_ADDED -> stringResource(R.string.audit_expense_added)
+    AuditAction.EXPENSE_EDITED -> stringResource(R.string.audit_expense_edited)
+    AuditAction.EXPENSE_VOIDED -> stringResource(R.string.audit_expense_voided)
+    AuditAction.DAY_CLOSED -> stringResource(R.string.audit_day_closed)
+    AuditAction.SETTINGS_CHANGED -> stringResource(R.string.audit_settings_changed)
+    AuditAction.PIN_CHANGED -> stringResource(R.string.audit_pin_changed)
+    AuditAction.BACKUP_EXPORTED -> stringResource(R.string.audit_backup_exported)
+    AuditAction.BACKUP_RESTORED -> stringResource(R.string.audit_backup_restored)
+    else -> this
 }
 
 @Composable

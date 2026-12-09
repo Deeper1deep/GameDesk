@@ -1,0 +1,519 @@
+package com.deeper.gamedesk.ui.settings
+
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deeper.gamedesk.R
+import com.deeper.gamedesk.billing.Money
+import com.deeper.gamedesk.billing.RoundingPolicy
+import com.deeper.gamedesk.data.db.PaymentMethod
+import com.deeper.gamedesk.data.db.ShopSettings
+import com.deeper.gamedesk.data.db.enabledMethods
+import com.deeper.gamedesk.ui.common.ChoiceRow
+import com.deeper.gamedesk.ui.common.Formatting
+import com.deeper.gamedesk.ui.common.GDButton
+import com.deeper.gamedesk.ui.common.GDButtonStyle
+import com.deeper.gamedesk.ui.common.GDCard
+import com.deeper.gamedesk.ui.common.appViewModel
+import com.deeper.gamedesk.ui.common.auditLabel
+import com.deeper.gamedesk.ui.common.label
+import com.deeper.gamedesk.ui.theme.Spacing
+import java.time.LocalDate
+
+@Composable
+fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewModel(it) }) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { snackbar.showSnackbar(context.getString(it.resId)) }
+    }
+
+    // Editable copies of the text fields, filled from the stored settings once they arrive.
+    var initialized by remember { mutableStateOf(false) }
+    var shopName by rememberSaveable { mutableStateOf("") }
+    var symbol by rememberSaveable { mutableStateOf("") }
+    var defaultRateText by rememberSaveable { mutableStateOf("") }
+    var minimumText by rememberSaveable { mutableStateOf("") }
+    var rounding by remember { mutableStateOf(RoundingPolicy.PER_MINUTE_NEAREST) }
+    LaunchedEffect(state.settings) {
+        if (!initialized) {
+            val s = state.settings
+            shopName = s.shopName
+            symbol = s.currencySymbol
+            defaultRateText = s.defaultHourlyRateMinor?.let { Formatting.money(Money(it)).replace(",", "") } ?: ""
+            minimumText = if (s.minimumChargeMinor > 0) Formatting.money(Money(s.minimumChargeMinor)).replace(",", "") else ""
+            rounding = s.roundingPolicy
+            initialized = true
+        }
+    }
+
+    var pendingImport by remember { mutableStateOf<Uri?>(null) }
+    var pinDialog by remember { mutableStateOf<PinDialogKind?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri -> uri?.let(viewModel::exportBackup) }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let { pendingImport = it } }
+    val logoLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        uri?.let {
+            try {
+                context.contentResolver.takePersistableUriPermission(it, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (denied: SecurityException) {
+                // Some providers do not offer persistable grants; the URI still works this session.
+            }
+            viewModel.setLogo(it.toString())
+        }
+    }
+
+    val defaultRate = if (defaultRateText.isBlank()) Money.ZERO else Money.parseWholeMajor(defaultRateText)
+    val minimum = if (minimumText.isBlank()) Money.ZERO else Money.parseWholeMajor(minimumText)
+    val moneyValid = defaultRate != null && minimum != null
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(Spacing.md),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(Spacing.lg),
+        ) {
+            item {
+                ShopCard(
+                    settings = state.settings,
+                    shopName = shopName,
+                    onShopName = { shopName = it },
+                    symbol = symbol,
+                    onSymbol = { symbol = it },
+                    onChooseLogo = { logoLauncher.launch(arrayOf("image/*")) },
+                    onRemoveLogo = viewModel::clearLogo,
+                )
+            }
+            item {
+                BillingCard(
+                    defaultRateText = defaultRateText,
+                    onDefaultRate = { defaultRateText = it },
+                    minimumText = minimumText,
+                    onMinimum = { minimumText = it },
+                    rounding = rounding,
+                    onRounding = { rounding = it },
+                    moneyValid = moneyValid,
+                    onSave = {
+                        viewModel.saveBasics(
+                            shopName,
+                            symbol,
+                            defaultRate?.takeIf { defaultRateText.isNotBlank() },
+                            minimum ?: Money.ZERO,
+                            rounding,
+                        )
+                    },
+                )
+            }
+            item {
+                PaymentMethodsCard(settings = state.settings, onToggle = viewModel::toggleMethod)
+            }
+            item {
+                AppearanceCard(dark = state.settings.darkTheme, onChange = viewModel::setDarkTheme)
+            }
+            item {
+                SecurityCard(pinSet = state.settings.pinHash != null, onAction = { pinDialog = it })
+            }
+            item {
+                BackupCard(
+                    onExport = { exportLauncher.launch("gamedesk-backup-${LocalDate.now()}.json") },
+                    onImport = { importLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
+                )
+            }
+            item {
+                AuditCard(state = state)
+            }
+        }
+        SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
+    }
+
+    pendingImport?.let { uri ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text(stringResource(R.string.backup_confirm_title)) },
+            text = { Text(stringResource(R.string.backup_confirm_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImport = null
+                    viewModel.importBackup(uri)
+                }) { Text(stringResource(R.string.action_import)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingImport = null }) { Text(stringResource(R.string.action_cancel)) }
+            },
+        )
+    }
+
+    pinDialog?.let { kind ->
+        PinDialog(
+            kind = kind,
+            onDismiss = { pinDialog = null },
+            onSet = { pin, confirm -> viewModel.setPin(pin, confirm); pinDialog = null },
+            onChange = { old, pin, confirm -> viewModel.changePin(old, pin, confirm); pinDialog = null },
+            onRemove = { pin -> viewModel.clearPin(pin); pinDialog = null },
+        )
+    }
+}
+
+private enum class PinDialogKind { SET, CHANGE, REMOVE }
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+@Composable
+private fun ShopCard(
+    settings: ShopSettings,
+    shopName: String,
+    onShopName: (String) -> Unit,
+    symbol: String,
+    onSymbol: (String) -> Unit,
+    onChooseLogo: () -> Unit,
+    onRemoveLogo: () -> Unit,
+) {
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            SectionTitle(stringResource(R.string.settings_section_shop))
+            OutlinedTextField(
+                value = shopName,
+                onValueChange = onShopName,
+                label = { Text(stringResource(R.string.settings_shop_name)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = symbol,
+                onValueChange = onSymbol,
+                label = { Text(stringResource(R.string.settings_currency)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (settings.logoUri != null) R.string.settings_logo_set else R.string.settings_logo_none,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onChooseLogo) { Text(stringResource(R.string.settings_logo_choose)) }
+                if (settings.logoUri != null) {
+                    TextButton(onClick = onRemoveLogo) { Text(stringResource(R.string.settings_logo_remove)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BillingCard(
+    defaultRateText: String,
+    onDefaultRate: (String) -> Unit,
+    minimumText: String,
+    onMinimum: (String) -> Unit,
+    rounding: RoundingPolicy,
+    onRounding: (RoundingPolicy) -> Unit,
+    moneyValid: Boolean,
+    onSave: () -> Unit,
+) {
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            SectionTitle(stringResource(R.string.settings_section_billing))
+            OutlinedTextField(
+                value = defaultRateText,
+                onValueChange = onDefaultRate,
+                label = { Text(stringResource(R.string.settings_default_rate)) },
+                isError = !moneyValid,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = minimumText,
+                onValueChange = onMinimum,
+                label = { Text(stringResource(R.string.settings_minimum_charge)) },
+                isError = !moneyValid,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = stringResource(R.string.settings_rounding),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            ChoiceRow(
+                options = RoundingPolicy.entries,
+                selected = rounding,
+                label = { it.label() },
+                onSelect = onRounding,
+            )
+            GDButton(
+                text = stringResource(R.string.action_save),
+                onClick = onSave,
+                enabled = moneyValid,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PaymentMethodsCard(settings: ShopSettings, onToggle: (PaymentMethod) -> Unit) {
+    val enabled = settings.enabledMethods()
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            SectionTitle(stringResource(R.string.settings_section_payment_methods))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            ) {
+                PaymentMethod.entries.forEach { method ->
+                    FilterChip(
+                        selected = method in enabled,
+                        onClick = { onToggle(method) },
+                        label = { Text(method.label()) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppearanceCard(dark: Boolean, onChange: (Boolean) -> Unit) {
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = stringResource(R.string.settings_dark_theme),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(checked = dark, onCheckedChange = onChange)
+        }
+    }
+}
+
+@Composable
+private fun SecurityCard(pinSet: Boolean, onAction: (PinDialogKind) -> Unit) {
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            SectionTitle(stringResource(R.string.settings_section_security))
+            Text(
+                text = stringResource(if (pinSet) R.string.settings_pin_set else R.string.settings_pin_not_set),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.settings_pin_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (pinSet) {
+                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                    GDButton(
+                        text = stringResource(R.string.settings_pin_change),
+                        onClick = { onAction(PinDialogKind.CHANGE) },
+                        style = GDButtonStyle.SECONDARY,
+                    )
+                    GDButton(
+                        text = stringResource(R.string.settings_pin_remove),
+                        onClick = { onAction(PinDialogKind.REMOVE) },
+                        style = GDButtonStyle.DANGER,
+                    )
+                }
+            } else {
+                GDButton(
+                    text = stringResource(R.string.settings_pin_set_action),
+                    onClick = { onAction(PinDialogKind.SET) },
+                    style = GDButtonStyle.SECONDARY,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupCard(onExport: () -> Unit, onImport: () -> Unit) {
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            SectionTitle(stringResource(R.string.settings_section_backup))
+            Text(
+                text = stringResource(R.string.settings_backup_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            GDButton(
+                text = stringResource(R.string.settings_backup_export),
+                onClick = onExport,
+                style = GDButtonStyle.SECONDARY,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            GDButton(
+                text = stringResource(R.string.settings_backup_import),
+                onClick = onImport,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AuditCard(state: SettingsUiState) {
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            SectionTitle(stringResource(R.string.settings_section_audit))
+            if (state.audit.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.audit_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                state.audit.forEach { event ->
+                    Column {
+                        Text(
+                            text = "${Formatting.dateTime(event.atWall)} — ${event.action.auditLabel()}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        event.detail?.let { detail ->
+                            Text(
+                                text = detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinDialog(
+    kind: PinDialogKind,
+    onDismiss: () -> Unit,
+    onSet: (String, String) -> Unit,
+    onChange: (String, String, String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    var current by rememberSaveable { mutableStateOf("") }
+    var pin by rememberSaveable { mutableStateOf("") }
+    var confirm by rememberSaveable { mutableStateOf("") }
+    val ready = when (kind) {
+        PinDialogKind.SET -> pin.isNotBlank() && confirm.isNotBlank()
+        PinDialogKind.CHANGE -> current.isNotBlank() && pin.isNotBlank() && confirm.isNotBlank()
+        PinDialogKind.REMOVE -> current.isNotBlank()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                stringResource(
+                    when (kind) {
+                        PinDialogKind.SET -> R.string.settings_pin_set_action
+                        PinDialogKind.CHANGE -> R.string.settings_pin_change
+                        PinDialogKind.REMOVE -> R.string.settings_pin_remove
+                    },
+                ),
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                if (kind != PinDialogKind.SET) {
+                    PinField(current, { current = it }, R.string.settings_pin_current)
+                }
+                if (kind != PinDialogKind.REMOVE) {
+                    PinField(pin, { pin = it }, R.string.settings_pin_new)
+                    PinField(confirm, { confirm = it }, R.string.settings_pin_confirm)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = ready,
+                onClick = {
+                    when (kind) {
+                        PinDialogKind.SET -> onSet(pin, confirm)
+                        PinDialogKind.CHANGE -> onChange(current, pin, confirm)
+                        PinDialogKind.REMOVE -> onRemove(current)
+                    }
+                },
+            ) { Text(stringResource(R.string.action_save)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
+}
+
+@Composable
+private fun PinField(value: String, onChange: (String) -> Unit, label: Int) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { if (it.length <= 8 && it.all(Char::isDigit)) onChange(it) },
+        label = { Text(stringResource(label)) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}

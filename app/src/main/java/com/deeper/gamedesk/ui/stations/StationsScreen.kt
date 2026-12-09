@@ -99,6 +99,7 @@ fun StationsScreen(viewModel: StationsViewModel = appViewModel { StationsViewMod
 
             station = null,
             suggestedNumber = (state.stations.maxOfOrNull { it.number } ?: 0) + 1,
+            defaultHourlyRate = state.defaultHourlyRateMinor?.let { Money(it) },
             onSave = { draft -> viewModel.add(draft) { editing = null } },
             onArchive = null,
             onDismiss = { editing = null },

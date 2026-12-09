@@ -8,7 +8,9 @@ import com.deeper.gamedesk.data.db.DailyClosing
 import com.deeper.gamedesk.data.db.DebtRow
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.ProductSold
+import com.deeper.gamedesk.data.db.ShopSettings
 import com.deeper.gamedesk.data.db.StationPerformance
+import com.deeper.gamedesk.data.db.enabledMethods
 import com.deeper.gamedesk.data.repo.PeriodReport
 import com.deeper.gamedesk.ui.common.ActionViewModel
 import java.time.LocalDate
@@ -38,6 +40,8 @@ data class ReportsUiState(
     val closingOfDay: DailyClosing? = null,
     val closings: List<DailyClosing> = emptyList(),
     val currencySymbol: String = "",
+    /** Payment methods the debt-payment dialog may offer, from settings. */
+    val paymentMethods: List<PaymentMethod> = PaymentMethod.entries,
 )
 
 class ReportsViewModel(private val container: AppContainer) : ActionViewModel() {
@@ -67,13 +71,13 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
         ticker,
         container.settings.observe(),
         container.closings.observeAll(),
-    ) { sel, _, _, settings, closings -> Triple(sel, settings.currencySymbol, closings) }
-        .mapLatest { (sel, symbol, closings) -> load(sel, symbol, closings) }
+    ) { sel, _, _, settings, closings -> Triple(sel, settings, closings) }
+        .mapLatest { (sel, settings, closings) -> load(sel, settings, closings) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReportsUiState())
 
     private suspend fun load(
         sel: PeriodSelection,
-        symbol: String,
+        settings: ShopSettings,
         closings: List<DailyClosing>,
     ): ReportsUiState {
         val (from, to) = sel.range(zone())
@@ -91,7 +95,8 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
                 null
             },
             closings = closings,
-            currencySymbol = symbol,
+            currencySymbol = settings.currencySymbol,
+            paymentMethods = settings.enabledMethods(),
         )
     }
 

@@ -1,6 +1,8 @@
 package com.deeper.gamedesk.ui.common
 
 import com.deeper.gamedesk.billing.Money
+import java.time.Instant
+import java.time.ZoneId
 
 /** Pure text formatting, kept free of Android so it can be unit tested. */
 object Formatting {
@@ -26,6 +28,13 @@ object Formatting {
         return "${two(hours)}:${two(minutes)}:${two(seconds)}"
     }
 
+
+    /** A wall-clock moment as "yyyy-MM-dd HH:mm", digits always western so Arabic text stays aligned. */
+    fun dateTime(wallMillis: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+        val t = Instant.ofEpochMilli(wallMillis).atZone(zone)
+        return "${t.year}-${two(t.monthValue.toLong())}-${two(t.dayOfMonth.toLong())} " +
+            "${two(t.hour.toLong())}:${two(t.minute.toLong())}"
+    }
 
     private fun two(value: Long): String = value.toString().padStart(2, '0')
 }

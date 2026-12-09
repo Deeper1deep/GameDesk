@@ -150,4 +150,8 @@ interface AuditDao {
 
     @Query("SELECT * FROM audit_events ORDER BY id")
     suspend fun all(): List<AuditEvent>
+
+    /** The most recent events first, for the audit-log viewer in settings. */
+    @Query("SELECT * FROM audit_events ORDER BY id DESC LIMIT :limit")
+    fun observeRecent(limit: Int): Flow<List<AuditEvent>>
 }

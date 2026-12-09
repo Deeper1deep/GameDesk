@@ -173,6 +173,7 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
         PaymentDialog(
             finished = finished,
             symbol = symbol,
+            methods = state.paymentMethods,
             onConfirm = { amount, method, reference, key, tip ->
                 viewModel.pay(finished.sessionId, amount, method, reference, key, tip) { paymentFor = null }
             },

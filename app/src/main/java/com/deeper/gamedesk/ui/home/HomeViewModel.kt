@@ -14,9 +14,11 @@ import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.Product
 import com.deeper.gamedesk.data.db.Session
 import com.deeper.gamedesk.data.db.SessionItem
+import com.deeper.gamedesk.data.db.ShopSettings
 import com.deeper.gamedesk.data.db.Station
 import com.deeper.gamedesk.data.db.StationStatus
 import com.deeper.gamedesk.data.db.clockState
+import com.deeper.gamedesk.data.db.enabledMethods
 import com.deeper.gamedesk.data.db.pricing
 import com.deeper.gamedesk.data.repo.FinishedSession
 import com.deeper.gamedesk.data.repo.Outcome
@@ -72,6 +74,8 @@ data class HomeUiState(
     val summary: HomeSummary = HomeSummary(),
     /** Raw symbol from settings; blank means the screen should use its default. */
     val currencySymbol: String = "",
+    /** Payment methods the payment dialog may offer, from settings. */
+    val paymentMethods: List<PaymentMethod> = PaymentMethod.entries,
 )
 
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
@@ -116,7 +120,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         todayMoney,
         tick,
     ) { stations, open, settings, money, _ ->
-        buildState(stations, open.first, open.second, settings.currencySymbol, money.first, money.second)
+        buildState(stations, open.first, open.second, settings, money.first, money.second)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
     /** Products that can be sold, for the "add products" picker. */
@@ -130,7 +134,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         stations: List<Station>,
         open: List<Session>,
         itemTotals: Map<Long, Long>,
-        symbol: String,
+        settings: ShopSettings,
         revenue: Long,
         collected: Long,
     ): HomeUiState {
@@ -171,7 +175,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             revenueTodayMinor = revenue,
             collectedTodayMinor = collected,
         )
-        return HomeUiState(cards, summary, symbol)
+        return HomeUiState(cards, summary, settings.currencySymbol, settings.enabledMethods())
     }
 
     // ---- actions -------------------------------------------------------------------------

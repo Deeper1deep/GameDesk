@@ -6,6 +6,7 @@ import com.deeper.gamedesk.alarm.SessionAlarmScheduler
 import com.deeper.gamedesk.alarm.SessionNotifications
 import com.deeper.gamedesk.billing.TimeSource
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.backup.BackupRepository
 import com.deeper.gamedesk.data.repo.AuditLogger
 import com.deeper.gamedesk.data.repo.DailyClosingRepository
 import com.deeper.gamedesk.data.repo.ExpenseRepository
@@ -22,14 +23,15 @@ import kotlinx.coroutines.SupervisorJob
 
 /** Wires the app together by hand: one database, one clock, one instance of each repository. */
 class AppContainer(context: Context) {
-    private val appContext = context.applicationContext
+    /** Application context, for file pickers and the content resolver. */
+    val appContext: Context = context.applicationContext
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val time: TimeSource = SystemTimeSource(context)
     val database: GameDeskDatabase = GameDeskDatabase.create(context)
     private val audit = AuditLogger(database.auditDao(), time)
 
-    val settings = SettingsRepository(database.settingsDao())
+    val settings = SettingsRepository(database.settingsDao(), audit)
     val stations = StationRepository(database, time, audit)
     val sessions = SessionRepository(database, time, audit)
     val payments = PaymentRepository(database, time, audit)
@@ -38,6 +40,7 @@ class AppContainer(context: Context) {
     val expenses = ExpenseRepository(database, time, audit)
     val reports = ReportRepository(database)
     val closings = DailyClosingRepository(database, time, audit, reports)
+    val backup = BackupRepository(database, time, audit)
 
     /** Starts the work that must run while the app process is alive (time-up alarms). */
     fun start() {

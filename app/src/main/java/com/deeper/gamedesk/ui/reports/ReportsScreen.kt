@@ -282,6 +282,7 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
         DebtPaymentDialog(
             debt = debt,
             symbol = symbol,
+            methods = state.paymentMethods,
             onConfirm = { amount, method, reference, key ->
                 viewModel.payDebt(debt, amount, method, reference, key) { payingDebt = null }
             },

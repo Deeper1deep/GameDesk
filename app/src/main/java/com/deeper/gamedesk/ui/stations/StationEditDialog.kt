@@ -41,6 +41,7 @@ import com.deeper.gamedesk.ui.theme.Spacing
 fun StationEditDialog(
     station: Station?,
     suggestedNumber: Int,
+    defaultHourlyRate: Money? = null,
     onSave: (StationDraft) -> Unit,
     onArchive: (() -> Unit)?,
     onDismiss: () -> Unit,
@@ -49,7 +50,11 @@ fun StationEditDialog(
     var name by remember { mutableStateOf(station?.name ?: "") }
     var type by remember { mutableStateOf(station?.type ?: StationType.PS4) }
     var rateText by remember {
-        mutableStateOf(station?.let { Formatting.money(Money(it.hourlyRateMinor)).replace(",", "") } ?: "")
+        mutableStateOf(
+            station?.let { Formatting.money(Money(it.hourlyRateMinor)).replace(",", "") }
+                ?: defaultHourlyRate?.let { Formatting.money(it).replace(",", "") }
+                ?: "",
+        )
     }
     var rounding by remember { mutableStateOf<RoundingPolicy?>(station?.roundingPolicy) }
     var minimumText by remember {

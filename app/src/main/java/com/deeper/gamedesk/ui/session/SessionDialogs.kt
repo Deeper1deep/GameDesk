@@ -200,12 +200,13 @@ fun FinishSessionDialog(
 fun PaymentDialog(
     finished: FinishedSession,
     symbol: String,
+    methods: List<PaymentMethod> = PaymentMethod.entries,
     onConfirm: (amount: Money, method: PaymentMethod, reference: String, idempotencyKey: String, tip: Boolean) -> Unit,
     onLater: () -> Unit,
 ) {
     val key = remember { UUID.randomUUID().toString() }
     var amountText by remember { mutableStateOf(Formatting.money(finished.total).replace(",", "")) }
-    var method by remember { mutableStateOf(PaymentMethod.CASH) }
+    var method by remember { mutableStateOf(methods.first()) }
     var reference by remember { mutableStateOf("") }
     var tip by remember { mutableStateOf(false) }
 
@@ -240,7 +241,7 @@ fun PaymentDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ChoiceRow(
-                    options = PaymentMethod.entries,
+                    options = methods,
                     selected = method,
                     label = { it.label() },
                     onSelect = { method = it },

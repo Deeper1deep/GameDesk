@@ -18,4 +18,6 @@ enum class FailReason {
     OVERPAYMENT,
     INSUFFICIENT_STOCK,
     ALREADY_CLOSED,
+    INVALID_BACKUP,
+    WRONG_PIN,
 }

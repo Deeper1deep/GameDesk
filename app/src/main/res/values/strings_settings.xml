@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings screen -->
+    <string name="settings_section_shop">المحل</string>
+    <string name="settings_shop_name">اسم المحل</string>
+    <string name="settings_currency">رمز العملة (مثال: ج.م)</string>
+    <string name="settings_logo">شعار المحل</string>
+    <string name="settings_logo_none">لم يُختر شعار بعد</string>
+    <string name="settings_logo_set">تم اختيار شعار</string>
+    <string name="settings_logo_choose">اختيار صورة</string>
+    <string name="settings_logo_remove">إزالة الشعار</string>
+    <string name="settings_section_billing">الفوترة</string>
+    <string name="settings_default_rate">سعر الساعة الافتراضي للأجهزة الجديدة</string>
+    <string name="settings_minimum_charge">الحد الأدنى للحساب</string>
+    <string name="settings_rounding">التقريب الافتراضي</string>
+    <string name="settings_section_payment_methods">طرق الدفع</string>
+    <string name="err_need_one_method">لا يمكن إيقاف كل طرق الدفع</string>
+    <string name="settings_section_appearance">المظهر</string>
+    <string name="settings_dark_theme">المظهر الداكن</string>
+    <string name="msg_settings_saved">تم حفظ الإعدادات</string>
+
+    <!-- PIN -->
+    <string name="settings_section_security">الحماية</string>
+    <string name="settings_pin_not_set">لم يُعيَّن رمز PIN</string>
+    <string name="settings_pin_set">رمز PIN مفعَّل</string>
+    <string name="settings_pin_note">عند تعيين الرمز سيُطلب عند فتح التطبيق. لا توجد طريقة لاسترجاع رمز منسى، فاحتفظ به جيدًا.</string>
+    <string name="settings_pin_set_action">تعيين رمز PIN</string>
+    <string name="settings_pin_change">تغيير الرمز</string>
+    <string name="settings_pin_remove">إزالة الرمز</string>
+    <string name="settings_pin_new">الرمز الجديد (4 أرقام أو أكثر)</string>
+    <string name="settings_pin_confirm">تأكيد الرمز</string>
+    <string name="settings_pin_current">الرمز الحالي</string>
+    <string name="err_pin_mismatch">الرمزان غير متطابقين</string>
+    <string name="err_wrong_pin">رمز PIN غير صحيح</string>
+    <string name="msg_pin_saved">تم حفظ رمز PIN</string>
+    <string name="msg_pin_removed">تمت إزالة رمز PIN</string>
+    <string name="lock_title">أدخل رمز PIN</string>
+    <string name="lock_unlock">فتح</string>
+
+    <!-- Backup -->
+    <string name="settings_section_backup">النسخ الاحتياطي</string>
+    <string name="settings_backup_export">تصدير نسخة احتياطية</string>
+    <string name="settings_backup_import">استيراد نسخة احتياطية</string>
+    <string name="settings_backup_note">ملف JSON كامل بكل بيانات المحل: الأجهزة والجلسات والمنتجات والمبيعات والمدفوعات والمصروفات والإقفالات والإعدادات.</string>
+    <string name="backup_confirm_title">استيراد نسخة احتياطية؟</string>
+    <string name="backup_confirm_text">سيُتحقق من الملف أولًا، ثم يحل محل كل البيانات الحالية. لا يمكن التراجع عن ذلك.</string>
+    <string name="action_import">استيراد</string>
+    <string name="msg_backup_exported">تم تصدير النسخة الاحتياطية</string>
+    <string name="msg_backup_restored">تمت استعادة النسخة الاحتياطية</string>
+    <string name="err_invalid_backup">ملف النسخة الاحتياطية غير صالح</string>
+    <string name="err_backup_write_failed">تعذر حفظ ملف النسخة الاحتياطية</string>
+
+    <!-- Audit log -->
+    <string name="settings_section_audit">سجل النشاط</string>
+    <string name="audit_empty">لا يوجد نشاط مسجل بعد</string>
+    <string name="audit_station_added">إضافة جهاز</string>
+    <string name="audit_station_archived">أرشفة جهاز</string>
+    <string name="audit_pricing_changed">تعديل أسعار</string>
+    <string name="audit_session_finished">إنهاء جلسة</string>
+    <string name="audit_session_auto_stopped">إيقاف جلسة تلقائيًا</string>
+    <string name="audit_discount_applied">تطبيق خصم</string>
+    <string name="audit_payment_added">تسجيل دفعة</string>
+    <string name="audit_product_added">إضافة منتج</string>
+    <string name="audit_product_price_changed">تعديل سعر منتج</string>
+    <string name="audit_stock_adjusted">تعديل مخزون</string>
+    <string name="audit_session_item_voided">إلغاء منتج من جلسة</string>
+    <string name="audit_sale_voided">إلغاء مبيعة</string>
+    <string name="audit_expense_added">إضافة مصروف</string>
+    <string name="audit_expense_edited">تعديل مصروف</string>
+    <string name="audit_expense_voided">إلغاء مصروف</string>
+    <string name="audit_day_closed">إقفال اليومية</string>
+    <string name="audit_settings_changed">تعديل الإعدادات</string>
+    <string name="audit_pin_changed">تغيير رمز الحماية</string>
+    <string name="audit_backup_exported">تصدير نسخة احتياطية</string>
+    <string name="audit_backup_restored">استعادة نسخة احتياطية</string>
+</resources>

@@ -20,6 +20,8 @@ import kotlinx.coroutines.launch
 data class StationsUiState(
     val stations: List<Station> = emptyList(),
     val currencySymbol: String = "",
+    /** Prefills the hourly rate field of a newly added station. */
+    val defaultHourlyRateMinor: Long? = null,
 )
 
 class StationsViewModel(private val container: AppContainer) : ViewModel() {
@@ -28,7 +30,7 @@ class StationsViewModel(private val container: AppContainer) : ViewModel() {
         container.stations.observeActive(),
         container.settings.observe(),
     ) { stations, settings ->
-        StationsUiState(stations, settings.currencySymbol)
+        StationsUiState(stations, settings.currencySymbol, settings.defaultHourlyRateMinor)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StationsUiState())
 
 

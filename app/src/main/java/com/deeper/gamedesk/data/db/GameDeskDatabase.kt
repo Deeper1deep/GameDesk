@@ -15,6 +15,14 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     }
 }
 
+/** v5: shop defaults grow: a default hourly rate for new stations and enabled payment methods. */
+val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE shop_settings ADD COLUMN defaultHourlyRateMinor INTEGER")
+        db.execSQL("ALTER TABLE shop_settings ADD COLUMN enabledPaymentMethods TEXT")
+    }
+}
+
 /** v3: payments can carry a tip (change the customer chose to leave). */
 val MIGRATION_2_3: Migration = object : Migration(2, 3) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -72,7 +80,7 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
         Operator::class,
         AuditEvent::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class GameDeskDatabase : RoomDatabase() {
@@ -87,6 +95,7 @@ abstract class GameDeskDatabase : RoomDatabase() {
     abstract fun expenseDao(): ExpenseDao
     abstract fun reportDao(): ReportDao
     abstract fun closingDao(): ClosingDao
+    abstract fun backupDao(): BackupDao
 
     companion object {
         const val FILE_NAME = "gamedesk.db"
@@ -94,7 +103,7 @@ abstract class GameDeskDatabase : RoomDatabase() {
         // No destructive fallback: a schema change must ship with a real migration.
         fun create(context: Context): GameDeskDatabase =
             Room.databaseBuilder(context.applicationContext, GameDeskDatabase::class.java, FILE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
     }
 }

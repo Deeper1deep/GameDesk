@@ -19,4 +19,6 @@ fun FailReason.messageRes(): Int = when (this) {
     FailReason.OVERPAYMENT -> R.string.err_overpayment
     FailReason.INSUFFICIENT_STOCK -> R.string.err_insufficient_stock
     FailReason.ALREADY_CLOSED -> R.string.err_already_closed
+    FailReason.INVALID_BACKUP -> R.string.err_invalid_backup
+    FailReason.WRONG_PIN -> R.string.err_wrong_pin
 }

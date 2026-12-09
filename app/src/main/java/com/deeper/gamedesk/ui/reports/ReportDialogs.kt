@@ -93,13 +93,14 @@ fun CustomRangeDialog(
 fun DebtPaymentDialog(
     debt: DebtRow,
     symbol: String,
+    methods: List<PaymentMethod> = PaymentMethod.entries,
     onConfirm: (amount: Money, method: PaymentMethod, reference: String, idempotencyKey: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val key = remember { UUID.randomUUID().toString() }
     val remainingNow = Money(debt.totalMinor - debt.paidMinor)
     var amountText by remember { mutableStateOf(Formatting.money(remainingNow).replace(",", "")) }
-    var method by remember { mutableStateOf(PaymentMethod.CASH) }
+    var method by remember { mutableStateOf(methods.first()) }
     var reference by remember { mutableStateOf("") }
 
     val amount = Money.parse(amountText)
@@ -126,7 +127,7 @@ fun DebtPaymentDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 ChoiceRow(
-                    options = PaymentMethod.entries,
+                    options = methods,
                     selected = method,
                     label = { it.label() },
                     onSelect = { method = it },

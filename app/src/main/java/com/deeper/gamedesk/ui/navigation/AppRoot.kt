@@ -22,7 +22,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -30,6 +29,7 @@ import com.deeper.gamedesk.R
 import com.deeper.gamedesk.ui.home.HomeScreen
 import com.deeper.gamedesk.ui.reports.ReportsScreen
 import com.deeper.gamedesk.ui.sales.SalesScreen
+import com.deeper.gamedesk.ui.settings.SettingsScreen
 import com.deeper.gamedesk.ui.stations.StationsScreen
 
 /** The five top-level destinations, in the order they appear in the bottom bar. */
@@ -80,14 +80,7 @@ fun AppRoot() {
                 Tab.STATIONS -> StationsScreen()
                 Tab.SALES -> SalesScreen()
                 Tab.REPORTS -> ReportsScreen()
-                // Real screens replace this placeholder one phase at a time.
-                else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = stringResource(selected.label) + " — " + stringResource(R.string.screen_under_construction),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Tab.SETTINGS -> SettingsScreen()
             }
         }
     }
