@@ -87,7 +87,10 @@ class SettingsViewModel(private val container: AppContainer) : ActionViewModel()
             notify(R.string.err_pin_mismatch)
             return@guarded
         }
-        handle(container.settings.setPin(pin)) { notify(R.string.msg_pin_saved) }
+        when (val outcome = container.settings.setPin(pin)) {
+            is Outcome.Ok -> notify(R.string.msg_pin_saved)
+            is Outcome.Fail -> handle(outcome)
+        }
     }
 
     fun changePin(currentPin: String, pin: String, confirm: String) = guarded {
@@ -99,11 +102,17 @@ class SettingsViewModel(private val container: AppContainer) : ActionViewModel()
             notify(R.string.err_pin_mismatch)
             return@guarded
         }
-        handle(container.settings.setPin(pin)) { notify(R.string.msg_pin_saved) }
+        when (val outcome = container.settings.setPin(pin)) {
+            is Outcome.Ok -> notify(R.string.msg_pin_saved)
+            is Outcome.Fail -> handle(outcome)
+        }
     }
 
     fun clearPin(pin: String) = guarded {
-        handle(container.settings.clearPin(pin)) { notify(R.string.msg_pin_removed) }
+        when (val outcome = container.settings.clearPin(pin)) {
+            is Outcome.Ok -> notify(R.string.msg_pin_removed)
+            is Outcome.Fail -> handle(outcome)
+        }
     }
 
     /** Used by the lock screen; [onResult] gets true when the PIN matched. */
