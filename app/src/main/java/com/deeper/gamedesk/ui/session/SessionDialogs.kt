@@ -149,7 +149,7 @@ fun FinishSessionDialog(
     onDismiss: () -> Unit,
 ) {
     var discountText by remember { mutableStateOf("") }
-    val discount = if (discountText.isBlank()) Money.ZERO else Money.parse(discountText)
+    val discount = if (discountText.isBlank()) Money.ZERO else Money.parseWholeMajor(discountText)
     val play = Money(card.playChargeMinor)
     val items = Money(card.itemsMinor)
     val subtotal = play + items
@@ -172,7 +172,7 @@ fun FinishSessionDialog(
                     label = { Text(stringResource(R.string.field_discount)) },
                     isError = !discountValid,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 SummaryLine(stringResource(R.string.label_total), Formatting.moneyWithSymbol(total, symbol), bold = true)

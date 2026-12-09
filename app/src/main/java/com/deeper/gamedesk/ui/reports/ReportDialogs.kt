@@ -171,7 +171,7 @@ fun DayClosingDialog(
     var actualText by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
 
-    val actual = Money.parse(actualText)
+    val actual = Money.parseWholeMajor(actualText)
     val expected = report.expectedCash
 
     AlertDialog(
@@ -204,7 +204,7 @@ fun DayClosingDialog(
                     label = { Text(stringResource(R.string.closing_actual_cash)) },
                     isError = actualText.isNotBlank() && actual == null,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (actual != null) {

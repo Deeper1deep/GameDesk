@@ -52,8 +52,8 @@ fun ProductEditDialog(
     var lowText by remember { mutableStateOf((product?.lowStockThreshold ?: 0).toString()) }
     var track by remember { mutableStateOf(product?.trackStock ?: true) }
 
-    val price = Money.parse(priceText)
-    val cost = if (costText.isBlank()) null else Money.parse(costText)
+    val price = Money.parseWholeMajor(priceText)
+    val cost = if (costText.isBlank()) null else Money.parseWholeMajor(costText)
     val costValid = costText.isBlank() || cost != null
     val stock = stockText.trim().toIntOrNull()
     val low = lowText.trim().toIntOrNull()
@@ -91,7 +91,7 @@ fun ProductEditDialog(
                     label = { Text(stringResource(R.string.field_product_price)) },
                     isError = price == null || !price.isPositive,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -100,7 +100,7 @@ fun ProductEditDialog(
                     label = { Text(stringResource(R.string.field_product_cost)) },
                     isError = !costValid,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(

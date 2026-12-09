@@ -185,7 +185,7 @@ private fun ExpenseDialog(
     }
     var note by remember { mutableStateOf(expense?.note ?: "") }
 
-    val amount = Money.parse(amountText)
+    val amount = Money.parseWholeMajor(amountText)
     val valid = amount != null && amount.isPositive
 
     AlertDialog(
@@ -211,7 +211,7 @@ private fun ExpenseDialog(
                     label = { Text(stringResource(R.string.field_expense_amount)) },
                     isError = !valid,
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
