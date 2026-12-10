@@ -75,9 +75,12 @@ jobs:
             fi
             sleep 5
           done
-          sleep 8
+          sleep 6
+          adb exec-out screencap -p > settings-top.png
+          for i in 1 2 3 4 5 6 7 8; do adb shell input swipe 160 560 160 180 120; sleep 1; done
+          sleep 3
           adb exec-out screencap -p > settings-update.png
-          ls -l settings-update.png
+          ls -l settings-*.png
           SH
           chmod +x capture.sh
 
@@ -95,6 +98,6 @@ jobs:
           git config user.name "GameDesk bot"
           git config user.email "bot@users.noreply.github.com"
           git checkout -B screenshot-artifacts
-          git add -f settings-update.png
+          git add -f settings-update.png settings-top.png
           git commit -m "Add the settings screenshot"
           git push -f origin screenshot-artifacts
