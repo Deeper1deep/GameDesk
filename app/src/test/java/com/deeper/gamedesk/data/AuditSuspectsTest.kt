@@ -393,7 +393,7 @@ class AuditSuspectsTest {
         val row = db.sessionDao().get(session)!!
         assertEquals(SessionStatus.PAUSED, row.status)
         assertEquals(60 * 60_000L, row.accumulatedMillis) // capped at the planned end
-        assertFalse(row.autoStop) // one-shot fired
+        assertTrue(row.autoStop) // the stop is not one-shot any more: the flag stays set
         assertEquals(1, db.sessionDao().pausesOf(session).size)
     }
 
@@ -410,7 +410,7 @@ class AuditSuspectsTest {
         val row = db.sessionDao().get(session)!!
         assertEquals(SessionStatus.PAUSED, row.status)
         assertEquals(30 * 60_000L, row.accumulatedMillis)
-        assertTrue(row.autoStop) // still armed: resuming re-arms the stop normally
+        assertTrue(row.autoStop) // still set: the planned end still applies when the session resumes
     }
 
     // ---- S5: negative outstanding per session --------------------------------------------

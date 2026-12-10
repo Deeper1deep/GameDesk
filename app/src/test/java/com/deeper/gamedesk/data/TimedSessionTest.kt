@@ -24,7 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-/** Sessions with a planned duration and an automatic stop, on a real in-memory Room database. */
+/** Sessions with a planned duration, on a real in-memory Room database. A planned session stops at its planned end and never bills past it unless it is extended. */
 @RunWith(RobolectricTestRunner::class)
 class TimedSessionTest {
 
@@ -63,15 +63,15 @@ class TimedSessionTest {
 
     @Test
     fun theWholePlanIsStoredOnTheSession() = runBlocking {
-        val id = sessions.start(station(), null, plannedMillis = 60 * minute, autoStop = true).value()
+        val id = sessions.start(station(), null, plannedMillis = 60 * minute).value()
         val session = sessions.get(id)!!
         assertEquals(60 * minute, session.plannedMillis)
-        assertTrue(session.autoStop)
+        assertTrue(session.autoStop) // a planned session stops at its planned end
     }
 
     @Test
-    fun anOpenSessionHasNoPlanAndAutoStopIsIgnoredWithoutOne() = runBlocking {
-        val id = sessions.start(station(), null, plannedMillis = null, autoStop = true).value()
+    fun anOpenSessionHasNoPlan() = runBlocking {
+        val id = sessions.start(station(), null, plannedMillis = null).value()
         val session = sessions.get(id)!!
         assertEquals(null, session.plannedMillis)
         assertFalse(session.autoStop)
@@ -85,7 +85,7 @@ class TimedSessionTest {
 
     @Test
     fun nothingHappensBeforeThePlannedEnd() = runBlocking {
-        val id = sessions.start(station(), null, 60 * minute, true).value()
+        val id = sessions.start(station(), null, 60 * minute).value()
         time.advanceMinutes(59)
         assertFalse(sessions.autoStopIfDue(id).value())
         assertEquals(SessionStatus.RUNNING, sessions.get(id)!!.status)
@@ -93,13 +93,13 @@ class TimedSessionTest {
 
     @Test
     fun theTimerStopsAtExactlyThePlannedEndEvenIfNoticedLate() = runBlocking {
-        val id = sessions.start(station(), null, 60 * minute, true).value()
+        val id = sessions.start(station(), null, 60 * minute).value()
         time.advanceMinutes(75) // the app was closed and only notices now
         assertTrue(sessions.autoStopIfDue(id).value())
         val stopped = sessions.get(id)!!
         assertEquals(SessionStatus.PAUSED, stopped.status)
         assertEquals(60 * minute, stopped.accumulatedMillis)
-        assertFalse(stopped.autoStop)
+        assertTrue(stopped.autoStop) // the stop is not one-shot: the flag stays set
         assertFalse(sessions.autoStopIfDue(id).value()) // calling again does nothing
 
         time.advanceMinutes(30)
@@ -107,29 +107,31 @@ class TimedSessionTest {
     }
 
     @Test
-    fun withoutAutoStopTheSessionKeepsRunningIntoOvertimeAndIsBilledForIt() = runBlocking {
-        val id = sessions.start(station(), null, 60 * minute, false).value()
+    fun aSessionPastItsPlannedEndStopsAndIsBilledOnlyForThePlan() = runBlocking {
+        val id = sessions.start(station(), null, 60 * minute).value()
         time.advanceMinutes(90)
-        assertFalse(sessions.autoStopIfDue(id).value())
-        assertEquals(SessionStatus.RUNNING, sessions.get(id)!!.status)
-        assertEquals(4_500L, sessions.finish(id).value().total.minor) // 90 min
+        assertTrue(sessions.autoStopIfDue(id).value())
+        val stopped = sessions.get(id)!!
+        assertEquals(SessionStatus.PAUSED, stopped.status)
+        assertEquals(60 * minute, stopped.accumulatedMillis)
+        assertEquals(3_000L, sessions.finish(id).value().total.minor) // 60 min, not 90
     }
 
     @Test
-    fun resumingAfterAnAutomaticStopIsBilledAsOvertimeAndDoesNotStopAgain() = runBlocking {
-        val id = sessions.start(station(), null, 60 * minute, true).value()
+    fun resumingAfterAnAutomaticStopWithoutExtendingStopsAgainAndBillsOnlyThePlan() = runBlocking {
+        val id = sessions.start(station(), null, 60 * minute).value()
         time.advanceMinutes(60)
         assertTrue(sessions.autoStopIfDue(id).value())
         sessions.resume(id).value()
         time.advanceMinutes(10)
-        assertFalse(sessions.autoStopIfDue(id).value())
-        assertEquals(SessionStatus.RUNNING, sessions.get(id)!!.status)
-        assertEquals(3_500L, sessions.finish(id).value().total.minor) // 70 min
+        assertTrue(sessions.autoStopIfDue(id).value()) // stopped again at the same planned end
+        assertEquals(SessionStatus.PAUSED, sessions.get(id)!!.status)
+        assertEquals(3_000L, sessions.finish(id).value().total.minor) // 60 min: the 10 resumed minutes add nothing
     }
 
     @Test
     fun aPausedOrFinishedSessionIsNeverAutoStopped() = runBlocking {
-        val id = sessions.start(station(), null, 60 * minute, true).value()
+        val id = sessions.start(station(), null, 60 * minute).value()
         time.advanceMinutes(30)
         sessions.pause(id).value()
         time.advanceMinutes(120)
@@ -140,7 +142,7 @@ class TimedSessionTest {
 
     @Test
     fun theAutomaticStopIsRecordedInThePauseHistoryAndTheAuditLog() = runBlocking {
-        val id = sessions.start(station(), null, 60 * minute, true).value()
+        val id = sessions.start(station(), null, 60 * minute).value()
         val startedAt = time.wall
         time.advanceMinutes(75)
         sessions.autoStopIfDue(id).value()

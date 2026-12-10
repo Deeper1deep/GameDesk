@@ -23,9 +23,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * Regression tests for A4: when the automatic stop is armed, finishing a session bills at
- * most the planned duration — even when the automatic stop itself missed and finish() is
- * what ends the session.
+ * Regression tests for A4: a planned session never bills past its planned end — the
+ * automatic stop pauses it there, and finishing bills at most the planned duration even
+ * when the stop itself missed. Only a recorded extension moves the planned end.
  */
 @RunWith(RobolectricTestRunner::class)
 class SessionFinishCapTest {
@@ -63,8 +63,8 @@ class SessionFinishCapTest {
     @Test
     fun finishingARunningSessionWithAMissedAutoStopBillsOnlyThePlannedTime() = runBlocking {
         val id = station()
-        // Planned 60 minutes with the automatic stop armed; the app only finishes it 90 minutes in.
-        val session = sessions.start(id, "أحمد", plannedMillis = 60 * 60_000L, autoStop = true).value()
+        // Planned 60 minutes; the app only finishes it 90 minutes in.
+        val session = sessions.start(id, "أحمد", plannedMillis = 60 * 60_000L).value()
         time.advanceMinutes(90)
         val finished = sessions.finish(session).value()
         assertEquals(60 * 60_000L, finished.activeMillis) // capped at the planned end
@@ -75,7 +75,7 @@ class SessionFinishCapTest {
     @Test
     fun finishingAPausedSessionWithAMissedAutoStopBillsOnlyThePlannedTime() = runBlocking {
         val id = station()
-        val session = sessions.start(id, "أحمد", plannedMillis = 60 * 60_000L, autoStop = true).value()
+        val session = sessions.start(id, "أحمد", plannedMillis = 60 * 60_000L).value()
         time.advanceMinutes(90)
         sessions.pause(session).value() // paused late, after the planned end
         val finished = sessions.finish(session).value()
@@ -84,33 +84,34 @@ class SessionFinishCapTest {
     }
 
     @Test
-    fun withoutAnArmedAutoStopOvertimeIsBilled() = runBlocking {
+    fun finishingAfterOverrunningWithoutExtendingBillsOnlyThePlannedTime() = runBlocking {
         val id = station()
-        // Planned 60 minutes as a countdown only: the owner chose no automatic stop.
-        val session = sessions.start(id, "أحمد", plannedMillis = 60 * 60_000L, autoStop = false).value()
+        // Planned 60 minutes; the session runs 90 minutes with no extension recorded.
+        val session = sessions.start(id, "أحمد", plannedMillis = 60 * 60_000L).value()
         time.advanceMinutes(90)
         val finished = sessions.finish(session).value()
-        assertEquals(90 * 60_000L, finished.activeMillis)
-        assertEquals(4_500L, finished.playCharge.minor) // 90 minutes at 30/hour
+        assertEquals(60 * 60_000L, finished.activeMillis) // the 30 overrun minutes add nothing
+        assertEquals(3_000L, finished.playCharge.minor) // 60 minutes at 30/hour, not 90
+        assertEquals(3_000L, finished.total.minor)
     }
 
     @Test
-    fun resumingAfterAnAutoStopBillsTheExtraTimeOnPurpose() = runBlocking {
+    fun resumingAfterAnAutoStopWithoutExtendingBillsOnlyThePlannedTime() = runBlocking {
         val id = station()
-        val session = sessions.start(id, "أحمد", plannedMillis = 60 * 60_000L, autoStop = true).value()
+        val session = sessions.start(id, "أحمد", plannedMillis = 60 * 60_000L).value()
         time.advanceMinutes(75)
         assertTrue(sessions.autoStopIfDue(session).value()) // stops at the planned end
-        sessions.resume(session).value() // the owner resumes on purpose
+        sessions.resume(session).value() // the owner resumes without extending
         time.advanceMinutes(30) // 30 more minutes of play
         val finished = sessions.finish(session).value()
-        assertEquals(90 * 60_000L, finished.activeMillis) // 60 planned + 30 resumed
-        assertEquals(4_500L, finished.playCharge.minor)
+        assertEquals(60 * 60_000L, finished.activeMillis) // 60 planned + 0: no extension, no extra billing
+        assertEquals(3_000L, finished.playCharge.minor)
     }
 
     @Test
     fun aSessionFinishedBeforeThePlannedEndIsBilledForItsRealTime() = runBlocking {
         val id = station()
-        val session = sessions.start(id, "أحمد", plannedMillis = 60 * 60_000L, autoStop = true).value()
+        val session = sessions.start(id, "أحمد", plannedMillis = 60 * 60_000L).value()
         time.advanceMinutes(45)
         val finished = sessions.finish(session).value()
         assertEquals(45 * 60_000L, finished.activeMillis)

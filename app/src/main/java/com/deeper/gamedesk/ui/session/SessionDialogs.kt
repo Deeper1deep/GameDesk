@@ -10,7 +10,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,7 +17,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -38,18 +36,18 @@ private const val MAX_CUSTOM_MINUTES = 1_440 // one day
 
 /**
  * Starts a session. The duration is either "open" (no limit), one of the quick choices, or a
- * number of minutes typed by the owner. The automatic stop only applies to a planned duration.
+ * number of minutes typed by the owner. A planned session stops by itself at its planned end
+ * and never bills past it unless it is extended.
  */
 @Composable
 fun StartSessionDialog(
     stationName: String,
-    onConfirm: (customerName: String, plannedMinutes: Int?, autoStop: Boolean) -> Unit,
+    onConfirm: (customerName: String, plannedMinutes: Int?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var chosenMinutes by remember { mutableStateOf<Int?>(null) }
     var customText by remember { mutableStateOf("") }
-    var autoStop by remember { mutableStateOf(false) }
 
     val custom = customText.trim().toIntOrNull()
     val customValid = customText.isBlank() || (custom != null && custom in 1..MAX_CUSTOM_MINUTES)
@@ -99,28 +97,94 @@ fun StartSessionDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = stringResource(R.string.field_auto_stop),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(
-                        checked = autoStop && plannedMinutes != null,
-                        onCheckedChange = { autoStop = it },
-                        enabled = plannedMinutes != null,
-                    )
-                }
             }
         },
         confirmButton = {
             TextButton(
                 enabled = customValid,
-                onClick = { onConfirm(name, plannedMinutes, autoStop && plannedMinutes != null) },
+                onClick = { onConfirm(name, plannedMinutes) },
             ) { Text(stringResource(R.string.action_start)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
+}
+
+/**
+ * Extends a planned session: 30 minutes, one hour, or a custom number of minutes. The added
+ * time counts from the planned end, not from now — extending a session 30 minutes into a
+ * 60-minute plan by 30 minutes makes a 90-minute plan. The session itself is not resumed
+ * here: a session stopped at its planned end stays stopped until the owner resumes it.
+ */
+@Composable
+fun ExtendSessionDialog(
+    stationName: String,
+    plannedMillis: Long,
+    remainingMillis: Long,
+    onConfirm: (addedMinutes: Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var chosenMinutes by remember { mutableStateOf<Int?>(30) }
+    var customText by remember { mutableStateOf("") }
+
+    val custom = customText.trim().toIntOrNull()
+    val customValid = customText.isBlank() || (custom != null && custom in 1..MAX_CUSTOM_MINUTES)
+    val addedMinutes: Int? = if (customText.isBlank()) chosenMinutes else custom
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dialog_extend_title, stationName)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Spacing.md),
+            ) {
+                SummaryLine(stringResource(R.string.label_current_plan), Formatting.duration(plannedMillis))
+                if (remainingMillis > 0) {
+                    SummaryLine(
+                        stringResource(R.string.label_time_left),
+                        Formatting.duration(remainingMillis),
+                    )
+                } else {
+                    SummaryLine(
+                        stringResource(R.string.label_time_up),
+                        "+" + Formatting.duration(-remainingMillis),
+                    )
+                }
+                Text(stringResource(R.string.field_extend_by), style = MaterialTheme.typography.labelLarge)
+                ChoiceRow(
+                    options = listOf<Int?>(30, 60),
+                    // While a custom number is typed, no quick choice is highlighted.
+                    selected = if (customText.isBlank()) chosenMinutes else -1,
+                    label = { minutes ->
+                        when (minutes) {
+                            30 -> stringResource(R.string.duration_30)
+                            60 -> stringResource(R.string.duration_60)
+                            else -> minutes.toString()
+                        }
+                    },
+                    onSelect = {
+                        chosenMinutes = it
+                        customText = ""
+                    },
+                )
+                OutlinedTextField(
+                    value = customText,
+                    onValueChange = { customText = it },
+                    label = { Text(stringResource(R.string.field_custom_minutes)) },
+                    isError = !customValid,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = customValid && addedMinutes != null,
+                onClick = { addedMinutes?.let(onConfirm) },
+            ) { Text(stringResource(R.string.action_extend)) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }

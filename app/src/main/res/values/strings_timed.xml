@@ -8,7 +8,12 @@
     <string name="duration_90">ساعة ونصف</string>
     <string name="duration_120">ساعتان</string>
     <string name="field_custom_minutes">أو اكتب عدد الدقائق</string>
-    <string name="field_auto_stop">إيقاف العداد تلقائيًا عند انتهاء الوقت</string>
+
+    <!-- Timed sessions: extend dialog -->
+    <string name="action_extend">تمديد</string>
+    <string name="dialog_extend_title">تمديد الجلسة على %1$s</string>
+    <string name="label_current_plan">المدة الحالية</string>
+    <string name="field_extend_by">مدّد بمقدار</string>
 
     <!-- Timed sessions: station card -->
     <string name="label_time_left">المتبقي</string>
@@ -19,6 +24,6 @@
     <!-- Time-up notification -->
     <string name="notif_channel_name">تنبيهات انتهاء وقت الجلسات</string>
     <string name="notif_title_time_up">انتهى وقت %1$s</string>
-    <string name="notif_text_time_up">انتهت المدة المحددة للجلسة. أنهِ الجلسة أو استمر بالحساب.</string>
-    <string name="notif_text_auto_stopped">انتهت المدة وتم إيقاف العداد تلقائيًا. افتح التطبيق لإنهاء الجلسة وتحصيل الحساب.</string>
+    <string name="notif_text_time_up">انتهت المدة المحددة للجلسة وتوقف الحساب عندها. مدّد الجلسة للاستمرار أو أنهِها.</string>
+    <string name="notif_text_auto_stopped">انتهت المدة وتم إيقاف العداد تلقائيًا. افتح التطبيق لتمديد الجلسة أو إنهائها وتحصيل الحساب.</string>
 </resources>

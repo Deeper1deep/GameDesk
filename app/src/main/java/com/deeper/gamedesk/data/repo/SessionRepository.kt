@@ -50,17 +50,17 @@ class SessionRepository(
     suspend fun get(sessionId: Long): Session? = sessions.get(sessionId)
 
     /**
-     * Starts a session, optionally with a planned duration ([plannedMillis]) shown as a countdown.
-     * With [autoStop] the timer stops by itself at the planned end (see [autoStopIfDue]).
-     * The station is claimed with a compare-and-set UPDATE inside the same transaction as the
-     * insert, so two taps (or two threads) can never open two sessions on one station; the loser
-     * is rolled back completely.
+     * Starts a session, optionally with a planned duration ([plannedMillis]) shown as a
+     * countdown. A planned session stops by itself at the planned end (see
+     * [autoStopIfDue]) and never bills past it unless the owner records an extension
+     * (see [extend]). The station is claimed with a compare-and-set UPDATE inside the
+     * same transaction as the insert, so two taps (or two threads) can never open two
+     * sessions on one station; the loser is rolled back completely.
      */
     suspend fun start(
         stationId: Long,
         customerName: String?,
         plannedMillis: Long? = null,
-        autoStop: Boolean = false,
     ): Outcome<Long> {
         if (plannedMillis != null && plannedMillis <= 0) return Outcome.Fail(FailReason.INVALID_INPUT)
         return try {
@@ -85,7 +85,7 @@ class SessionRepository(
                         roundingPolicy = station.roundingPolicy ?: defaults.roundingPolicy,
                         minimumChargeMinor = station.minimumChargeMinor ?: defaults.minimumChargeMinor,
                         plannedMillis = plannedMillis,
-                        autoStop = autoStop && plannedMillis != null,
+                        autoStop = plannedMillis != null,
                         startedAtWall = clock.startedAtWallMillis,
                         accumulatedMillis = clock.accumulatedMillis,
                     ).withClock(clock),
@@ -119,17 +119,21 @@ class SessionRepository(
     }
 
     /**
-     * Stops the timer of a running session whose planned time is over and whose automatic stop is
-     * armed. The session is paused with its play time capped at exactly the planned duration, even
-     * if this is only noticed much later. It then waits to be finished and paid as usual.
-     * Returns Ok(true) if it stopped the session, Ok(false) if there was nothing to do. Safe to
-     * call any number of times from the screen, the alarm or a retry.
+     * Stops the timer of a running session whose planned time is over. The session is paused
+     * with its play time capped at exactly the planned duration, even if this is only noticed
+     * much later. It then waits to be finished and paid as usual, or to be extended and
+     * resumed. Returns Ok(true) if it stopped the session, Ok(false) if there was nothing
+     * to do. Safe to call any number of times from the screen, the alarm or a retry.
+     *
+     * The stop is not one-shot: if the owner resumes the session without extending it, the
+     * next call stops it again at the same planned end — nothing accrues past the planned
+     * end until an extension moves it (see [extend]).
      */
     suspend fun autoStopIfDue(sessionId: Long): Outcome<Boolean> = db.withTransaction<Outcome<Boolean>> {
         val session = sessions.get(sessionId)
             ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         val planned = session.plannedMillis
-        if (session.status != SessionStatus.RUNNING || planned == null || !session.autoStop) {
+        if (session.status != SessionStatus.RUNNING || planned == null) {
             return@withTransaction Outcome.Ok(false)
         }
         val state = session.safeClockState()
@@ -139,7 +143,7 @@ class SessionRepository(
             // already reached the planned end the automatic stop applies there.
             val stopped = state.accumulatedMillis >= planned
             val repaired = if (stopped) state.copy(accumulatedMillis = planned) else state
-            sessions.update(session.withClock(repaired).copy(autoStop = session.autoStop && !stopped))
+            sessions.update(session.withClock(repaired))
             sessions.insertPause(SessionPause(sessionId = session.id, pausedAtWall = time.wallMillis()))
             if (stopped) {
                 audit.log(AuditAction.SESSION_AUTO_STOPPED, "session", session.id, "planned=$planned")
@@ -147,18 +151,59 @@ class SessionRepository(
             return@withTransaction Outcome.Ok(stopped)
         }
         val active = SessionClock.activeMillis(state, time)
-        if (!PlannedTime.autoStopDue(planned, session.autoStop, active)) {
+        if (!PlannedTime.autoStopDue(planned, active)) {
             return@withTransaction Outcome.Ok(false)
         }
         val next = PlannedTime.pauseAtPlannedEnd(state, time, planned)
-        // One-shot: if the owner resumes on purpose, the extra time is billed and not stopped again.
-        sessions.update(session.withClock(next).copy(autoStop = false))
+        sessions.update(session.withClock(next))
         sessions.insertPause(
             SessionPause(sessionId = session.id, pausedAtWall = time.wallMillis() - (active - planned)),
         )
         audit.log(AuditAction.SESSION_AUTO_STOPPED, "session", session.id, "planned=$planned")
         Outcome.Ok(true)
     }
+
+    /**
+     * Extends a planned session by [addedMillis]: the planned end moves later by exactly
+     * that amount, and the bill grows by exactly the added time once it is actually
+     * played — not by a rounded block, and not by the gap between the old planned end
+     * and the moment the owner taps (the session was stopped during that gap, so the
+     * gap was never played). The extension is recorded from the planned end, not from
+     * now: extending a session that is 30 minutes into a 60-minute plan by 30 minutes
+     * makes a 90-minute plan, not a 60-minute one.
+     *
+     * Works on a running session (before its planned end) and on a paused one — a
+     * session stopped at its planned end, or paused by hand mid-plan. It does not
+     * resume the session: a stopped session stays stopped until the owner resumes it.
+     * Returns Ok with the new planned duration. An open-ended session has no planned
+     * end to extend; a finished session cannot be extended.
+     */
+    suspend fun extend(sessionId: Long, addedMillis: Long): Outcome<Long> =
+        db.withTransaction<Outcome<Long>> {
+            val session = sessions.get(sessionId)
+                ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
+            if (session.status == SessionStatus.COMPLETED) {
+                return@withTransaction Outcome.Fail(FailReason.INVALID_STATE)
+            }
+            val planned = session.plannedMillis
+                ?: return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
+            if (addedMillis <= 0) {
+                return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
+            }
+            val newPlanned = try {
+                Math.addExact(planned, addedMillis)
+            } catch (e: ArithmeticException) {
+                return@withTransaction Outcome.Fail(FailReason.INVALID_STATE)
+            }
+            sessions.update(session.copy(plannedMillis = newPlanned, autoStop = true))
+            audit.log(
+                AuditAction.SESSION_EXTENDED,
+                "session",
+                session.id,
+                "added=$addedMillis; planned=$newPlanned",
+            )
+            Outcome.Ok(newPlanned)
+        }
 
     suspend fun resume(sessionId: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
         val session = sessions.get(sessionId)
@@ -175,8 +220,9 @@ class SessionRepository(
     /**
      * Ends the session: fixes the play time and the bill, and frees the station. Collecting money
      * is a separate step (see PaymentRepository), so a bill can be paid in parts or left as debt.
-     * When the automatic stop is armed, the play time is capped at the planned end even if the
-     * automatic stop itself missed — the customer is never billed past the planned end. A
+     * A planned session is never billed past its planned end — even when the automatic stop
+     * itself missed, and even when the owner resumed the session after the stop without
+     * extending it. Only a recorded extension moves the planned end (see [extend]). A
      * session ending on a day that is already closed is refused: reopen the day first.
      */
     suspend fun finish(sessionId: Long, discount: Money = Money.ZERO): Outcome<FinishedSession> =
@@ -204,7 +250,6 @@ class SessionRepository(
                 val finished = SessionClock.finish(session.safeClockState(), time)
                 val cappedMillis = PlannedTime.cappedActiveMillis(
                     session.plannedMillis,
-                    session.autoStop,
                     finished.accumulatedMillis,
                 )
                 next = finished.copy(accumulatedMillis = cappedMillis)

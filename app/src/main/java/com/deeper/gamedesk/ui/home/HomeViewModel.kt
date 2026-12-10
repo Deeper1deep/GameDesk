@@ -148,17 +148,21 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             if (session != null) {
                 val active = SessionClock.activeMillis(session.clockState(), container.time)
                 val planned = session.plannedMillis
+                // The bill never runs past the planned end: what the card shows is what
+                // finish() will charge. The elapsed time itself stays real (it can show
+                // overtime); only the money is capped.
+                val billable = PlannedTime.cappedActiveMillis(planned, active)
                 StationCard(
                     station = station,
                     session = session,
                     state = if (session.status == SessionStatus.PAUSED) CardState.PAUSED else CardState.RUNNING,
                     activeMillis = active,
-                    playChargeMinor = BillingEngine.sessionCharge(active, session.pricing).minor,
+                    playChargeMinor = BillingEngine.sessionCharge(billable, session.pricing).minor,
                     itemsMinor = itemTotals[session.id] ?: 0L,
                     plannedMillis = planned,
                     remainingMillis = planned?.let { PlannedTime.remainingMillis(it, active) },
                     autoStopDue = session.status == SessionStatus.RUNNING &&
-                        PlannedTime.autoStopDue(planned, session.autoStop, active),
+                        PlannedTime.autoStopDue(planned, active),
                 )
             } else {
                 StationCard(
@@ -215,14 +219,19 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     /** [plannedMinutes] null means an open-ended session. */
-    fun startSession(stationId: Long, customerName: String, plannedMinutes: Int?, autoStop: Boolean) = guarded {
+    fun startSession(stationId: Long, customerName: String, plannedMinutes: Int?) = guarded {
         val plannedMillis = plannedMinutes?.let { it * MILLIS_PER_MINUTE }
-        report(container.sessions.start(stationId, customerName, plannedMillis, autoStop))
+        report(container.sessions.start(stationId, customerName, plannedMillis))
     }
 
     fun pause(sessionId: Long) = guarded { report(container.sessions.pause(sessionId)) }
 
     fun resume(sessionId: Long) = guarded { report(container.sessions.resume(sessionId)) }
+
+    /** Extends a planned session by [addedMinutes]. The new planned end is shown live on the card. */
+    fun extendSession(sessionId: Long, addedMinutes: Int) = guarded {
+        report(container.sessions.extend(sessionId, addedMinutes * MILLIS_PER_MINUTE))
+    }
 
     /**
      * Applies the automatic stop of a session whose planned time is over. Not guarded, because it

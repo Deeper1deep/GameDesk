@@ -101,7 +101,11 @@ data class Session(
     val minimumChargeMinor: Long,
     /** Planned duration (countdown). Null means an open-ended session. */
     val plannedMillis: Long? = null,
-    /** When true the timer stops by itself at the planned end. One-shot: cleared once it fires. */
+    /**
+     * Retained for compatibility (backup format, old rows): true exactly when the session
+     * has a planned duration. Every planned session stops at its planned end — the
+     * behaviour no longer depends on this flag, only on [plannedMillis].
+     */
     @ColumnInfo(defaultValue = "0") val autoStop: Boolean = false,
     // Timer state (see SessionClockState). Nothing here ticks; time is recomputed on demand.
     val startedAtWall: Long,
