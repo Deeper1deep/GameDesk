@@ -3,7 +3,7 @@ name: Build and check
 
 on:
  push:
- branches: [main, "phase-*", "feature/**"]
+ branches: [main, "phase-*", "feature/**", "feature-*"]
  pull_request:
  workflow_dispatch:
 
