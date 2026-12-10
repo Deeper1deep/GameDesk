@@ -18,7 +18,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -262,7 +261,8 @@ class GameDeskMigrationTest {
             } catch (probeFailure: Exception) {
                 "probe failed: ${probeFailure.message}"
             }
-            fail("MIGRATION-DIAGNOSTIC: ${e.message} | compiled v6 hash: $compiledHash")
+            val msg = e.message.orEmpty().replace("\n", " ").replace(Regex("\\s+"), " ").take(300)
+            throw AssertionError("chained 1->6 mismatch: $msg | compiled v6 hash: $compiledHash")
         }
         reopened.close()
     }
