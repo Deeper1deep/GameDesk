@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -107,6 +108,13 @@ class SessionEndScreenshotTest {
                 container.sessions.start(stationId, "أحمد", plannedMillis = 60_000L).value()
             }
 
+            // Screenshots come first: wait for the planned end (a poll — it
+            // returns a Boolean and never throws), then write 01 before any
+            // assertion or UI lookup that can throw.
+            val timeUpSeen = device.wait(Until.hasObject(By.text("انتهى الوقت")), 100_000)
+            device.waitForIdle()
+            screenshot(dir, "01-session-at-planned-end.png", notes)
+
             // Assert on the seeded state before looking for the button: the card
             // renders Extend exactly when the session has a planned end, so a
             // seed without one would fail here, not at the button.
@@ -119,18 +127,15 @@ class SessionEndScreenshotTest {
                 seeded!!.plannedMillis == 60_000L,
             )
 
-            // Wait for the planned end, then capture the evidence BEFORE asserting
-            // anything about it.
-            val timeUpSeen = device.wait(Until.hasObject(By.text("انتهى الوقت")), 100_000)
-            device.waitForIdle()
-            screenshot(dir, "01-session-at-planned-end.png", notes)
-            val hierarchyOk = try {
-                device.dumpWindowHierarchy(File(dir, "04-window-hierarchy.xml"))
+            val hierarchyFile = File(dir, "04-window-hierarchy.xml")
+            try {
+                device.dumpWindowHierarchy(hierarchyFile)
             } catch (e: Exception) {
                 notes.append("04-window-hierarchy.xml: FAILED ($e)\n")
-                false
             }
-            if (hierarchyOk) notes.append("04-window-hierarchy.xml: written\n")
+            if (hierarchyFile.exists()) {
+                notes.append("04-window-hierarchy.xml: written, ${hierarchyFile.length()} bytes\n")
+            }
             notes.append("time-up label seen: $timeUpSeen\n")
             notes.append("visible text on screen:\n${visibleText()}\n")
 
@@ -141,7 +146,7 @@ class SessionEndScreenshotTest {
                 extend = findExtend()
                 if (extend != null) break
                 if (attempt < 2) {
-                    device.findObject(By.scrollable(true))?.scrollForward()
+                    device.findObject(By.scrollable(true))?.scroll(Direction.DOWN, 1.0f)
                     device.waitForIdle()
                 }
             }
@@ -150,7 +155,7 @@ class SessionEndScreenshotTest {
 
             assertTrue("time-up alert never appeared", timeUpSeen)
             assertNotNull("Extend button not found on the card", extend)
-            assertTrue("Extend button would not tap", extend!!.click())
+            extend!!.click()
 
             assertTrue(
                 "extend dialog never opened",
