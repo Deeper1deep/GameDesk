@@ -209,10 +209,49 @@ class BackupRepository(
         writer.name("checksum").value(checksum)
         sections.forEach { (name, build) ->
             writer.name(name)
-            writer.jsonValue(build().toString())
+            writer.writeJsonValue(build())
         }
         writer.endObject()
         writer.flush()
+    }
+
+    /**
+     * Writes [value] as real JSON through [android.util.JsonWriter].
+     *
+     * This is what the old `writer.jsonValue(build().toString())` call was trying to do:
+     * write a section (a [JSONObject]/[JSONArray] built by the section builders) verbatim
+     * as JSON, not as a quoted string. `jsonValue` does not exist on Android's JsonWriter
+     * — it is a Gson `JsonWriter` method — so the call never compiled. Writing the
+     * section with `value(String)` instead would have compiled but silently broken the
+     * backup format (sections would be JSON strings, not objects/arrays, and import
+     * would reject them). Recursing through the value with the writer's own
+     * `beginObject`/`name`/`value`/`beginArray` calls writes the same structure.
+     */
+    private fun JsonWriter.writeJsonValue(value: Any?) {
+        when (value) {
+            null, JSONObject.NULL -> nullValue()
+            is JSONObject -> {
+                beginObject()
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    name(key)
+                    writeJsonValue(value.get(key))
+                }
+                endObject()
+            }
+            is JSONArray -> {
+                beginArray()
+                for (index in 0 until value.length()) {
+                    writeJsonValue(value.get(index))
+                }
+                endArray()
+            }
+            is String -> value(value)
+            is Number -> value(value)
+            is Boolean -> value(value)
+            else -> throw IllegalStateException("Unsupported backup value: ${value.javaClass.name}")
+        }
     }
 
     /**
