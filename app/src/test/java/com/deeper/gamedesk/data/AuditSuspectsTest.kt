@@ -39,7 +39,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertThrows
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -313,8 +313,14 @@ class AuditSuspectsTest {
     @Test
     fun aRunningSessionWithAPartialRunningMarkCanStillBeFinished() = runBlocking {
         val session = corruptRunningSession(accumulatedMillis = 60_000L)
-        // The defect itself: reading the row's clock state throws.
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { db.sessionDao().get(session)!!.clockState() } }
+        // S4: clockState() is defensive by design — a partial running mark must not
+        // throw (that was the crash), it reads as PAUSED at the accumulated time.
+        // The assertion that it throws was written against the old, throwing
+        // behaviour and is wrong now that the repair exists.
+        val state = db.sessionDao().get(session)!!.clockState()
+        assertEquals(SessionStatus.PAUSED, state.status)
+        assertEquals(60_000L, state.accumulatedMillis)
+        assertNull(state.runningSince)
 
         val finished = sessions.finish(session).value() // bills only the accumulated minute
         assertEquals(60_000L, finished.activeMillis)
@@ -358,7 +364,12 @@ class AuditSuspectsTest {
                 runningSinceBootId = time.boot,
             ),
         )
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { db.sessionDao().get(session)!!.clockState() } }
+        // S4, same as the RUNNING case: clockState() must not throw on the stale
+        // mark; it reads as PAUSED at the accumulated time.
+        val state = db.sessionDao().get(session)!!.clockState()
+        assertEquals(SessionStatus.PAUSED, state.status)
+        assertEquals(60_000L, state.accumulatedMillis)
+        assertNull(state.runningSince)
 
         sessions.resume(session).value() // the stale mark is dropped and a fresh one is taken
 

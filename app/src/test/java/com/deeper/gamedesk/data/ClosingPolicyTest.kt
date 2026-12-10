@@ -113,7 +113,7 @@ class ClosingPolicyTest {
     private suspend fun actions(): List<String> = db.auditDao().all().map { it.action }
 
     /** Moves the fake clock back to the closed day, as a device clock set backwards would. */
-    private fun moveClockBackTo(day: LocalDate, hour: Int = 10) {
+    private fun moveClockBackTo(day: LocalDate, hour: Int) {
         time.wall = BusinessDay.startOf(day, zone) + hour * 3_600_000L
         time.elapsed += 60_000L // monotonic time never goes backwards
     }
@@ -195,7 +195,7 @@ class ClosingPolicyTest {
         time.advanceMinutes(24 * 60)
         closings.close(closedDay, zone, Money(3_000), null).value()
 
-        moveClockBackTo(closedDay)
+        moveClockBackTo(closedDay, 10)
         // A new payment dated on the closed day is refused.
         assertEquals(
             FailReason.ALREADY_CLOSED,
@@ -214,7 +214,7 @@ class ClosingPolicyTest {
         time.advanceMinutes(24 * 60)
         closings.close(closedDay, zone, Money.ZERO, null).value()
 
-        moveClockBackTo(closedDay)
+        moveClockBackTo(closedDay, 10)
         assertEquals(
             FailReason.ALREADY_CLOSED,
             sales.sell(listOf(SaleLine(product, 1)), null).failure(),
@@ -231,7 +231,7 @@ class ClosingPolicyTest {
         time.advanceMinutes(24 * 60)
         closings.close(closedDay, zone, Money.ZERO, null).value()
 
-        moveClockBackTo(closedDay)
+        moveClockBackTo(closedDay, 10)
         assertEquals(FailReason.ALREADY_CLOSED, sessions.finish(session).failure())
         assertEquals("RUNNING", db.sessionDao().get(session)!!.status.name) // still open, nothing billed
 
