@@ -28,6 +28,15 @@ class PlannedTimeTest {
     }
 
     @Test
+    fun finishingCapsPlayTimeAtThePlannedEndOnlyWhenAutoStopIsArmed() {
+        assertEquals(60 * minute, PlannedTime.cappedActiveMillis(60 * minute, true, 90 * minute))
+        assertEquals(60 * minute, PlannedTime.cappedActiveMillis(60 * minute, true, 60 * minute))
+        assertEquals(45 * minute, PlannedTime.cappedActiveMillis(60 * minute, true, 45 * minute))
+        assertEquals(90 * minute, PlannedTime.cappedActiveMillis(60 * minute, false, 90 * minute)) // countdown only
+        assertEquals(90 * minute, PlannedTime.cappedActiveMillis(null, true, 90 * minute)) // open-ended
+    }
+
+    @Test
     fun pauseAtPlannedEndCapsPlayTimeEvenWhenNoticedLate() {
         val time = FakeTimeSource()
         val running = SessionClock.start(time)
