@@ -1,0 +1,52 @@
+# Visual evidence for the planned-session end (A4). Runs the screenshot
+# instrumentation test on a real emulator and uploads the screenshots as an
+# artifact. Triggered manually only (workflow_dispatch) so it never runs on
+# every push. Commit via the web UI.
+#
+# Needs, alongside this file:
+# - app/src/androidTest/java/com/deeper/gamedesk/SessionEndScreenshotTest.kt
+# - gradle/libs.versions.toml: androidx-test-uiautomator 2.3.0,
+#   androidx-test-ext-junit 1.2.1, androidx-test-runner 1.6.2
+# - app/build.gradle.kts: androidTestImplementation(libs.androidx.test.core),
+#   androidTestImplementation(libs.androidx.test.runner),
+#   androidTestImplementation(libs.androidx.test.ext.junit),
+#   androidTestImplementation(libs.androidx.test.uiautomator)
+#
+# The adb pull must stay inside the emulator step: the emulator is destroyed
+# when that step ends, so a later step could not reach it.
+name: Session end screenshot
+
+on:
+  workflow_dispatch:
+
+jobs:
+  screenshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v3
+      - name: Run the screenshot test on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: |
+            ./gradlew connectedDebugAndroidTest --tests "com.deeper.gamedesk.SessionEndScreenshotTest"; TEST_EXIT=$?
+            adb pull /sdcard/Android/data/com.deeper.gamedesk/files/ screenshots/ || true
+            exit $TEST_EXIT
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: session-end-screenshots
+          path: screenshots/
+          if-no-files-found: error
