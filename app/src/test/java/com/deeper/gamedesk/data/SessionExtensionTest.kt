@@ -79,7 +79,7 @@ class SessionExtensionTest {
     private suspend fun station(): Long =
         stations.add(StationDraft(1, "PS5-1", StationType.PS5, 3_000L, null, null, StationStatus.AVAILABLE)).value()
 
-    private fun auditActions(): List<String> = db.auditDao().all().map { it.action }
+    private suspend fun auditActions(): List<String> = db.auditDao().all().map { it.action }
 
     // ---- The four required behaviours -------------------------------------------------
 
