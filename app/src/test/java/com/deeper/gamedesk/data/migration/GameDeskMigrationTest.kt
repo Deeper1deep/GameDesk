@@ -242,9 +242,9 @@ class GameDeskMigrationTest {
         // The migrated file opens through the real database builder afterwards.
         // TEMPORARY DIAGNOSTIC (remove once the v6 identity hash is fixed): the
         // reopen fails Room's identity check. The CI summary truncates failure
-        // messages at ~400 chars, so the two hashes go FIRST in the message:
-        // found = the hash stored in the migrated DB, expected = the hash a
-        // fresh Room build of the v6 entities stores.
+        // messages at ~400 chars, so this throws ONLY the two hashes — nothing
+        // else — so both fit in full: found = the hash stored in the migrated
+        // DB, expected = the hash a fresh Room build of the v6 entities stores.
         val reopened = openMigrated()
         try {
             reopened.openHelper.writableDatabase.use { sqlite ->
@@ -267,8 +267,7 @@ class GameDeskMigrationTest {
             } catch (probeFailure: Exception) {
                 "probe failed: ${probeFailure.message}"
             }
-            val rest = e.message.orEmpty().replace("\n", " ").replace(Regex("\\s+"), " ").take(150)
-            throw AssertionError("found=$foundHash expected=$expectedHash :: $rest")
+            throw AssertionError("found=$foundHash expected=$expectedHash")
         }
         reopened.close()
     }
