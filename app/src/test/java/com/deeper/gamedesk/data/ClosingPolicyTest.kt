@@ -223,7 +223,7 @@ class ClosingPolicyTest {
     }
 
     @Test
-    fun finishingASessionIntoAClosedDayIsRefused() = runBlocking {
+    fun finishingASessionIntoAClosedDayIsRefused(): Unit = runBlocking {
         val station = stations.add(StationDraft(1, "PS5-1", StationType.PS5, 3_000L, null, null, StationStatus.AVAILABLE)).value()
         val session = sessions.start(station, "أحمد").value()
         time.advanceMinutes(60)

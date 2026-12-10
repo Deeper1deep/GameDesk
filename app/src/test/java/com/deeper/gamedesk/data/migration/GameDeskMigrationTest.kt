@@ -26,15 +26,16 @@ import org.robolectric.RobolectricTestRunner
 /**
  * Room migration tests, one per supported upgrade path, on real SQLite.
  *
- * The schemas these tests migrate *from* live in the MAIN assets,
- * `app/src/main/assets/schemas/com.deeper.gamedesk.data.db.GameDeskDatabase/`:
- * `5.json`/`6.json` are the generated schemas; `1.json`–`4.json` are RECONSTRUCTED
- * from `5.json` (each is the later schema minus the columns its migration added —
- * see app/src/main/assets/schemas/README.md). They must NOT live in `app/src/test/assets/`
- * — under Robolectric the test source set's assets are not exposed through the
- * instrumentation context, so `MigrationTestHelper` throws FileNotFoundException
- * for every `createDatabase` call. `1.json`–`6.json` are also committed in
- * `app/schemas/` (the Room export directory) for the same reason.
+ * The schemas these tests migrate *from* live in `app/schemas/` — the Room
+ * export directory, committed with 1.json–6.json. They reach the tests through
+ * the debug source set: `app/build.gradle.kts` merges `app/schemas/` into the
+ * debug assets, so `MigrationTestHelper` finds them at
+ * `<dbClass>/<version>.json` with no "schemas/" prefix. They must NOT live in
+ * `app/src/test/assets/` — under Robolectric the test source set's assets are
+ * not exposed through the instrumentation context, so `MigrationTestHelper`
+ * throws FileNotFoundException for every `createDatabase` call — and they must
+ * NOT be duplicated under `app/src/main/assets/schemas/` either (that extra
+ * "schemas/" level is exactly what made the helper look in the wrong place).
  * Their identity hashes are the v5 hash carried over: Room overwrites the stored hash
  * when a migration runs and validates the resulting tables column by column, so the
  * carried-over hash is inert here — but the fixtures must still match the real old
@@ -364,7 +365,7 @@ class GameDeskMigrationTest {
         // A future version bump without its schema fixture (and without its migration)
         // must fail the suite instead of shipping untested.
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
-        val dir = "schemas/${GameDeskDatabase::class.java.canonicalName}"
+        val dir = GameDeskDatabase::class.java.canonicalName
         val files = assets.list(dir)?.sorted().orEmpty()
         assertEquals(listOf("1.json", "2.json", "3.json", "4.json", "5.json", "6.json"), files)
 

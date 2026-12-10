@@ -58,6 +58,17 @@ android {
         compose = true
     }
 
+    // MigrationTestHelper reads schemas from the app's assets as
+    // <dbClass>/<version>.json (no "schemas/" prefix). The committed schemas live
+    // in app/schemas/ (the Room export dir), so merge that directory into the
+    // DEBUG assets only: unit tests run the debug variant, and the release APK
+    // stays clean of test fixtures.
+    sourceSets {
+        getByName("debug") {
+            assets.srcDir("$projectDir/schemas")
+        }
+    }
+
     lint {
         // lintDebug runs in CI; skip the extra vital-lint pass during assembleRelease.
         checkReleaseBuilds = false
