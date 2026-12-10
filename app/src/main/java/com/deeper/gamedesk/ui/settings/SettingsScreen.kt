@@ -523,7 +523,7 @@ private fun UpdateCard() {
                         fontWeight = FontWeight.Bold,
                     )
                     GDButton(
-                        text = stringResource(R.string.settings_update_download),
+                        text = stringResource(R.string.settings_update_open),
                         onClick = { download(current.info) },
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -537,7 +537,7 @@ private fun UpdateCard() {
 
                 is UpdateUiState.Downloading -> {
                     Text(
-                        text = stringResource(R.string.settings_update_downloading, current.percent),
+                        text = stringResource(R.string.settings_update_opening, current.percent),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
