@@ -49,7 +49,7 @@ jobs:
           emulator-boot-timeout: 1200
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            ./gradlew connectedDebugAndroidTest --tests "com.deeper.gamedesk.SessionEndScreenshotTest"; TEST_EXIT=$?
+            ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.deeper.gamedesk.SessionEndScreenshotTest; TEST_EXIT=$?
             adb pull /sdcard/Android/data/com.deeper.gamedesk/files/ screenshots/ || true
             exit $TEST_EXIT
       - name: Upload screenshots
