@@ -404,6 +404,21 @@ private fun FiguresSection(report: PeriodReport, symbol: String) {
                 modifier = Modifier.weight(1f),
             )
         }
+        if (report.tips.isPositive) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                StatTile(
+                    label = stringResource(R.string.report_tips),
+                    value = text(report.tips),
+                    accent = tokens.success,
+                    modifier = Modifier.weight(1f),
+                )
+                StatTile(
+                    label = stringResource(R.string.report_total_revenue),
+                    value = text(report.totalRevenue),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
     }
 }
 
