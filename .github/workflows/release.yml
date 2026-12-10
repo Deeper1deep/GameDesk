@@ -219,20 +219,13 @@ jobs:
           CERT: ${{ steps.verify.outputs.cert }}
         run: |
           URL="https://raw.githubusercontent.com/${UPDATES_REPO}/main/latest.json"
-          FETCHED=0
-          for i in 1 2 3 4 5 6; do
-            if curl -fsSL "${URL}?nocache=$(date +%s)" -o "$RUNNER_TEMP/published-latest.json"; then
-              FETCHED=1
-              break
-            fi
-            echo "latest.json not yet fetchable (attempt $i/6); waiting 10s..."
-            sleep 10
-          done
-          if [ "$FETCHED" -ne 1 ]; then
-            echo "::error::Published latest.json could not be fetched after 6 attempts — publish verification failed"
-            exit 1
-          fi
-          python3 - "$RUNNER_TEMP/published-latest.json" <<'PY'
+          OK=0
+          # Retry on MISMATCH, not only on a failed fetch: raw.githubusercontent can
+          # keep serving the previous latest.json for a while after the push, and a
+          # stale-but-successful 200 must not end the loop early.
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            if curl -fsSL "${URL}?nocache=$(date +%s)-${i}" -o "$RUNNER_TEMP/published-latest.json"; then
+              if python3 - "$RUNNER_TEMP/published-latest.json" <<'PY'
           import json, os, sys
           with open(sys.argv[1]) as f:
               d = json.load(f)
@@ -252,10 +245,24 @@ jobs:
                   # Never print certificate values; just name the field.
                   bad.append(key)
           if bad:
-              print("::error::Published latest.json mismatch in: " + ", ".join(bad) + " — publish verification failed", file=sys.stderr)
+              print("published latest.json still stale, differing fields: " + ", ".join(bad))
               sys.exit(1)
           print("Published latest.json verified: versionName, versionCode, sha256, sizeBytes and signingCertSha256 all match")
           PY
+              then
+                OK=1
+                break
+              fi
+              echo "published latest.json not matching this build yet (attempt $i/10); waiting 10s..."
+            else
+              echo "latest.json not yet fetchable (attempt $i/10); waiting 10s..."
+            fi
+            sleep 10
+          done
+          if [ "$OK" -ne 1 ]; then
+            echo "::error::Published latest.json never matched this build after 10 attempts — publish verification failed"
+            exit 1
+          fi
 
       # D4: if the publish ran but verification failed (or the publish step
       # itself failed partway), roll back: restore the previous latest.json
