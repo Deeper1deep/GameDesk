@@ -1,7 +1,9 @@
 package com.deeper.gamedesk.ui.settings
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -57,7 +59,13 @@ import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.common.auditLabel
 import com.deeper.gamedesk.ui.common.label
 import com.deeper.gamedesk.ui.theme.Spacing
+import com.deeper.gamedesk.update.FailureReason
+import com.deeper.gamedesk.update.HttpFetcher
+import com.deeper.gamedesk.update.UpdateChecker
+import com.deeper.gamedesk.update.UpdateResult
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewModel(it) }) {
@@ -165,6 +173,9 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
                     onExport = { exportLauncher.launch("gamedesk-backup-${LocalDate.now()}.json") },
                     onImport = { importLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
                 )
+            }
+            item {
+                UpdateCard()
             }
             item {
                 AuditCard(state = state)
@@ -421,6 +432,85 @@ private fun BackupCard(onExport: () -> Unit, onImport: () -> Unit) {
 }
 
 @Composable
+private fun UpdateCard() {
+    val context = LocalContext.current
+    val installed = remember(context) { installedVersion(context) }
+    var result by remember(context) { mutableStateOf<UpdateResult?>(null) }
+    LaunchedEffect(context) {
+        result = withContext(Dispatchers.IO) {
+            UpdateChecker(HttpFetcher::get).check(installed.versionCode)
+        }
+    }
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            SectionTitle(stringResource(R.string.settings_section_update))
+            Text(
+                text = stringResource(R.string.settings_version_current, installed.versionName),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            when (val checked = result) {
+                null -> Text(
+                    text = stringResource(R.string.settings_update_checking),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                is UpdateResult.Available -> {
+                    Text(
+                        text = stringResource(R.string.settings_update_available, checked.info.versionName),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    GDButton(
+                        text = stringResource(R.string.settings_update_open),
+                        onClick = { openInBrowser(context, checked.info.apkUrl) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                is UpdateResult.UpToDate -> Text(
+                    text = stringResource(R.string.settings_update_up_to_date),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                is UpdateResult.Failed -> Text(
+                    text = stringResource(
+                        if (checked.reason == FailureReason.NETWORK || checked.reason == FailureReason.TIMEOUT) {
+                            R.string.settings_update_offline
+                        } else {
+                            R.string.settings_update_failed
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** The installed build's version, read from PackageManager (this app has no BuildConfig fields). */
+private data class InstalledVersion(val versionName: String, val versionCode: Int)
+
+private fun installedVersion(context: Context): InstalledVersion = try {
+    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+    val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        info.longVersionCode.toInt()
+    } else {
+        info.versionCode
+    }
+    InstalledVersion(info.versionName.orEmpty(), code)
+} catch (missing: Exception) {
+    InstalledVersion("", 0)
+}
+
+private fun openInBrowser(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (noBrowser: Exception) {
+        // A device with no browser to open it: the row still shows the newer version.
+    }
+}
+
+@Composable
 private fun AuditCard(state: SettingsUiState) {
     GDCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -524,3 +614,4 @@ private fun PinField(value: String, onChange: (String) -> Unit, label: Int) {
         modifier = Modifier.fillMaxWidth(),
     )
 }
+
