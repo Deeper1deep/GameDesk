@@ -212,19 +212,20 @@ jobs:
         id: verify-publish
         if: ${{ inputs.publish }}
         env:
+          GH_TOKEN: ${{ secrets.UPDATES_TOKEN }}
           VERSION_NAME: ${{ inputs.version_name }}
           VERSION_CODE: ${{ inputs.version_code }}
           SHA: ${{ steps.verify.outputs.sha }}
           SIZE: ${{ steps.verify.outputs.size }}
           CERT: ${{ steps.verify.outputs.cert }}
         run: |
-          URL="https://raw.githubusercontent.com/${UPDATES_REPO}/main/latest.json"
+          # Read through the API, not raw.githubusercontent: the raw CDN can serve
+          # the previous latest.json for minutes after the push, which is what made
+          # the first two attempts fail their own verification.
+          API="https://api.github.com/repos/${UPDATES_REPO}/contents/latest.json?ref=main"
           OK=0
-          # Retry on MISMATCH, not only on a failed fetch: raw.githubusercontent can
-          # keep serving the previous latest.json for a while after the push, and a
-          # stale-but-successful 200 must not end the loop early.
           for i in 1 2 3 4 5 6 7 8 9 10; do
-            if curl -fsSL "${URL}?nocache=$(date +%s)-${i}" -o "$RUNNER_TEMP/published-latest.json"; then
+            if curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github.raw" "${API}" -o "$RUNNER_TEMP/published-latest.json"; then
               if python3 - "$RUNNER_TEMP/published-latest.json" <<'PY'
           import json, os, sys
           with open(sys.argv[1]) as f:
@@ -255,7 +256,7 @@ jobs:
               fi
               echo "published latest.json not matching this build yet (attempt $i/10); waiting 10s..."
             else
-              echo "latest.json not yet fetchable (attempt $i/10); waiting 10s..."
+              echo "latest.json not readable through the API yet (attempt $i/10); waiting 10s..."
             fi
             sleep 10
           done
