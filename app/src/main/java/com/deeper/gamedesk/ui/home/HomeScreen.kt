@@ -48,6 +48,7 @@ import com.deeper.gamedesk.ui.common.StatTile
 import com.deeper.gamedesk.ui.common.StatusPill
 import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.common.label
+import com.deeper.gamedesk.ui.session.ExtendSessionDialog
 import com.deeper.gamedesk.ui.session.FinishSessionDialog
 import com.deeper.gamedesk.ui.session.PaymentDialog
 import com.deeper.gamedesk.ui.session.SessionItemsDialog
@@ -86,6 +87,7 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
 
     var startForStationId by remember { mutableStateOf<Long?>(null) }
     var finishForStationId by remember { mutableStateOf<Long?>(null) }
+    var extendForStationId by remember { mutableStateOf<Long?>(null) }
     var itemsForStationId by remember { mutableStateOf<Long?>(null) }
     var paymentFor by remember { mutableStateOf<FinishedSession?>(null) }
 
@@ -137,6 +139,7 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
                         onPause = { card.session?.let { viewModel.pause(it.id) } },
                         onResume = { card.session?.let { viewModel.resume(it.id) } },
                         onFinish = { finishForStationId = card.station.id },
+                        onExtend = { extendForStationId = card.station.id },
                         onItems = { itemsForStationId = card.station.id },
                     )
                 }
@@ -149,12 +152,31 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
     if (startCard != null) {
         StartSessionDialog(
             stationName = startCard.station.name,
-            onConfirm = { name, plannedMinutes, autoStop ->
+            onConfirm = { name, plannedMinutes ->
                 if (plannedMinutes != null) askForNotificationsOnce()
-                viewModel.startSession(startCard.station.id, name, plannedMinutes, autoStop)
+                viewModel.startSession(startCard.station.id, name, plannedMinutes)
                 startForStationId = null
             },
             onDismiss = { startForStationId = null },
+        )
+    }
+
+    // Extending a planned session: 30 minutes, one hour, or a custom amount. The card
+    // updates live from the database, so the new planned end shows at once.
+    val extendCard = state.cards.firstOrNull { it.station.id == extendForStationId }
+    val extendSession = extendCard?.session
+    val extendPlanned = extendCard?.plannedMillis
+    val extendRemaining = extendCard?.remainingMillis
+    if (extendCard != null && extendSession != null && extendPlanned != null && extendRemaining != null) {
+        ExtendSessionDialog(
+            stationName = extendCard.station.name,
+            plannedMillis = extendPlanned,
+            remainingMillis = extendRemaining,
+            onConfirm = { addedMinutes ->
+                extendForStationId = null
+                viewModel.extendSession(extendSession.id, addedMinutes)
+            },
+            onDismiss = { extendForStationId = null },
         )
     }
 
@@ -315,6 +337,7 @@ private fun StationCardView(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onFinish: () -> Unit,
+    onExtend: () -> Unit,
     onItems: () -> Unit,
 ) {
     val tokens = GameDeskTokens.colors
@@ -425,6 +448,17 @@ private fun StationCardView(
                 text = stringResource(R.string.station_in_maintenance),
                 color = tokens.danger,
                 style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+
+        // A planned session can be extended from its card — while it is running, while
+        // it is paused, and after it stopped at its planned end.
+        if (session != null && card.plannedMillis != null) {
+            GDButton(
+                text = stringResource(R.string.action_extend),
+                onClick = onExtend,
+                style = GDButtonStyle.SECONDARY,
+                modifier = Modifier.fillMaxWidth(),
             )
         }
     }

@@ -12,8 +12,19 @@ import kotlinx.coroutines.flow.Flow
 
 /**
  * End-of-day closing. A closing records what the system expected, what the owner counted in the
- * drawer and the difference. It is written once and there is no way to edit it: the API has no
- * update. A day can only be closed once, and never before it is over (a future date is refused).
+ * drawer and the difference.
+ *
+ * Closing policy (final vs partial):
+ *  - FINAL closing: the only kind the app records. Only a day that is over can be closed
+ *    ([date] before today); closing today is refused while the day is still in progress, and
+ *    a future date is refused. A final closing is immutable: it is written once and never
+ *    edited in place.
+ *  - PARTIAL closing: does not exist as a stored record. A mid-day cash check is just a live
+ *    preview ([preview]) — it is never stored and never called a closing.
+ *  - REOPEN: the only way to change a closing is [reopen], which removes it (the original
+ *    stays in the audit log) so the day can be closed again with corrected figures. Nothing
+ *    may be posted into a closed day — sessions, payments, sales and expenses (including
+ *    backdated expenses) are refused while the day is closed — until it is reopened.
  */
 class DailyClosingRepository(
     private val db: GameDeskDatabase,
@@ -31,11 +42,16 @@ class DailyClosingRepository(
     suspend fun preview(date: LocalDate, zone: ZoneId): PeriodReport =
         reports.report(BusinessDay.startOf(date, zone), BusinessDay.endExclusiveOf(date, zone))
 
+    /**
+     * Records the final closing of a day that is over. Today is refused while it is still in
+     * progress: its figures are incomplete and would go stale within the hour. A day can only
+     * be closed once; use [reopen] to correct one.
+     */
     suspend fun close(date: LocalDate, zone: ZoneId, actualCash: Money, note: String?): Outcome<DailyClosing> {
         if (actualCash.isNegative) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<DailyClosing>> {
             val today = BusinessDay.dateOf(time.wallMillis(), zone)
-            if (date.isAfter(today)) return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
+            if (!date.isBefore(today)) return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
             if (dao.forDate(date.toString()) != null) return@withTransaction Outcome.Fail(FailReason.ALREADY_CLOSED)
 
             val report = preview(date, zone)
@@ -67,4 +83,24 @@ class DailyClosingRepository(
             Outcome.Ok(closing.copy(id = id))
         }
     }
+
+    /**
+     * Reopens a closed day so it can be corrected: removes the closing (the original closing
+     * stays in the audit log with its figures) and the day takes postings again until it is
+     * closed anew. A day that was never closed cannot be reopened.
+     */
+    suspend fun reopen(date: LocalDate, note: String? = null): Outcome<Unit> =
+        db.withTransaction<Outcome<Unit>> {
+            val closing = dao.forDate(date.toString())
+                ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
+            dao.delete(closing)
+            audit.log(
+                AuditAction.DAY_REOPENED,
+                "daily_closing",
+                closing.id,
+                "date=$date; expected=${closing.expectedCashMinor}; actual=${closing.actualCashMinor}; " +
+                    "difference=${closing.differenceMinor}" + (note?.let { "; note=$it" } ?: ""),
+            )
+            Outcome.Ok(Unit)
+        }
 }

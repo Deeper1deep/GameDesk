@@ -1,6 +1,8 @@
 package com.deeper.gamedesk.data.repo
 
 import android.util.Base64
+import androidx.room.withTransaction
+import com.deeper.gamedesk.data.db.GameDeskDatabase
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.SettingsDao
 import com.deeper.gamedesk.data.db.ShopSettings
@@ -16,18 +18,37 @@ private const val PIN_ITERATIONS = 120_000
 private const val PIN_KEY_BITS = 256
 private const val PIN_SALT_BYTES = 16
 
+/** A settings row is invalid when its money is negative or its method list names an unknown method. */
+private fun ShopSettings.isValid(): Boolean =
+    minimumChargeMinor >= 0 &&
+        (defaultHourlyRateMinor == null || defaultHourlyRateMinor >= 0) &&
+        (enabledPaymentMethods == null || enabledPaymentMethods.split(',').all { token ->
+            PaymentMethod.entries.any { it.name == token.trim() }
+        })
+
 class SettingsRepository(
-    private val dao: SettingsDao,
+    private val db: GameDeskDatabase,
     private val audit: AuditLogger? = null,
 ) {
+    private val dao: SettingsDao = db.settingsDao()
+
     /** Defaults are returned until the owner saves something, so no seed row is needed. */
     fun observe(): Flow<ShopSettings> = dao.observe().map { it ?: ShopSettings() }
 
     suspend fun current(): ShopSettings = dao.get() ?: ShopSettings()
 
-    suspend fun save(settings: ShopSettings) {
-        dao.upsert(settings.copy(id = 1))
-        audit?.log(AuditAction.SETTINGS_CHANGED, "settings", null, "shopName=${settings.shopName}")
+    /**
+     * Saves the settings and audits the change in one transaction: either both are written
+     * or neither is. Invalid settings (negative money, unknown payment method) are refused
+     * and nothing is written.
+     */
+    suspend fun save(settings: ShopSettings): Outcome<Unit> {
+        if (!settings.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
+        db.withTransaction {
+            dao.upsert(settings.copy(id = 1))
+            audit?.log(AuditAction.SETTINGS_CHANGED, "settings", null, "shopName=${settings.shopName}")
+        }
+        return Outcome.Ok(Unit)
     }
 
     /** The payment methods the payment dialogs may offer. Never empty by construction. */
@@ -35,8 +56,7 @@ class SettingsRepository(
 
     suspend fun saveEnabledMethods(methods: List<PaymentMethod>): Outcome<Unit> {
         if (methods.isEmpty()) return Outcome.Fail(FailReason.INVALID_INPUT)
-        save(current().copy(enabledPaymentMethods = methods.joinToString(",") { it.name }))
-        return Outcome.Ok(Unit)
+        return save(current().copy(enabledPaymentMethods = methods.joinToString(",") { it.name }))
     }
 
     // ---- PIN -------------------------------------------------------------------------------
@@ -44,16 +64,24 @@ class SettingsRepository(
     /**
      * Sets or replaces the app PIN. Only a salted PBKDF2 hash is stored, never the PIN itself.
      * The PIN is exactly 4-8 digits.
+     *
+     * Re-authentication is enforced here, not only in the UI: when a PIN is already set,
+     * [oldPin] must match it, or the change is refused with [FailReason.WRONG_PIN] and the
+     * stored hash is untouched. When no PIN is set yet, [oldPin] is not needed and is
+     * ignored — that is the first-time setup path. A caller that only checks the PIN in
+     * the UI cannot bypass this: the repository is the check.
      */
-    suspend fun setPin(pin: String): Outcome<Unit> {
+    suspend fun setPin(oldPin: String?, pin: String): Outcome<Unit> {
         if (!pin.matches(Regex("\\d{4,8}"))) return Outcome.Fail(FailReason.INVALID_INPUT)
+        if (current().pinHash != null && !verifyPin(oldPin ?: "")) return Outcome.Fail(FailReason.WRONG_PIN)
         val salt = ByteArray(PIN_SALT_BYTES).also(SecureRandom()::nextBytes)
-        save(
+        val saved = save(
             current().copy(
                 pinSalt = Base64.encodeToString(salt, Base64.NO_WRAP),
                 pinHash = Base64.encodeToString(hash(pin, salt), Base64.NO_WRAP),
             ),
         )
+        if (saved is Outcome.Fail) return saved
         audit?.log(AuditAction.PIN_CHANGED, "settings", null, "set")
         return Outcome.Ok(Unit)
     }
@@ -69,7 +97,8 @@ class SettingsRepository(
 
     suspend fun clearPin(pin: String): Outcome<Unit> {
         if (!verifyPin(pin)) return Outcome.Fail(FailReason.WRONG_PIN)
-        save(current().copy(pinHash = null, pinSalt = null))
+        val saved = save(current().copy(pinHash = null, pinSalt = null))
+        if (saved is Outcome.Fail) return saved
         audit?.log(AuditAction.PIN_CHANGED, "settings", null, "cleared")
         return Outcome.Ok(Unit)
     }

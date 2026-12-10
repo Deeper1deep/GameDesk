@@ -2,7 +2,7 @@ name: Build and check
 
 on:
   push:
-    branches: [main, "phase-*"]
+    branches: [main, "phase-*", "feature/**", "feature-*"]
   pull_request:
   workflow_dispatch:
 
@@ -36,6 +36,27 @@ jobs:
 
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Print failing tests
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          import glob, os, xml.etree.ElementTree as ET
+          rows = []
+          for path in sorted(glob.glob('app/build/test-results/testDebugUnitTest/*.xml')):
+              root = ET.parse(path).getroot()
+              for case in root.iter('testcase'):
+                  for bad in list(case.iter('failure')) + list(case.iter('error')):
+                      msg = (bad.get('message') or bad.get('type') or '').strip().replace('\n', ' ')
+                      rows.append(case.get('classname') + '.' + case.get('name') + ': ' + msg[:400])
+          print('FAILED TESTS: ' + str(len(rows)))
+          for row in rows:
+              print(' - ' + row)
+          with open(os.environ.get('GITHUB_STEP_SUMMARY', '/dev/null'), 'a') as out:
+              out.write('### Failing tests\n\n')
+              for row in rows:
+                  out.write('- ' + row + '\n')
+          PY
 
       - name: Lint
         run: ./gradlew --no-daemon lintDebug

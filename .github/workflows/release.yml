@@ -61,6 +61,30 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # D3: version_code must be higher than the last published release.
+      # Reads the last release's versionCode from GameDesk-Updates latest.json.
+      # If latest.json cannot be fetched or has no versionCode, this is
+      # treated as a first release and the check is skipped (warn, don't fail).
+      - name: Check version_code is higher than last release
+        env:
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          URL="https://raw.githubusercontent.com/${UPDATES_REPO}/main/latest.json"
+          if ! curl -fsSL "$URL" -o "$RUNNER_TEMP/last-latest.json"; then
+            echo "::warning::Could not fetch last latest.json from ${UPDATES_REPO} — treating as first release"
+            exit 0
+          fi
+          LAST_CODE=$(LAST_FILE="$RUNNER_TEMP/last-latest.json" python3 -c "import json, os; d = json.load(open(os.environ['LAST_FILE'])); v = d.get('versionCode'); print(v if isinstance(v, int) else '')" 2>/dev/null || echo "")
+          if [ -z "$LAST_CODE" ]; then
+            echo "::warning::No versionCode in last latest.json — treating as first release"
+            exit 0
+          fi
+          if [ "$VERSION_CODE" -le "$LAST_CODE" ]; then
+            echo "::error::version_code $VERSION_CODE is not higher than last release versionCode $LAST_CODE"
+            exit 1
+          fi
+          echo "version_code $VERSION_CODE is higher than last release versionCode $LAST_CODE"
+
       - name: Decode keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -78,7 +102,7 @@ jobs:
           VERSION_CODE: ${{ inputs.version_code }}
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon testDebugUnitTest assembleRelease \
+          ./gradlew --no-daemon lintDebug testDebugUnitTest assembleRelease \
             -PversionName="$VERSION_NAME" -PversionCode="$VERSION_CODE"
 
       - name: Verify signature and package
@@ -86,11 +110,16 @@ jobs:
         env:
           VERSION_NAME: ${{ inputs.version_name }}
           VERSION_CODE: ${{ inputs.version_code }}
+          # Expected signing certificate SHA-256 fingerprint (lowercase hex).
+          # This is the public certificate fingerprint, not a secret.
+          EXPECTED_CERT_SHA256: f5d511ba1ff6588b7256420902b50f0e50f69ff5f18470e8c23778ef965d0c0b
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -n1)
           test -f "$APK"
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)
-          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$RUNNER_TEMP/verify.txt"
+          # apksigner output goes to a file only (no tee): it contains the
+          # certificate digest, which we do not print into the logs.
+          "$APKSIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/verify.txt"
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" "$RUNNER_TEMP/verify.txt" \
             || grep -q "Verified using v3 scheme" "$RUNNER_TEMP/verify.txt" \
             || { echo "::error::APK is not properly signed"; exit 1; }
@@ -98,7 +127,15 @@ jobs:
           cp "$APK" "$OUT"
           SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
           SIZE=$(stat -c%s "$OUT")
-          CERT=$(grep -m1 "certificate SHA-256 digest" "$RUNNER_TEMP/verify.txt" | awk '{print $NF}')
+          CERT=$(grep -m1 "certificate SHA-256 digest" "$RUNNER_TEMP/verify.txt" | awk '{print $NF}' | tr '[:upper:]' '[:lower:]')
+          # D2: assert the signing certificate matches the expected one.
+          # On mismatch, fail with a generic message only — never echo the
+          # expected or actual certificate value into the logs.
+          if [ -z "$CERT" ] || [ "$CERT" != "$EXPECTED_CERT_SHA256" ]; then
+            echo "::error::Signing certificate mismatch — refusing to publish this APK"
+            exit 1
+          fi
+          echo "Signing certificate verified against the expected fingerprint"
           echo "apk=$OUT" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "size=$SIZE" >> "$GITHUB_OUTPUT"
@@ -107,7 +144,7 @@ jobs:
             echo "### Release APK"
             echo "- File: \`$OUT\` ($SIZE bytes)"
             echo "- APK SHA-256: \`$SHA\`"
-            echo "- Signing certificate SHA-256: \`$CERT\`"
+            echo "- Signing certificate: verified against the expected fingerprint"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload signed APK artifact
@@ -117,7 +154,22 @@ jobs:
           path: ${{ steps.verify.outputs.apk }}
           if-no-files-found: error
 
+      # D4: snapshot the currently published latest.json so a failed
+      # publish can be rolled back (restored, or removed for a first release).
+      - name: Snapshot current latest.json
+        id: snapshot
+        if: ${{ inputs.publish }}
+        run: |
+          if curl -fsSL "https://raw.githubusercontent.com/${UPDATES_REPO}/main/latest.json" -o "$RUNNER_TEMP/previous-latest.json"; then
+            echo "had_previous=true" >> "$GITHUB_OUTPUT"
+            echo "A previous latest.json exists; snapshot saved for rollback"
+          else
+            echo "had_previous=false" >> "$GITHUB_OUTPUT"
+            echo "No previous latest.json found; treating as first release"
+          fi
+
       - name: Publish to updates repo
+        id: publish
         if: ${{ inputs.publish }}
         env:
           GH_TOKEN: ${{ secrets.UPDATES_TOKEN }}
@@ -152,6 +204,94 @@ jobs:
           git add latest.json
           git commit -m "Release ${VERSION_NAME} (${VERSION_CODE})"
           git push origin HEAD:main
+
+      # D4: verify the publish landed. Re-fetch latest.json (with retries for
+      # CDN/propagation delay) and compare every field against what this run
+      # built. A release must never sit published while latest.json is stale.
+      - name: Verify published latest.json
+        id: verify-publish
+        if: ${{ inputs.publish }}
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          SHA: ${{ steps.verify.outputs.sha }}
+          SIZE: ${{ steps.verify.outputs.size }}
+          CERT: ${{ steps.verify.outputs.cert }}
+        run: |
+          URL="https://raw.githubusercontent.com/${UPDATES_REPO}/main/latest.json"
+          FETCHED=0
+          for i in 1 2 3 4 5 6; do
+            if curl -fsSL "${URL}?nocache=$(date +%s)" -o "$RUNNER_TEMP/published-latest.json"; then
+              FETCHED=1
+              break
+            fi
+            echo "latest.json not yet fetchable (attempt $i/6); waiting 10s..."
+            sleep 10
+          done
+          if [ "$FETCHED" -ne 1 ]; then
+            echo "::error::Published latest.json could not be fetched after 6 attempts — publish verification failed"
+            exit 1
+          fi
+          python3 - "$RUNNER_TEMP/published-latest.json" <<'PY'
+          import json, os, sys
+          with open(sys.argv[1]) as f:
+              d = json.load(f)
+          expected = {
+              "versionName": os.environ["VERSION_NAME"],
+              "versionCode": int(os.environ["VERSION_CODE"]),
+              "sha256": os.environ["SHA"].lower(),
+              "sizeBytes": int(os.environ["SIZE"]),
+              "signingCertSha256": os.environ["CERT"].lower(),
+          }
+          bad = []
+          for key, want in expected.items():
+              got = d.get(key)
+              if isinstance(got, str):
+                  got = got.lower()
+              if got != want:
+                  # Never print certificate values; just name the field.
+                  bad.append(key)
+          if bad:
+              print("::error::Published latest.json mismatch in: " + ", ".join(bad) + " — publish verification failed", file=sys.stderr)
+              sys.exit(1)
+          print("Published latest.json verified: versionName, versionCode, sha256, sizeBytes and signingCertSha256 all match")
+          PY
+
+      # D4: if the publish ran but verification failed (or the publish step
+      # itself failed partway), roll back: restore the previous latest.json
+      # (or remove it for a first release) and delete the just-created
+      # release + tag. Each sub-step warns instead of failing so a partial
+      # rollback still reports what needs manual cleanup.
+      - name: Roll back failed publish
+        if: ${{ failure() && inputs.publish && steps.publish.outcome != 'skipped' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.UPDATES_TOKEN }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          HAD_PREVIOUS: ${{ steps.snapshot.outputs.had_previous }}
+        run: |
+          echo "::warning::Publish verification failed — rolling back release v${VERSION_NAME}"
+          TAG="v${VERSION_NAME}"
+          rm -rf updates-rollback
+          if git clone "https://x-access-token:${GH_TOKEN}@github.com/${UPDATES_REPO}.git" updates-rollback; then
+            cd updates-rollback
+            git config user.name "deeper-release-bot"
+            git config user.email "release-bot@users.noreply.github.com"
+            if [ "$HAD_PREVIOUS" = "true" ] && [ -s "$RUNNER_TEMP/previous-latest.json" ]; then
+              cp "$RUNNER_TEMP/previous-latest.json" latest.json
+              git add latest.json
+              git commit -m "Rollback: restore latest.json before ${VERSION_NAME}" || echo "::warning::Nothing to restore in latest.json"
+            else
+              git rm -q latest.json || echo "::warning::No latest.json to remove"
+              git commit -m "Rollback: remove latest.json for failed release ${VERSION_NAME}" || echo "::warning::Nothing to commit for latest.json removal"
+            fi
+            git push origin HEAD:main || echo "::warning::Could not push latest.json rollback — MANUAL CLEANUP NEEDED in ${UPDATES_REPO}"
+            cd ..
+          else
+            echo "::warning::Could not clone ${UPDATES_REPO} for rollback — MANUAL CLEANUP NEEDED"
+          fi
+          gh release delete "$TAG" --repo "$UPDATES_REPO" --yes --cleanup-tag \
+            || echo "::warning::Could not delete release $TAG — MANUAL CLEANUP NEEDED in ${UPDATES_REPO}"
 
       - name: Remove keystore
         if: always()

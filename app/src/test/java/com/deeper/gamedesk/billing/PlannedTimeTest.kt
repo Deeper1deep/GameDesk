@@ -19,12 +19,19 @@ class PlannedTimeTest {
     }
 
     @Test
-    fun autoStopIsDueOnlyWhenArmedAndTheTimeIsReached() {
-        assertFalse(PlannedTime.autoStopDue(60 * minute, true, 59 * minute))
-        assertTrue(PlannedTime.autoStopDue(60 * minute, true, 60 * minute))
-        assertTrue(PlannedTime.autoStopDue(60 * minute, true, 90 * minute))
-        assertFalse(PlannedTime.autoStopDue(60 * minute, false, 90 * minute)) // not armed
-        assertFalse(PlannedTime.autoStopDue(null, true, 90 * minute)) // open-ended session
+    fun autoStopIsDueWhenThePlannedTimeIsReached() {
+        assertFalse(PlannedTime.autoStopDue(60 * minute, 59 * minute))
+        assertTrue(PlannedTime.autoStopDue(60 * minute, 60 * minute))
+        assertTrue(PlannedTime.autoStopDue(60 * minute, 90 * minute))
+        assertFalse(PlannedTime.autoStopDue(null, 90 * minute)) // open-ended session
+    }
+
+    @Test
+    fun finishingCapsPlayTimeAtThePlannedEnd() {
+        assertEquals(60 * minute, PlannedTime.cappedActiveMillis(60 * minute, 90 * minute))
+        assertEquals(60 * minute, PlannedTime.cappedActiveMillis(60 * minute, 60 * minute))
+        assertEquals(45 * minute, PlannedTime.cappedActiveMillis(60 * minute, 45 * minute))
+        assertEquals(90 * minute, PlannedTime.cappedActiveMillis(null, 90 * minute)) // open-ended
     }
 
     @Test

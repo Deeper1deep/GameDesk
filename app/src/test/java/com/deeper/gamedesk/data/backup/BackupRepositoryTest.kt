@@ -30,11 +30,16 @@ import com.deeper.gamedesk.data.repo.SettingsRepository
 import com.deeper.gamedesk.data.repo.StationDraft
 import com.deeper.gamedesk.data.repo.StationRepository
 import com.deeper.gamedesk.testutil.FakeTimeSource
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -75,7 +80,7 @@ class BackupRepositoryTest {
         expenses = ExpenseRepository(db, time, audit)
         reports = ReportRepository(db)
         closings = DailyClosingRepository(db, time, audit, reports)
-        settings = SettingsRepository(db.settingsDao(), audit)
+        settings = SettingsRepository(db, audit)
         backup = BackupRepository(db, time, audit)
     }
 
@@ -87,6 +92,39 @@ class BackupRepositoryTest {
     private fun <T> Outcome<T>.value(): T {
         assertTrue("expected Ok but was $this", this is Outcome.Ok)
         return (this as Outcome.Ok).value
+    }
+
+    private fun Outcome<*>.failure(): FailReason {
+        assertTrue("expected Fail but was $this", this is Outcome.Fail)
+        return (this as Outcome.Fail).reason
+    }
+
+    /** Export through the streaming path, exactly as the app does it. */
+    private suspend fun exportText(): String {
+        val out = ByteArrayOutputStream()
+        backup.exportTo(out)
+        return out.toString(Charsets.UTF_8.name())
+    }
+
+    /** A v2 export downgraded to the legacy v1 shape: no checksum, formatVersion 1. */
+    private fun JSONObject.asV1(): JSONObject {
+        remove("checksum")
+        put("formatVersion", 1)
+        return this
+    }
+
+    /**
+     * Exports the current (seeded) shop, mutates the document, and asserts the import is
+     * rejected with the data intact. The seed happens once per test; a rejected import
+     * leaves the shop untouched, so several mutations can be tried in a row.
+     */
+    private suspend fun assertRejected(mutate: (JSONObject) -> Unit) {
+        val before = reportTotals()
+        val root = JSONObject(exportText())
+        mutate(root)
+        assertEquals(FailReason.INVALID_BACKUP, backup.importJson(root.toString()).failure())
+        assertEquals(before, reportTotals())
+        assertEquals(1, db.backupDao().allStations().size)
     }
 
     /** A bit of everything, like a real working day. */
@@ -108,20 +146,30 @@ class BackupRepositoryTest {
             payment = SalePaymentInput(Money(1_000), PaymentMethod.WALLET, null, "sale-pay-1"),
         ).value()
         expenses.add(ExpenseDraft(ExpenseCategory.ELECTRICITY, 1_000L, "فاتورة")).value()
-        closings.close(BusinessDay.dateOf(time.wall, zone), zone, Money(4_500), null).value()
+        // A5: only a day that is over can be closed. The seeded day is today until the
+        // clock moves, so advance a day first and close the seeded day, not today.
+        // Closing today would return INVALID_INPUT and every test using seedShop would
+        // die here, before any export/import runs.
+        val closedDay = BusinessDay.dateOf(time.wall, zone)
+        time.advanceMinutes(24 * 60)
+        closings.close(closedDay, zone, Money(4_500), null).value()
         settings.save(settings.current().copy(shopName = "جيم ديسك", currencySymbol = "ج"))
         db.backupDao().insertOperators(listOf(Operator(id = 1, name = "tarek", role = Role.OWNER)))
     }
 
     private suspend fun reportTotals(): List<Long> {
-        val r = reports.report(BusinessDay.startOf(BusinessDay.dateOf(time.wall, zone), zone), Long.MAX_VALUE)
+        // The clock is a day past the seeded day by the time a test reads totals
+        // (seedShop advances it to close that day), so anchor the range at 0
+        // instead of the start of the current day, or the seeded day's figures
+        // would fall outside the window and every total would read 0.
+        val r = reports.report(0, Long.MAX_VALUE)
         return listOf(r.totalSales.minor, r.collected.minor, r.expenses.minor, r.outstanding.minor)
     }
 
     @Test
     fun exportThenImportRestoresEverythingExactly() = runBlocking {
         seedShop()
-        val json = backup.exportJson()
+        val json = exportText()
         val before = reportTotals()
         val settingsBefore = settings.current()
 
@@ -139,15 +187,175 @@ class BackupRepositoryTest {
         assertEquals(settingsBefore, settings.current())
         assertEquals(1, db.backupDao().allOperators().size)
         assertEquals(1, db.backupDao().allSessionPauses().size) // the one pause, resumed later
+        // The restore itself is audited, inside the same transaction as the data.
+        assertTrue(db.auditDao().all().any { it.action == "BACKUP_RESTORED" })
     }
 
     @Test
     fun exportedFileIsMarkedAsAGameDeskBackup() = runBlocking {
         seedShop()
-        val root = JSONObject(backup.exportJson())
+        val root = JSONObject(exportText())
         assertEquals("gamedesk", root.getString("app"))
-        assertEquals(1, root.getInt("formatVersion"))
+        assertEquals(2, root.getInt("formatVersion"))
         assertTrue(root.getJSONArray("stations").length() == 1)
+        // v2 carries a SHA-256 checksum over the canonical document.
+        assertTrue(root.getString("checksum").matches(Regex("[0-9a-f]{64}")))
+    }
+
+    @Test
+    fun exportNeverContainsPinMaterial() = runBlocking {
+        seedShop()
+        settings.setPin(null, "1234")
+        db.backupDao().insertOperators(
+            listOf(Operator(id = 2, name = "عامل", role = Role.EMPLOYEE, pinHash = "hash", pinSalt = "salt")),
+        )
+        val text = exportText()
+        assertFalse(text.contains("pinHash"))
+        assertFalse(text.contains("pinSalt"))
+    }
+
+    @Test
+    fun v1BackupWithPinHashesImportsButPinsAreStripped() = runBlocking {
+        seedShop()
+        settings.setPin(null, "1234")
+        val root = JSONObject(exportText()).asV1()
+        // A v1 file as it used to be written: PIN hashes in settings and in an operator.
+        root.getJSONObject("settings").put("pinHash", "oldhash").put("pinSalt", "oldsalt")
+        root.getJSONArray("operators").getJSONObject(0).put("pinHash", "ophash").put("pinSalt", "opsalt")
+        val summary = backup.importJson(root.toString()).value()
+        assertEquals(1, summary.stations)
+        // The data came back, but no PIN material did: the owner must set a PIN again.
+        assertNull(settings.current().pinHash)
+        assertNull(settings.current().pinSalt)
+        assertFalse(settings.verifyPin("1234"))
+        assertNull(db.backupDao().allOperators().single().pinHash)
+        assertNull(db.backupDao().allOperators().single().pinSalt)
+    }
+
+    @Test
+    fun tamperedV2BackupIsRejectedByItsChecksum() = runBlocking {
+        seedShop()
+        assertRejected { root ->
+            root.getJSONArray("payments").getJSONObject(0).put("amountMinor", 999_999L)
+        }
+    }
+
+    @Test
+    fun truncatedBackupIsRejectedAndChangesNothing() = runBlocking {
+        seedShop()
+        val before = reportTotals()
+        val json = exportText()
+        assertEquals(
+            FailReason.INVALID_BACKUP,
+            backup.importJson(json.substring(0, json.length / 2)).failure(),
+        )
+        assertEquals(before, reportTotals())
+        assertEquals(1, db.backupDao().allStations().size)
+    }
+
+    @Test
+    fun importStreamRoundTrip() = runBlocking {
+        seedShop()
+        val before = reportTotals()
+        val summary = backup.importStream(ByteArrayInputStream(exportText().toByteArray(Charsets.UTF_8))).value()
+        assertEquals(1, summary.stations)
+        assertEquals(before, reportTotals())
+    }
+
+    @Test
+    fun oversizeImportFailsWithoutReadingTheWholeFile() = runBlocking {
+        seedShop()
+        val before = reportTotals()
+        // Generates bytes on demand: the test never holds the oversize file in memory.
+        val stream = GeneratingBytes(BackupRepository.MAX_BACKUP_BYTES + 1_000_000L)
+        assertEquals(FailReason.INVALID_BACKUP, backup.importStream(stream).failure())
+        // The reader stopped soon after the limit instead of consuming the whole stream.
+        assertTrue(stream.bytesRead <= BackupRepository.MAX_BACKUP_BYTES + 8_192L)
+        assertEquals(before, reportTotals())
+        assertEquals(1, db.backupDao().allStations().size)
+    }
+
+    @Test
+    fun validatorRejectsNegativeAmounts() = runBlocking {
+        seedShop()
+        // v1 documents carry no checksum, so these reach the validator itself.
+        assertRejected { root ->
+            root.asV1().getJSONArray("payments").getJSONObject(0).put("amountMinor", -1L)
+        }
+        assertRejected { root ->
+            root.asV1().getJSONArray("expenses").getJSONObject(0).put("amountMinor", -500L)
+        }
+        assertRejected { root ->
+            root.asV1().getJSONArray("stations").getJSONObject(0).put("hourlyRateMinor", -100L)
+        }
+        assertRejected { root ->
+            root.asV1().getJSONObject("settings").put("minimumChargeMinor", -1L)
+        }
+    }
+
+    @Test
+    fun validatorRejectsDuplicateIds() = runBlocking {
+        seedShop()
+        assertRejected { root ->
+            val payments = root.asV1().getJSONArray("payments")
+            payments.getJSONObject(1).put("id", payments.getJSONObject(0).getLong("id"))
+        }
+        assertRejected { root ->
+            val operators = root.asV1().getJSONArray("operators")
+            operators.put(JSONObject(operators.getJSONObject(0).toString()))
+        }
+        assertRejected { root ->
+            val audit = root.asV1().getJSONArray("auditEvents")
+            audit.getJSONObject(1).put("id", audit.getJSONObject(0).getLong("id"))
+        }
+        assertRejected { root ->
+            val expenses = root.asV1().getJSONArray("expenses")
+            expenses.put(JSONObject(expenses.getJSONObject(0).toString()))
+        }
+    }
+
+    @Test
+    fun validatorRejectsDanglingOperatorReferences() = runBlocking {
+        seedShop()
+        assertRejected { root ->
+            root.asV1().getJSONArray("payments").getJSONObject(0).put("operatorId", 999_999L)
+        }
+        assertRejected { root ->
+            root.asV1().getJSONArray("expenses").getJSONObject(0).put("operatorId", 999_999L)
+        }
+        assertRejected { root ->
+            root.asV1().getJSONArray("dailyClosings").getJSONObject(0).put("operatorId", 999_999L)
+        }
+        assertRejected { root ->
+            root.asV1().getJSONArray("auditEvents").getJSONObject(0).put("operatorId", 999_999L)
+        }
+    }
+
+    @Test
+    fun validatorRejectsTipGreaterThanAmount() = runBlocking {
+        seedShop()
+        assertRejected { root ->
+            val payment = root.asV1().getJSONArray("payments").getJSONObject(0)
+            payment.put("tipMinor", payment.getLong("amountMinor") + 1L)
+        }
+    }
+
+    @Test
+    fun midRestoreFailureRollsEverythingBack() = runBlocking {
+        seedShop()
+        val before = reportTotals()
+        val restoredBefore = db.auditDao().all().count { it.action == "BACKUP_RESTORED" }
+        // Two closings for the same business day: ids are unique, so validation passes, but
+        // the database unique index on businessDate aborts the insert mid-transaction.
+        val root = JSONObject(exportText()).asV1()
+        val closings = root.getJSONArray("dailyClosings")
+        closings.put(JSONObject(closings.getJSONObject(0).toString()).put("id", 999L))
+        assertEquals(FailReason.INVALID_BACKUP, backup.importJson(root.toString()).failure())
+        // Nothing was wiped and no restore was recorded: the whole restore rolled back.
+        assertEquals(before, reportTotals())
+        assertEquals(1, db.backupDao().allDailyClosings().size)
+        assertEquals(2, db.backupDao().allPayments().size)
+        assertEquals(restoredBefore, db.auditDao().all().count { it.action == "BACKUP_RESTORED" })
     }
 
     @Test
@@ -162,7 +370,7 @@ class BackupRepositoryTest {
     @Test
     fun aBackupWithBrokenReferencesIsRejectedAndChangesNothing() = runBlocking {
         seedShop()
-        val root = JSONObject(backup.exportJson())
+        val root = JSONObject(exportText()).asV1()
         // Point the payment at a session that is not in the file.
         root.getJSONArray("payments").getJSONObject(0).put("sessionId", 999_999L)
         assertEquals(FailReason.INVALID_BACKUP, (backup.importJson(root.toString()) as Outcome.Fail).reason)
@@ -173,8 +381,30 @@ class BackupRepositoryTest {
     @Test
     fun aBackupFromAnotherAppOrVersionIsRejected() = runBlocking {
         seedShop()
-        val other = JSONObject(backup.exportJson()).put("formatVersion", 99)
+        val other = JSONObject(exportText()).put("formatVersion", 99)
         assertEquals(FailReason.INVALID_BACKUP, (backup.importJson(other.toString()) as Outcome.Fail).reason)
         assertEquals(1, db.backupDao().allStations().size)
+    }
+
+    /** An InputStream that yields [total] filler bytes without ever holding them in memory. */
+    private class GeneratingBytes(private val total: Long) : InputStream() {
+        private var emitted = 0L
+        var bytesRead = 0L
+            private set
+
+        override fun read(): Int = if (emitted >= total) -1 else {
+            emitted++
+            bytesRead++
+            'x'.code
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (emitted >= total) return -1
+            val n = minOf(len.toLong(), total - emitted).toInt()
+            b.fill('x'.code.toByte(), off, off + n)
+            emitted += n
+            bytesRead += n
+            return n
+        }
     }
 }

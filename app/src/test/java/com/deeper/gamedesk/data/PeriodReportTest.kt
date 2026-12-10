@@ -14,6 +14,7 @@ class PeriodReportTest {
             PaymentMethod.WALLET to Money(2_500),
         ),
         expenses: Money = Money(1_000),
+        tips: Money = Money.ZERO,
     ) = PeriodReport(
         fromWall = 0L,
         toWall = 1L,
@@ -26,7 +27,7 @@ class PeriodReportTest {
         salesGross = Money(2_500),
         salesDiscounts = Money.ZERO,
         collectedByMethod = collected,
-        tips = Money.ZERO,
+        tips = tips,
         outstanding = Money(1_500),
         expenses = expenses,
         openSessions = 1,
@@ -39,6 +40,21 @@ class PeriodReportTest {
         assertEquals(7_500L, r.grossSales.minor)
         assertEquals(500L, r.discounts.minor)
         assertEquals(7_000L, r.totalSales.minor)
+    }
+
+    @Test
+    fun totalRevenueAddsTipsToTotalSales() {
+        val r = report(tips = Money(500))
+        assertEquals(7_000L, r.totalSales.minor)
+        assertEquals(500L, r.tips.minor)
+        assertEquals(7_500L, r.totalRevenue.minor)
+    }
+
+    @Test
+    fun totalRevenueEqualsTotalSalesWithoutTips() {
+        val r = report()
+        assertEquals(0L, r.tips.minor)
+        assertEquals(r.totalSales.minor, r.totalRevenue.minor)
     }
 
     @Test

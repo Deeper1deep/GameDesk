@@ -57,7 +57,11 @@
     <string name="closing_note">ملاحظة (اختياري)</string>
     <string name="closing_confirm">تأكيد الإقفال</string>
     <string name="closing_warning_open_sessions">تنبيه: يوجد %1$d جلسة مفتوحة، ستُحسب في اليوم الذي تنتهي فيه.</string>
-    <string name="closing_done_note">تم إقفال هذا اليوم ولا يمكن تعديله.</string>
+    <string name="closing_done_note">تم إقفال هذا اليوم. يمكن إعادة فتحه لتصحيحه ثم إقفاله مرة أخرى.</string>
+    <string name="closing_too_early">لا يمكن إقفال اليوم قبل انتهائه.</string>
+    <string name="action_reopen_day">إعادة فتح اليوم</string>
+    <string name="dialog_reopen_day_title">إعادة فتح يوم %1$s</string>
+    <string name="dialog_reopen_day_text">سيُحذف إقفال هذا اليوم ويمكن إقفاله مرة أخرى بالأرقام المصححة. يبقى الإقفال الأصلي مسجلًا في سجل التدقيق، ويقبل اليوم القيود مرة أخرى حتى يُقفل من جديد.</string>
     <string name="section_closings_history">سجل الإقفالات</string>
     <string name="closing_history_line">متوقع %1$s • فعلي %2$s • الفرق %3$s</string>
 </resources>

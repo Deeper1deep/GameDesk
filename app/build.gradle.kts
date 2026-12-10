@@ -23,6 +23,11 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        // Instrumentation tests (SessionEndScreenshotTest) run under
+        // AndroidJUnitRunner. Without this AGP defaults to the platform
+        // JUnit3 runner, which cannot discover @RunWith(AndroidJUnit4) classes
+        // ("No tests found in ...").
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     val releaseSigning = if (keystorePath != null) {
@@ -56,6 +61,17 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    // MigrationTestHelper reads schemas from the app's assets as
+    // <dbClass>/<version>.json (no "schemas/" prefix). The committed schemas live
+    // in app/schemas/ (the Room export dir), so merge that directory into the
+    // DEBUG assets only: unit tests run the debug variant, and the release APK
+    // stays clean of test fixtures.
+    sourceSets {
+        getByName("debug") {
+            assets.srcDir("$projectDir/schemas")
+        }
     }
 
     lint {
@@ -112,4 +128,12 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.room.testing)
+
+    // Screenshot instrumentation test (SessionEndScreenshotTest): UiAutomator
+    // drives the real app on an emulator; runner supplies InstrumentationRegistry.
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.uiautomator)
 }

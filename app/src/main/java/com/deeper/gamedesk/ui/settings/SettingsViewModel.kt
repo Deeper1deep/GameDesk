@@ -1,5 +1,6 @@
 package com.deeper.gamedesk.ui.settings
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.viewModelScope
 import com.deeper.gamedesk.R
@@ -13,19 +14,25 @@ import com.deeper.gamedesk.data.db.enabledMethods
 import com.deeper.gamedesk.data.repo.Outcome
 import com.deeper.gamedesk.ui.common.ActionViewModel
 import java.io.IOException
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-
-/** At most this many characters are read from a picked backup file (about 20 MB of text). */
-private const val MAX_BACKUP_CHARS = 20_000_000
 
 private const val AUDIT_VIEWER_LIMIT = 200
 
 data class SettingsUiState(
     val settings: ShopSettings = ShopSettings(),
     val audit: List<AuditEvent> = emptyList(),
+)
+
+/** What the lock screen shows about the brute-force throttle. */
+data class LockoutUi(
+    val locked: Boolean = false,
+    val remainingMinutes: Long = 0,
+    val failedAttempts: Int = 0,
 )
 
 class SettingsViewModel(private val container: AppContainer) : ActionViewModel() {
@@ -46,16 +53,22 @@ class SettingsViewModel(private val container: AppContainer) : ActionViewModel()
         rounding: RoundingPolicy,
     ) = guarded {
         val current = state.value.settings
-        container.settings.save(
-            current.copy(
-                shopName = shopName.trim(),
-                currencySymbol = currencySymbol.trim(),
-                defaultHourlyRateMinor = defaultHourlyRate?.minor,
-                minimumChargeMinor = minimumCharge.minor,
-                roundingPolicy = rounding,
-            ),
-        )
-        notify(R.string.msg_settings_saved)
+        when (
+            val outcome = container.settings.save(
+                current.copy(
+                    shopName = shopName.trim(),
+                    currencySymbol = currencySymbol.trim(),
+                    defaultHourlyRateMinor = defaultHourlyRate?.minor,
+                    minimumChargeMinor = minimumCharge.minor,
+                    roundingPolicy = rounding,
+                ),
+            )
+        ) {
+            // A failed save must not claim success: the snackbar only says "saved" when
+            // the settings were really written.
+            is Outcome.Ok -> notify(R.string.msg_settings_saved)
+            is Outcome.Fail -> handle(outcome)
+        }
     }
 
     fun toggleMethod(method: PaymentMethod) = guarded {
@@ -69,40 +82,59 @@ class SettingsViewModel(private val container: AppContainer) : ActionViewModel()
     }
 
     fun setDarkTheme(enabled: Boolean) = guarded {
-        container.settings.save(state.value.settings.copy(darkTheme = enabled))
+        handle(container.settings.save(state.value.settings.copy(darkTheme = enabled)))
     }
 
     fun setLogo(uri: String) = guarded {
-        container.settings.save(state.value.settings.copy(logoUri = uri))
+        handle(container.settings.save(state.value.settings.copy(logoUri = uri)))
     }
 
     fun clearLogo() = guarded {
-        container.settings.save(state.value.settings.copy(logoUri = null))
+        handle(container.settings.save(state.value.settings.copy(logoUri = null)))
     }
 
     // ---- PIN -------------------------------------------------------------------------------
 
+    // Brute-force throttle for the lock screen. State lives in SharedPreferences, so it
+    // survives process death; see PinLockout for the policy.
+    private val lockout = PinLockout(
+        container.appContext.getSharedPreferences("pin_lockout", Context.MODE_PRIVATE),
+        container.time,
+    )
+
+    private val _lockoutUi = MutableStateFlow(lockout.state().toUi())
+    val lockoutUi: StateFlow<LockoutUi> = _lockoutUi.asStateFlow()
+
+    /** Re-reads the persisted throttle (e.g. once a lockout expires) and publishes it. */
+    fun refreshLockout() {
+        _lockoutUi.value = lockout.state().toUi()
+    }
+
+    private fun PinLockout.State.toUi(): LockoutUi {
+        val now = container.time.wallMillis()
+        return LockoutUi(isLocked(now), remainingMinutes(now), failedAttempts)
+    }
+
+    /** First-time setup: no PIN exists yet, so no old PIN is required. */
     fun setPin(pin: String, confirm: String) = guarded {
         if (pin != confirm) {
             notify(R.string.err_pin_mismatch)
             return@guarded
         }
-        when (val outcome = container.settings.setPin(pin)) {
+        when (val outcome = container.settings.setPin(null, pin)) {
             is Outcome.Ok -> notify(R.string.msg_pin_saved)
             is Outcome.Fail -> handle(outcome)
         }
     }
 
     fun changePin(currentPin: String, pin: String, confirm: String) = guarded {
-        if (!container.settings.verifyPin(currentPin)) {
-            notify(R.string.err_wrong_pin)
-            return@guarded
-        }
         if (pin != confirm) {
             notify(R.string.err_pin_mismatch)
             return@guarded
         }
-        when (val outcome = container.settings.setPin(pin)) {
+        // The old PIN is verified inside the repository; a wrong one comes back as
+        // WRONG_PIN instead of silently replacing the PIN.
+        when (val outcome = container.settings.setPin(currentPin, pin)) {
             is Outcome.Ok -> notify(R.string.msg_pin_saved)
             is Outcome.Fail -> handle(outcome)
         }
@@ -115,19 +147,33 @@ class SettingsViewModel(private val container: AppContainer) : ActionViewModel()
         }
     }
 
-    /** Used by the lock screen; [onResult] gets true when the PIN matched. */
+    /**
+     * Used by the lock screen; [onResult] gets true when the PIN matched. Wrong guesses
+     * count toward the lockout, and a locked-out attempt reports false without checking
+     * (or counting) anything, so guessing during a lockout buys nothing.
+     */
     fun unlock(pin: String, onResult: (Boolean) -> Unit) = guarded {
-        onResult(container.settings.verifyPin(pin))
+        if (lockout.isLocked()) {
+            _lockoutUi.value = lockout.state().toUi()
+            onResult(false)
+            return@guarded
+        }
+        if (container.settings.verifyPin(pin)) {
+            _lockoutUi.value = lockout.recordSuccess().toUi()
+            onResult(true)
+        } else {
+            _lockoutUi.value = lockout.recordFailure().toUi()
+            onResult(false)
+        }
     }
 
     // ---- Backup ----------------------------------------------------------------------------
 
-    /** Writes the full backup to the document the user picked. */
+    /** Writes the full backup to the document the user picked, streaming, not via one big string. */
     fun exportBackup(target: Uri) = guarded {
         try {
-            val json = container.backup.exportJson()
             val written = container.appContext.contentResolver.openOutputStream(target, "wt")?.use { out ->
-                out.write(json.toByteArray(Charsets.UTF_8))
+                container.backup.exportTo(out)
                 true
             } ?: false
             notify(if (written) R.string.msg_backup_exported else R.string.err_backup_write_failed)
@@ -136,22 +182,23 @@ class SettingsViewModel(private val container: AppContainer) : ActionViewModel()
         }
     }
 
-    /** Restores the document the user picked, after the screen already warned about replacement. */
+    /**
+     * Restores the document the user picked, after the screen already warned about replacement.
+     * The file is read in bounded chunks by the repository, which refuses oversize files
+     * before they are ever fully loaded into memory.
+     */
     fun importBackup(source: Uri) = guarded {
-        val text = try {
+        val outcome = try {
             container.appContext.contentResolver.openInputStream(source)?.use { input ->
-                String(input.readBytes().take(MAX_BACKUP_CHARS).toByteArray(), Charsets.UTF_8)
+                container.backup.importStream(input)
             }
         } catch (io: IOException) {
             null
         }
-        if (text == null) {
-            notify(R.string.err_invalid_backup)
-            return@guarded
-        }
-        when (val outcome = container.backup.importJson(text)) {
+        when (outcome) {
             is Outcome.Ok -> notify(R.string.msg_backup_restored)
             is Outcome.Fail -> handle(outcome)
+            null -> notify(R.string.err_invalid_backup)
         }
     }
 }

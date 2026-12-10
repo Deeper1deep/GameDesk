@@ -96,6 +96,21 @@ class BillingEngineTest {
     }
 
     @Test
+    fun minimumChargeIsRoundedUpToWholePounds() {
+        // A stored minimum of 1.50 must never produce a 1.50 charge: whole pounds only.
+        val c = config(minimum = Money(150))
+        assertEquals(200L, charge(1, c)) // 1 min = 0.50 -> 1.00, below the 1.50 minimum, up to 2.00
+        assertEquals(300L, charge(5, c)) // 5 min = 2.50 -> 3.00, above the rounded minimum
+        assertEquals(1_500L, charge(30, c)) // above the minimum: unchanged
+        // An exact whole-pound minimum is untouched, and zero stays zero.
+        assertEquals(1_000L, charge(5, config(minimum = Money(1_000))))
+        assertEquals(300L, charge(5, config(minimum = Money.ZERO))) // 5 min = 2.50 -> 3
+        assertEquals(100L, BillingEngine.roundUpToWholePounds(1))
+        assertEquals(100L, BillingEngine.roundUpToWholePounds(100))
+        assertEquals(0L, BillingEngine.roundUpToWholePounds(0))
+    }
+
+    @Test
 
     fun zeroPlayTimeCostsNothingEvenWithMinimum() {
         val c = config(minimum = Money.ofMajor(10))
@@ -125,6 +140,23 @@ class BillingEngineTest {
         assertEquals(4_500L, charge(90, frozenAtStart))
         assertEquals(7_500L, charge(90, stationAfterEdit)) // only sessions started later use this
         assertEquals(4_500L, charge(90, frozenAtStart)) // the old one is unchanged
+    }
+
+    @Test
+    fun anAbsurdRateOverflowsInsteadOfProducingABill() {
+        // 30 billion pounds an hour for one hour: rate * billable time overflows Long.
+        // The engine keeps overflow-checked arithmetic and throws; the repository maps
+        // that to a failed finish instead of a crash (see AuditSuspectsTest, S3).
+        assertThrows(ArithmeticException::class.java) {
+            BillingEngine.sessionCharge(60 * minute, config(rate = Money(3_000_000_000_000L)))
+        }
+    }
+
+    @Test
+    fun roundingUpTheLargestStoredAmountOverflows() {
+        assertThrows(ArithmeticException::class.java) {
+            BillingEngine.roundUpToWholePounds(Long.MAX_VALUE)
+        }
     }
 
     @Test

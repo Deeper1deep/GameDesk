@@ -22,8 +22,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 
@@ -55,20 +58,31 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
     // Bumped after a payment or a closing so the screen refreshes at once.
     private val reload = MutableStateFlow(0)
 
-    // The report is read with queries, so it is re-read every few seconds while the screen is
-    // visible (cheap) and immediately after any action done here.
-    private val ticker: Flow<Unit> = flow {
+    // Re-checks the date once a minute so the report rolls over at midnight while the screen
+    // is open. In-memory only: it emits only when the date actually changes, no database work.
+    // Mirrors ExpensesViewModel.
+    private val dateTick: Flow<LocalDate> = flow {
         while (true) {
             emit(Unit)
-            delay(5_000)
+            delay(60_000)
         }
-    }
+    }.map { today() }.distinctUntilChanged()
+
+    // Either trigger re-reads the report: a data change, or a new day. (combine() only has
+    // typed overloads up to 5 flows, so the two triggers are merged into one flow first.)
+    private val refresh: Flow<Unit> = merge(
+        container.reports.observeChanges(),
+        dateTick.map { },
+    )
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val state: StateFlow<ReportsUiState> = combine(
         selection,
         reload,
-        ticker,
+        // The report is read with queries, so it is re-read whenever the data it reads
+        // changes (a session, sale, payment, expense or item write) and immediately after
+        // any action done here — instead of every 5 seconds while the screen is visible.
+        refresh,
         container.settings.observe(),
         container.closings.observeAll(),
     ) { sel, _, _, settings, closings -> Triple(sel, settings, closings) }
@@ -136,6 +150,14 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
     fun closeDay(actualCash: Money, note: String, onDone: () -> Unit) = guarded {
         val date = selection.value.anchor
         handle(container.closings.close(date, zone(), actualCash, note.ifBlank { null })) {
+            reload.update { it + 1 }
+            onDone()
+        }
+    }
+
+    /** Reopens the selected (closed) day so it can be corrected and closed again. */
+    fun reopenDay(date: LocalDate, onDone: () -> Unit) = guarded {
+        handle(container.closings.reopen(date)) {
             reload.update { it + 1 }
             onDone()
         }

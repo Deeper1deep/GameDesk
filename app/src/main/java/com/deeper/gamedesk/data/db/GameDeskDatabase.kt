@@ -31,6 +31,68 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
 }
 
 /**
+ * v6: stock taken at sale time is recorded on the line, and stand-alone sales get their own
+ * idempotency key.
+ *
+ * - `session_items.stockTakenQty` / `sale_items.stockTakenQty`: units of stock the line
+ *   actually took (quantity when the product tracked stock at sale time, else 0). Void
+ *   paths restock exactly this number, so a later change to the product's trackStock flag
+ *   cannot rewrite what a past sale meant.
+ * - `sales.idempotencyKey` (nullable) + unique index: replaying a sale with the same key
+ *   returns the existing sale instead of creating a second one.
+ *
+ * - `payments` is rebuilt without a default on `tipMinor`: MIGRATION_2_3 had to add
+ *   that column with `DEFAULT 0` (the only way to ADD a NOT NULL column), but the v6
+ *   entities declare no default, so a database that travelled 2->3->4->5->6 ended with
+ *   a different table definition than a fresh v6 database. The rebuild copies every
+ *   row and recreates all four indices, so the migrated schema agrees with the
+ *   exported v6 schema exactly. Nothing references payments, so the DROP is safe.
+ *   This runs here, in the last migration, so every device reaching v6 gets the
+ *   reconciled table — fixing it in MIGRATION_2_3 instead would not help devices
+ *   already past v3. v6 has not shipped yet, so no device has run this migration.
+ *
+ * Backfill of `stockTakenQty` is BEST-EFFORT ONLY: it reads the product's CURRENT
+ * `trackStock` flag, which may have changed since the sale. A line whose product tracked
+ * stock then but does not now is backfilled 0 (its stock can no longer be proven to be
+ * held out), and a line whose product does not track stock now but did then is backfilled
+ * with its quantity. Only live lines are backfilled — voided lines are inert (their stock
+ * was already returned, or the void already stands) — so they keep 0. Pre-v6 rows therefore
+ * carry an approximation, not a fact; rows created after v6 record the flag at sale time.
+ * `sales.idempotencyKey` is NOT backfilled: pre-v6 sales never recorded a key, and
+ * inventing one would be a lie. They stay NULL (the unique index allows many NULLs).
+ */
+val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE session_items ADD COLUMN stockTakenQty INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE sale_items ADD COLUMN stockTakenQty INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE sales ADD COLUMN idempotencyKey TEXT")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_sales_idempotencyKey ON sales(idempotencyKey)")
+        db.execSQL(
+            "UPDATE session_items SET stockTakenQty = quantity WHERE voidedAtWall IS NULL " +
+                "AND productId IN (SELECT id FROM products WHERE trackStock = 1)",
+        )
+        db.execSQL(
+            "UPDATE sale_items SET stockTakenQty = quantity " +
+                "WHERE saleId IN (SELECT id FROM sales WHERE status = 'COMPLETED') " +
+                "AND productId IN (SELECT id FROM products WHERE trackStock = 1)",
+        )
+        // Rebuild payments without the tipMinor default (see the KDoc above).
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `payments_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sessionId` INTEGER, `saleId` INTEGER, `amountMinor` INTEGER NOT NULL, `tipMinor` INTEGER NOT NULL, `method` TEXT NOT NULL, `paidAtWall` INTEGER NOT NULL, `reference` TEXT, `idempotencyKey` TEXT NOT NULL, `operatorId` INTEGER, `voidedAtWall` INTEGER, FOREIGN KEY(`sessionId`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT , FOREIGN KEY(`saleId`) REFERENCES `sales`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        )
+        db.execSQL(
+            "INSERT INTO `payments_new` (`id`, `sessionId`, `saleId`, `amountMinor`, `tipMinor`, `method`, `paidAtWall`, `reference`, `idempotencyKey`, `operatorId`, `voidedAtWall`) SELECT `id`, `sessionId`, `saleId`, `amountMinor`, `tipMinor`, `method`, `paidAtWall`, `reference`, `idempotencyKey`, `operatorId`, `voidedAtWall` FROM `payments`",
+        )
+        db.execSQL("DROP TABLE `payments`")
+        db.execSQL("ALTER TABLE `payments_new` RENAME TO `payments`")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_payments_sessionId` ON `payments` (`sessionId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_payments_saleId` ON `payments` (`saleId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_payments_paidAtWall` ON `payments` (`paidAtWall`)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_payments_idempotencyKey` ON `payments` (`idempotencyKey`)")
+    }
+}
+
+/**
  * v4: overpayments whose change was RETURNED were recorded with the full handed amount, which
  * inflated the collected figures and pushed session debts negative. Repair: for every session,
  * replay its payments in order and cap the bill-applied part at what was still owed; the
@@ -80,7 +142,7 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
         Operator::class,
         AuditEvent::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class GameDeskDatabase : RoomDatabase() {
@@ -103,7 +165,7 @@ abstract class GameDeskDatabase : RoomDatabase() {
         // No destructive fallback: a schema change must ship with a real migration.
         fun create(context: Context): GameDeskDatabase =
             Room.databaseBuilder(context.applicationContext, GameDeskDatabase::class.java, FILE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
     }
 }

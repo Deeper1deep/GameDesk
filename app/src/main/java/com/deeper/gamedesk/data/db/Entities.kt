@@ -101,7 +101,11 @@ data class Session(
     val minimumChargeMinor: Long,
     /** Planned duration (countdown). Null means an open-ended session. */
     val plannedMillis: Long? = null,
-    /** When true the timer stops by itself at the planned end. One-shot: cleared once it fires. */
+    /**
+     * Retained for compatibility (backup format, old rows): true exactly when the session
+     * has a planned duration. Every planned session stops at its planned end — the
+     * behaviour no longer depends on this flag, only on [plannedMillis].
+     */
     @ColumnInfo(defaultValue = "0") val autoStop: Boolean = false,
     // Timer state (see SessionClockState). Nothing here ticks; time is recomputed on demand.
     val startedAtWall: Long,
@@ -117,17 +121,34 @@ data class Session(
     val note: String? = null,
 )
 
-fun Session.clockState(): SessionClockState = SessionClockState(
-    status = status,
-    startedAtWallMillis = startedAtWall,
-    accumulatedMillis = accumulatedMillis,
-    runningSince = if (runningSinceWall != null && runningSinceElapsed != null && runningSinceBootId != null) {
-        ClockMark(runningSinceWall, runningSinceElapsed, runningSinceBootId)
-    } else {
-        null
-    },
-    endedAtWallMillis = endedAtWall,
-)
+// Defensive on read (S4, completed at the source): a stored row whose timer columns
+// contradict each other — e.g. RUNNING with only some of the three running-since
+// columns set, from a hand-edited backup restore — must not throw on read. The
+// status and accumulated time are the trustworthy parts; a contradictory mark is
+// dropped and the session is read as paused at its accumulated time (never below
+// zero). The row is repaired the next time the session is written. This is the
+// same rule as SessionRepository.safeClockState(), which is now redundant but kept.
+fun Session.clockState(): SessionClockState = try {
+    SessionClockState(
+        status = status,
+        startedAtWallMillis = startedAtWall,
+        accumulatedMillis = accumulatedMillis,
+        runningSince = if (runningSinceWall != null && runningSinceElapsed != null && runningSinceBootId != null) {
+            ClockMark(runningSinceWall, runningSinceElapsed, runningSinceBootId)
+        } else {
+            null
+        },
+        endedAtWallMillis = endedAtWall,
+    )
+} catch (e: IllegalArgumentException) {
+    SessionClockState(
+        status = SessionStatus.PAUSED,
+        startedAtWallMillis = startedAtWall,
+        accumulatedMillis = accumulatedMillis.coerceAtLeast(0L),
+        runningSince = null,
+        endedAtWallMillis = null,
+    )
+}
 
 fun Session.withClock(state: SessionClockState): Session = copy(
     status = state.status,
@@ -207,9 +228,20 @@ data class SessionItem(
     val addedAtWall: Long,
     /** Set when the line is cancelled/returned. Voided lines are ignored in totals. */
     val voidedAtWall: Long? = null,
+    /**
+     * How many units of stock this line actually took at sale time: [quantity] when the
+     * product tracked stock then, 0 otherwise. Recorded once, never re-read from the
+     * product, so a later change to the product's trackStock flag cannot rewrite what a
+     * past sale meant — voiding the line returns exactly this many units.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val stockTakenQty: Int = 0,
 )
 
-@Entity(tableName = "sales", indices = [Index("createdAtWall")])
+@Entity(
+    tableName = "sales",
+    indices = [Index("createdAtWall"), Index(value = ["idempotencyKey"], unique = true)],
+)
 data class Sale(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val createdAtWall: Long,
@@ -219,6 +251,13 @@ data class Sale(
     val totalMinor: Long,
     val note: String? = null,
     val voidedAtWall: Long? = null,
+    /**
+     * Key of the sale itself, set when the sale is created (with or without a payment).
+     * Replaying a sale with the same key returns the existing sale instead of creating a
+     * second one; a key that belongs to a voided sale is rejected. Null for sales created
+     * before v6 — those were never deduplicated and cannot be backfilled.
+     */
+    val idempotencyKey: String? = null,
 )
 
 @Entity(
@@ -247,6 +286,12 @@ data class SaleItem(
     val unitPriceMinor: Long,
     val unitCostMinor: Long? = null,
     val quantity: Int,
+    /**
+     * How many units of stock this line actually took at sale time: [quantity] when the
+     * product tracked stock then, 0 otherwise. See [SessionItem.stockTakenQty].
+     */
+    @ColumnInfo(defaultValue = "0")
+    val stockTakenQty: Int = 0,
 )
 
 /**

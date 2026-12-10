@@ -264,6 +264,55 @@ class ProductSalesTest {
         assertEquals(0L, sales.observeSalesRevenueBetween(0L, Long.MAX_VALUE).first())
     }
 
+    // ---- B2: restocking follows the flag at sale time, not the current flag ---------------
+
+    private suspend fun switchOffTracking(productId: Long) {
+        val prod = db.productDao().get(productId)!!
+        products.update(
+            productId,
+            ProductDraft(prod.name, prod.category, prod.priceMinor, prod.costMinor, prod.stockQty, prod.lowStockThreshold, false),
+        ).value()
+    }
+
+    @Test
+    fun voidingAnItemAfterStockTrackingWasSwitchedOffRestoresTheStockTakenAtSaleTime() = runBlocking {
+        val p = product(stock = 10) // tracked at sale time: 2 units are taken
+        val session = runningSession()
+        val itemId = sales.addToSession(session, p, 2).value()
+        assertEquals(8, stockOf(p))
+        switchOffTracking(p) // the flag changed after the sale; the line records what it took
+
+        sales.voidSessionItem(itemId).value() // the void itself stands
+        assertEquals(10, stockOf(p)) // the 2 units taken at sale time come back
+        assertTrue(db.auditDao().all().none { it.action == AuditAction.STOCK_RESTORE_SKIPPED })
+        assertTrue(AuditAction.SESSION_ITEM_VOIDED in actions())
+    }
+
+    @Test
+    fun voidingASaleAfterStockTrackingWasSwitchedOffRestoresTheStockTakenAtSaleTime() = runBlocking {
+        val a = product(price = 1_000L, stock = 10) // tracked at sale time: 2 units are taken
+        val sale = sales.sell(listOf(SaleLine(a, 2)), null).value()
+        assertEquals(8, stockOf(a))
+        switchOffTracking(a)
+
+        sales.voidSale(sale.saleId).value()
+        assertEquals(10, stockOf(a)) // the 2 units taken at sale time come back
+        assertTrue(db.auditDao().all().none { it.action == AuditAction.STOCK_RESTORE_SKIPPED })
+        assertEquals("VOIDED", db.saleDao().get(sale.saleId)!!.status.name)
+    }
+
+    @Test
+    fun voidingAnItemThatTookNoStockRestoresNothing() = runBlocking {
+        val p = product(stock = 10, track = false) // never tracked: nothing is taken at sale time
+        val session = runningSession()
+        val itemId = sales.addToSession(session, p, 2).value()
+        assertEquals(10, stockOf(p))
+
+        sales.voidSessionItem(itemId).value()
+        assertEquals(10, stockOf(p))
+        assertTrue(db.auditDao().all().none { it.action == AuditAction.STOCK_RESTORE_SKIPPED })
+    }
+
     // ---- products and stock ------------------------------------------------------------------
 
     @Test

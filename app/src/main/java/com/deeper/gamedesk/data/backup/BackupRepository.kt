@@ -1,5 +1,6 @@
 package com.deeper.gamedesk.data.backup
 
+import android.util.JsonWriter
 import androidx.room.withTransaction
 import com.deeper.gamedesk.billing.RoundingPolicy
 import com.deeper.gamedesk.billing.SessionStatus
@@ -28,6 +29,13 @@ import com.deeper.gamedesk.data.repo.AuditAction
 import com.deeper.gamedesk.data.repo.AuditLogger
 import com.deeper.gamedesk.data.repo.FailReason
 import com.deeper.gamedesk.data.repo.Outcome
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.OutputStreamWriter
+import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -43,7 +51,21 @@ data class BackupSummary(
     val closings: Int,
 )
 
-private const val FORMAT_VERSION = 1
+private const val FORMAT_VERSION = 2
+
+/**
+ * Backup format versions.
+ *
+ * - v1 (legacy): no checksum; may contain `pinHash`/`pinSalt` in settings and operators.
+ *   Still imports: the checksum step is skipped and any PIN material is stripped and ignored,
+ *   so the restored shop has no PIN until the owner sets one again. v1 files are never
+ *   silently rejected just for being v1.
+ * - v2 (current): adds a `checksum` field (SHA-256 over the canonical document, see
+ *   [computeChecksum]) and exports no PIN material at all. A v2 file whose checksum does
+ *   not match is rejected before anything is touched.
+ * Any other version is rejected.
+ */
+private fun isSupportedFormatVersion(version: Int): Boolean = version == 1 || version == FORMAT_VERSION
 
 private class BadBackup(val key: String) : Exception(key)
 
@@ -80,9 +102,23 @@ private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { ind
 
 /**
  * Full JSON backup and restore of the whole database. The file is versioned; a restore validates
- * the complete document (structure, types, enums, and that every reference points at a row in
- * the same file) before anything is deleted, then wipes and re-inserts in ONE transaction, so a
+ * the complete document (structure, types, enums, ranges, duplicate ids, and that every
+ * reference points at a row in the same file) before anything is deleted, then wipes and
+ * re-inserts in ONE transaction — including the audit event that records the restore — so a
  * bad backup can never destroy the current data.
+ *
+ * Security notes:
+ * - No PIN material is ever exported: neither the shop PIN nor any operator PIN hash/salt
+ *   leaves the device. A v1 file that still contains them imports fine, but the PIN fields
+ *   are stripped and ignored, so the restored shop has no PIN until the owner sets one.
+ * - v2 files carry a SHA-256 checksum over the canonical document; a mismatch rejects the
+ *   file before any data is touched. v1 files predate checksums and are verified structurally.
+ * - Export streams the document to the destination instead of building the whole database
+ *   as one in-memory string; import reads in bounded chunks and fails before the file can
+ *   exhaust memory (see [MAX_BACKUP_BYTES]).
+ * - Restore is a deliberate owner action that replaces the entire ledger, closings included,
+ *   so the closed-day guards that block day-to-day postings do not apply to it: a backup
+ *   that contains a closed day must still restore, or no real backup would ever restore.
  */
 class BackupRepository(
     private val db: GameDeskDatabase,
@@ -91,33 +127,164 @@ class BackupRepository(
 ) {
     private val dao = db.backupDao()
 
-    /** The whole database as one pretty-printed JSON document. Read in one consistent snapshot. */
-    suspend fun exportJson(): String = db.withTransaction {
-        val root = JSONObject()
-        root.put("app", "gamedesk")
-        root.put("formatVersion", FORMAT_VERSION)
-        root.put("exportedAtWall", time.wallMillis())
-        root.put("settings", dao.allSettings().firstOrNull()?.let(::settingsJson) ?: JSONObject.NULL)
-        root.put("stations", jsonArray(dao.allStations(), ::stationJson))
-        root.put("sessions", jsonArray(dao.allSessions(), ::sessionJson))
-        root.put("sessionPauses", jsonArray(dao.allSessionPauses(), ::pauseJson))
-        root.put("sessionItems", jsonArray(dao.allSessionItems(), ::sessionItemJson))
-        root.put("products", jsonArray(dao.allProducts(), ::productJson))
-        root.put("sales", jsonArray(dao.allSales(), ::saleJson))
-        root.put("saleItems", jsonArray(dao.allSaleItems(), ::saleItemJson))
-        root.put("payments", jsonArray(dao.allPayments(), ::paymentJson))
-        root.put("expenses", jsonArray(dao.allExpenses(), ::expenseJson))
-        root.put("dailyClosings", jsonArray(dao.allDailyClosings(), ::closingJson))
-        root.put("operators", jsonArray(dao.allOperators(), ::operatorJson))
-        root.put("auditEvents", jsonArray(dao.allAuditEvents(), ::auditJson))
-        root.toString(2)
+    companion object {
+        /** Largest backup accepted on import (about 20 MB). Checked while reading, not after. */
+        const val MAX_BACKUP_BYTES = 20_000_000
+        private const val READ_CHUNK_BYTES = 8_192
+    }
+
+    /** One consistent snapshot of the database, read inside a single transaction. */
+    private class Snapshot(
+        val settings: ShopSettings?,
+        val stations: List<Station>,
+        val sessions: List<Session>,
+        val sessionPauses: List<SessionPause>,
+        val sessionItems: List<SessionItem>,
+        val products: List<Product>,
+        val sales: List<Sale>,
+        val saleItems: List<SaleItem>,
+        val payments: List<Payment>,
+        val expenses: List<Expense>,
+        val dailyClosings: List<DailyClosing>,
+        val operators: List<Operator>,
+        val auditEvents: List<AuditEvent>,
+    )
+
+    /**
+     * Writes the full backup to [out] as pretty-printed JSON, section by section. The document
+     * is never assembled as one string: each section is built, checksummed, then written and
+     * dropped, so peak memory is bounded by the largest single table (plus the DAO lists the
+     * snapshot itself holds), not by the whole database. The caller owns [out] and closes it.
+     */
+    suspend fun exportTo(out: OutputStream) {
+        val snapshot = db.withTransaction {
+            Snapshot(
+                settings = dao.allSettings().firstOrNull(),
+                stations = dao.allStations(),
+                sessions = dao.allSessions(),
+                sessionPauses = dao.allSessionPauses(),
+                sessionItems = dao.allSessionItems(),
+                products = dao.allProducts(),
+                sales = dao.allSales(),
+                saleItems = dao.allSaleItems(),
+                payments = dao.allPayments(),
+                expenses = dao.allExpenses(),
+                dailyClosings = dao.allDailyClosings(),
+                operators = dao.allOperators(),
+                auditEvents = dao.allAuditEvents(),
+            )
+        }
+        val exportedAt = time.wallMillis()
+        val header: List<Pair<String, Any?>> = listOf(
+            "app" to "gamedesk",
+            "formatVersion" to FORMAT_VERSION,
+            "exportedAtWall" to exportedAt,
+        )
+        // Builders, not values: each section is built once for the checksum and once for
+        // writing, then dropped, instead of holding the whole document in memory.
+        val sections: List<Pair<String, () -> Any?>> = listOf(
+            "settings" to { snapshot.settings?.let(::settingsJson) ?: JSONObject.NULL },
+            "stations" to { jsonArray(snapshot.stations, ::stationJson) },
+            "sessions" to { jsonArray(snapshot.sessions, ::sessionJson) },
+            "sessionPauses" to { jsonArray(snapshot.sessionPauses, ::pauseJson) },
+            "sessionItems" to { jsonArray(snapshot.sessionItems, ::sessionItemJson) },
+            "products" to { jsonArray(snapshot.products, ::productJson) },
+            "sales" to { jsonArray(snapshot.sales, ::saleJson) },
+            "saleItems" to { jsonArray(snapshot.saleItems, ::saleItemJson) },
+            "payments" to { jsonArray(snapshot.payments, ::paymentJson) },
+            "expenses" to { jsonArray(snapshot.expenses, ::expenseJson) },
+            "dailyClosings" to { jsonArray(snapshot.dailyClosings, ::closingJson) },
+            "operators" to { jsonArray(snapshot.operators, ::operatorJson) },
+            "auditEvents" to { jsonArray(snapshot.auditEvents, ::auditJson) },
+        )
+        val fields = header.asSequence() + sections.asSequence().map { (name, build) -> name to build() }
+        val checksum = computeChecksum(fields)
+
+        val writer = JsonWriter(OutputStreamWriter(BufferedOutputStream(out), Charsets.UTF_8))
+        writer.setIndent("  ")
+        writer.beginObject()
+        writer.name("app").value("gamedesk")
+        writer.name("formatVersion").value(FORMAT_VERSION.toLong())
+        writer.name("exportedAtWall").value(exportedAt)
+        writer.name("checksum").value(checksum)
+        sections.forEach { (name, build) ->
+            writer.name(name)
+            writer.writeJsonValue(build())
+        }
+        writer.endObject()
+        writer.flush()
+    }
+
+    /**
+     * Writes [value] as real JSON through [android.util.JsonWriter].
+     *
+     * This is what the old `writer.jsonValue(build().toString())` call was trying to do:
+     * write a section (a [JSONObject]/[JSONArray] built by the section builders) verbatim
+     * as JSON, not as a quoted string. `jsonValue` does not exist on Android's JsonWriter
+     * — it is a Gson `JsonWriter` method — so the call never compiled. Writing the
+     * section with `value(String)` instead would have compiled but silently broken the
+     * backup format (sections would be JSON strings, not objects/arrays, and import
+     * would reject them). Recursing through the value with the writer's own
+     * `beginObject`/`name`/`value`/`beginArray` calls writes the same structure.
+     */
+    private fun JsonWriter.writeJsonValue(value: Any?) {
+        when (value) {
+            null, JSONObject.NULL -> nullValue()
+            is JSONObject -> {
+                beginObject()
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    name(key)
+                    writeJsonValue(value.get(key))
+                }
+                endObject()
+            }
+            is JSONArray -> {
+                beginArray()
+                for (index in 0 until value.length()) {
+                    writeJsonValue(value.get(index))
+                }
+                endArray()
+            }
+            is String -> value(value)
+            is Number -> value(value)
+            is Boolean -> value(value)
+            else -> throw IllegalStateException("Unsupported backup value: ${value.javaClass.name}")
+        }
+    }
+
+    /**
+     * Reads a backup from [input] in bounded chunks and fails with
+     * [FailReason.INVALID_BACKUP] as soon as the file exceeds [MAX_BACKUP_BYTES] — before
+     * the whole file is ever loaded into memory. The caller owns [input] and closes it.
+     */
+    suspend fun importStream(input: InputStream): Outcome<BackupSummary> {
+        val bytes = ByteArrayOutputStream()
+        val chunk = ByteArray(READ_CHUNK_BYTES)
+        var total = 0
+        try {
+            while (true) {
+                val read = input.read(chunk)
+                if (read < 0) break
+                total += read
+                if (total > MAX_BACKUP_BYTES) return Outcome.Fail(FailReason.INVALID_BACKUP)
+                bytes.write(chunk, 0, read)
+            }
+        } catch (io: IOException) {
+            return Outcome.Fail(FailReason.INVALID_BACKUP)
+        }
+        return importJson(bytes.toString(Charsets.UTF_8.name()))
     }
 
     /**
      * Validates [text] completely, then replaces ALL current data with it. Returns
      * [FailReason.INVALID_BACKUP] (and changes nothing) when the file is not a valid backup.
+     * Also refuses text over [MAX_BACKUP_BYTES] characters; prefer [importStream], which
+     * enforces the limit while reading instead of after the text is already in memory.
      */
     suspend fun importJson(text: String): Outcome<BackupSummary> {
+        if (text.length > MAX_BACKUP_BYTES) return Outcome.Fail(FailReason.INVALID_BACKUP)
         val parsed = try {
             parse(text)
         } catch (bad: BadBackup) {
@@ -156,8 +323,10 @@ class BackupRepository(
                 if (parsed.expenses.isNotEmpty()) dao.insertExpenses(parsed.expenses)
                 if (parsed.dailyClosings.isNotEmpty()) dao.insertDailyClosings(parsed.dailyClosings)
                 if (parsed.auditEvents.isNotEmpty()) dao.insertAuditEvents(parsed.auditEvents)
+                // Inside the same transaction as the restore: a failed restore leaves no
+                // trace of itself, and a successful one always records that it happened.
+                audit.log(AuditAction.BACKUP_RESTORED, "settings", null, "sessions=${parsed.sessions.size}")
             }
-            audit.log(AuditAction.BACKUP_RESTORED, "settings", null, "sessions=${parsed.sessions.size}")
             Outcome.Ok(
                 BackupSummary(
                     stations = parsed.stations.size,
@@ -196,7 +365,11 @@ class BackupRepository(
     private fun parse(text: String): Parsed {
         val root = JSONObject(text)
         if (root.optString("app") != "gamedesk") throw BadBackup("app")
-        if (root.optInt("formatVersion", -1) != FORMAT_VERSION) throw BadBackup("formatVersion")
+        val version = root.optInt("formatVersion", -1)
+        if (!isSupportedFormatVersion(version)) throw BadBackup("formatVersion")
+        // v1 predates checksums: structurally validated, checksum step skipped. v2 must
+        // carry a checksum that matches the document, or the file was tampered with.
+        if (version == FORMAT_VERSION) verifyChecksum(root)
 
         val parsed = Parsed(
             settings = if (root.isNull("settings")) null else settingsFrom(root.getJSONObject("settings")),
@@ -223,11 +396,109 @@ class BackupRepository(
         val sessionIds = parsed.sessions.map { it.id }.toSet()
         val productIds = parsed.products.map { it.id }.toSet()
         val saleIds = parsed.sales.map { it.id }.toSet()
+        val operatorIds = parsed.operators.map { it.id }.toSet()
+
+        fun <T> checkUnique(rows: List<T>, id: (T) -> Long, key: String) {
+            if (rows.map(id).toSet().size != rows.size) throw BadBackup(key)
+        }
 
         if (stationIds.size != parsed.stations.size) throw BadBackup("stations.id")
         if (sessionIds.size != parsed.sessions.size) throw BadBackup("sessions.id")
         if (productIds.size != parsed.products.size) throw BadBackup("products.id")
         if (saleIds.size != parsed.sales.size) throw BadBackup("sales.id")
+        checkUnique(parsed.sessionPauses, { it.id }, "sessionPauses.id")
+        checkUnique(parsed.sessionItems, { it.id }, "sessionItems.id")
+        checkUnique(parsed.saleItems, { it.id }, "saleItems.id")
+        checkUnique(parsed.payments, { it.id }, "payments.id")
+        checkUnique(parsed.expenses, { it.id }, "expenses.id")
+        checkUnique(parsed.dailyClosings, { it.id }, "dailyClosings.id")
+        checkUnique(parsed.operators, { it.id }, "operators.id")
+        checkUnique(parsed.auditEvents, { it.id }, "auditEvents.id")
+
+        fun checkNonNegative(value: Long, key: String) {
+            if (value < 0) throw BadBackup(key)
+        }
+        fun checkNonNegative(value: Long?, key: String) {
+            if ((value ?: 0L) < 0) throw BadBackup(key)
+        }
+
+        // Money, rates and counts are never negative. differenceMinor is the one exception:
+        // actual cash can legitimately come out below the expected cash, so it may be negative.
+        parsed.settings?.let {
+            checkNonNegative(it.minimumChargeMinor, "settings.minimumChargeMinor")
+            checkNonNegative(it.defaultHourlyRateMinor, "settings.defaultHourlyRateMinor")
+        }
+        parsed.stations.forEach {
+            checkNonNegative(it.hourlyRateMinor, "stations.hourlyRateMinor")
+            checkNonNegative(it.minimumChargeMinor, "stations.minimumChargeMinor")
+            it.activeSessionId?.let { active ->
+                if (active !in sessionIds) throw BadBackup("stations.activeSessionId")
+            }
+        }
+        parsed.sessions.forEach {
+            checkNonNegative(it.hourlyRateMinor, "sessions.hourlyRateMinor")
+            checkNonNegative(it.minimumChargeMinor, "sessions.minimumChargeMinor")
+            checkNonNegative(it.accumulatedMillis, "sessions.accumulatedMillis")
+            checkNonNegative(it.plannedMillis, "sessions.plannedMillis")
+            checkNonNegative(it.discountMinor, "sessions.discountMinor")
+            checkNonNegative(it.playChargeMinor, "sessions.playChargeMinor")
+            checkNonNegative(it.totalMinor, "sessions.totalMinor")
+        }
+        parsed.sessionPauses.forEach {
+            if ((it.resumedAtWall ?: Long.MAX_VALUE) < it.pausedAtWall) throw BadBackup("sessionPauses.resumedAtWall")
+        }
+        parsed.sessionItems.forEach {
+            checkNonNegative(it.unitPriceMinor, "sessionItems.unitPriceMinor")
+            checkNonNegative(it.unitCostMinor, "sessionItems.unitCostMinor")
+            if (it.quantity <= 0) throw BadBackup("sessionItems.quantity")
+            if (it.stockTakenQty < 0 || it.stockTakenQty > it.quantity) throw BadBackup("sessionItems.stockTakenQty")
+        }
+        parsed.products.forEach {
+            checkNonNegative(it.priceMinor, "products.priceMinor")
+            checkNonNegative(it.costMinor, "products.costMinor")
+            if (it.stockQty < 0) throw BadBackup("products.stockQty")
+            if (it.lowStockThreshold < 0) throw BadBackup("products.lowStockThreshold")
+        }
+        parsed.sales.forEach {
+            checkNonNegative(it.discountMinor, "sales.discountMinor")
+            checkNonNegative(it.totalMinor, "sales.totalMinor")
+        }
+        parsed.saleItems.forEach {
+            checkNonNegative(it.unitPriceMinor, "saleItems.unitPriceMinor")
+            checkNonNegative(it.unitCostMinor, "saleItems.unitCostMinor")
+            if (it.quantity <= 0) throw BadBackup("saleItems.quantity")
+            if (it.stockTakenQty < 0 || it.stockTakenQty > it.quantity) throw BadBackup("saleItems.stockTakenQty")
+        }
+        parsed.payments.forEach {
+            checkNonNegative(it.amountMinor, "payments.amountMinor")
+            checkNonNegative(it.tipMinor, "payments.tipMinor")
+            // A tip is part of the amount paid, never more than it.
+            if (it.tipMinor > it.amountMinor) throw BadBackup("payments.tipMinor")
+            it.operatorId?.let { operator -> if (operator !in operatorIds) throw BadBackup("payments.operatorId") }
+        }
+        parsed.expenses.forEach {
+            checkNonNegative(it.amountMinor, "expenses.amountMinor")
+            it.operatorId?.let { operator -> if (operator !in operatorIds) throw BadBackup("expenses.operatorId") }
+        }
+        parsed.dailyClosings.forEach {
+            checkNonNegative(it.playRevenueMinor, "dailyClosings.playRevenueMinor")
+            checkNonNegative(it.itemsRevenueMinor, "dailyClosings.itemsRevenueMinor")
+            checkNonNegative(it.totalSalesMinor, "dailyClosings.totalSalesMinor")
+            checkNonNegative(it.collectedMinor, "dailyClosings.collectedMinor")
+            checkNonNegative(it.collectedCashMinor, "dailyClosings.collectedCashMinor")
+            checkNonNegative(it.expensesMinor, "dailyClosings.expensesMinor")
+            checkNonNegative(it.outstandingMinor, "dailyClosings.outstandingMinor")
+            if (it.sessionsCount < 0) throw BadBackup("dailyClosings.sessionsCount")
+            checkNonNegative(it.expectedCashMinor, "dailyClosings.expectedCashMinor")
+            checkNonNegative(it.actualCashMinor, "dailyClosings.actualCashMinor")
+            if (it.businessDate.isBlank()) throw BadBackup("dailyClosings.businessDate")
+            it.operatorId?.let { operator -> if (operator !in operatorIds) throw BadBackup("dailyClosings.operatorId") }
+        }
+        parsed.auditEvents.forEach {
+            it.operatorId?.let { operator -> if (operator !in operatorIds) throw BadBackup("auditEvents.operatorId") }
+            if (it.action.isBlank()) throw BadBackup("auditEvents.action")
+            if (it.entityType.isBlank()) throw BadBackup("auditEvents.entityType")
+        }
 
         parsed.sessions.forEach { if (it.stationId !in stationIds) throw BadBackup("sessions.stationId") }
         parsed.sessionPauses.forEach { if (it.sessionId !in sessionIds) throw BadBackup("sessionPauses.sessionId") }
@@ -249,6 +520,84 @@ class BackupRepository(
         }
     }
 
+    // ---- checksum -----------------------------------------------------------------------------
+
+    /**
+     * SHA-256 over the document's fields in a fixed order, each rendered canonically
+     * (`name:canonical-json\n`). Canonical JSON sorts object keys, so the digest does not
+     * depend on key order in the file or in org.json's maps; the same logical document
+     * always hashes the same way at export and at import. The `checksum` field itself is
+     * never part of the digest.
+     */
+    private fun computeChecksum(fields: Sequence<Pair<String, Any?>>): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        fields.forEach { (name, value) ->
+            val canonical = StringBuilder().append(name).append(':')
+            canonical.appendCanonical(value)
+            canonical.append('\n')
+            digest.update(canonical.toString().toByteArray(Charsets.UTF_8))
+        }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+    }
+
+    /** The document's fields in checksum order, read back from a parsed file. */
+    private fun documentFields(root: JSONObject): List<Pair<String, Any?>> = listOf(
+        "app" to root.get("app"),
+        "formatVersion" to root.get("formatVersion"),
+        "exportedAtWall" to root.get("exportedAtWall"),
+        "settings" to root.get("settings"),
+        "stations" to root.get("stations"),
+        "sessions" to root.get("sessions"),
+        "sessionPauses" to root.get("sessionPauses"),
+        "sessionItems" to root.get("sessionItems"),
+        "products" to root.get("products"),
+        "sales" to root.get("sales"),
+        "saleItems" to root.get("saleItems"),
+        "payments" to root.get("payments"),
+        "expenses" to root.get("expenses"),
+        "dailyClosings" to root.get("dailyClosings"),
+        "operators" to root.get("operators"),
+        "auditEvents" to root.get("auditEvents"),
+    )
+
+    /** Rejects a v2 file whose checksum is missing, malformed, or does not match its content. */
+    private fun verifyChecksum(root: JSONObject) {
+        val expected = root.optString("checksum", "")
+        if (!expected.matches(Regex("[0-9a-f]{64}"))) throw BadBackup("checksum")
+        root.remove("checksum")
+        val actual = computeChecksum(documentFields(root).asSequence())
+        if (!MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8), actual.toByteArray(Charsets.UTF_8))) {
+            throw BadBackup("checksum")
+        }
+    }
+
+    private fun StringBuilder.appendCanonical(value: Any?) {
+        when (value) {
+            null, JSONObject.NULL -> append("null")
+            is JSONObject -> {
+                append('{')
+                value.keys().asSequence().toList().sorted().forEachIndexed { index, key ->
+                    if (index > 0) append(',')
+                    append(JSONObject.quote(key))
+                    append(':')
+                    appendCanonical(value.get(key))
+                }
+                append('}')
+            }
+            is JSONArray -> {
+                append('[')
+                for (index in 0 until value.length()) {
+                    if (index > 0) append(',')
+                    appendCanonical(value.get(index))
+                }
+                append(']')
+            }
+            is String -> append(JSONObject.quote(value))
+            is Number, is Boolean -> append(value.toString())
+            else -> throw BadBackup("checksum")
+        }
+    }
+
     // ---- JSON mapping ------------------------------------------------------------------------
 
     private fun <T> jsonArray(rows: List<T>, map: (T) -> JSONObject): JSONArray {
@@ -257,6 +606,11 @@ class BackupRepository(
         return array
     }
 
+    /**
+     * Settings without PIN material: the hash and salt never leave the device, so a backup
+     * file can never be used to brute-force the owner's PIN offline. A restore therefore
+     * leaves the shop without a PIN until the owner sets one again.
+     */
     private fun settingsJson(s: ShopSettings) = JSONObject()
         .put("shopName", s.shopName)
         .put("currencySymbol", s.currencySymbol)
@@ -266,8 +620,6 @@ class BackupRepository(
         .put("enabledPaymentMethods", s.enabledPaymentMethods ?: JSONObject.NULL)
         .put("logoUri", s.logoUri ?: JSONObject.NULL)
         .put("darkTheme", s.darkTheme)
-        .put("pinHash", s.pinHash ?: JSONObject.NULL)
-        .put("pinSalt", s.pinSalt ?: JSONObject.NULL)
 
     private fun settingsFrom(o: JSONObject) = ShopSettings(
         shopName = o.reqString("shopName"),
@@ -278,8 +630,10 @@ class BackupRepository(
         enabledPaymentMethods = o.optStringOrNull("enabledPaymentMethods"),
         logoUri = o.optStringOrNull("logoUri"),
         darkTheme = o.reqBool("darkTheme"),
-        pinHash = o.optStringOrNull("pinHash"),
-        pinSalt = o.optStringOrNull("pinSalt"),
+        // Any pinHash/pinSalt a v1 file still carries is stripped and ignored on purpose:
+        // PIN material from an old backup must never be re-imported into this device.
+        pinHash = null,
+        pinSalt = null,
     )
 
     private fun stationJson(s: Station) = JSONObject()
@@ -379,6 +733,7 @@ class BackupRepository(
         .put("unitPriceMinor", i.unitPriceMinor)
         .put("unitCostMinor", i.unitCostMinor?.let { it } ?: JSONObject.NULL)
         .put("quantity", i.quantity)
+        .put("stockTakenQty", i.stockTakenQty)
         .put("addedAtWall", i.addedAtWall)
         .put("voidedAtWall", i.voidedAtWall?.let { it } ?: JSONObject.NULL)
 
@@ -390,6 +745,7 @@ class BackupRepository(
         unitPriceMinor = o.reqLong("unitPriceMinor"),
         unitCostMinor = o.optLongOrNull("unitCostMinor"),
         quantity = o.reqInt("quantity"),
+        stockTakenQty = o.optInt("stockTakenQty", 0),
         addedAtWall = o.reqLong("addedAtWall"),
         voidedAtWall = o.optLongOrNull("voidedAtWall"),
     )
@@ -424,6 +780,7 @@ class BackupRepository(
         .put("status", s.status.name)
         .put("discountMinor", s.discountMinor)
         .put("totalMinor", s.totalMinor)
+        .put("idempotencyKey", s.idempotencyKey ?: JSONObject.NULL)
         .put("note", s.note ?: JSONObject.NULL)
         .put("voidedAtWall", s.voidedAtWall?.let { it } ?: JSONObject.NULL)
 
@@ -434,6 +791,7 @@ class BackupRepository(
         status = o.reqEnum<SaleStatus>("status"),
         discountMinor = o.reqLong("discountMinor"),
         totalMinor = o.reqLong("totalMinor"),
+        idempotencyKey = o.optStringOrNull("idempotencyKey"),
         note = o.optStringOrNull("note"),
         voidedAtWall = o.optLongOrNull("voidedAtWall"),
     )
@@ -446,6 +804,7 @@ class BackupRepository(
         .put("unitPriceMinor", i.unitPriceMinor)
         .put("unitCostMinor", i.unitCostMinor?.let { it } ?: JSONObject.NULL)
         .put("quantity", i.quantity)
+        .put("stockTakenQty", i.stockTakenQty)
 
     private fun saleItemFrom(o: JSONObject) = SaleItem(
         id = o.reqLong("id"),
@@ -455,6 +814,7 @@ class BackupRepository(
         unitPriceMinor = o.reqLong("unitPriceMinor"),
         unitCostMinor = o.optLongOrNull("unitCostMinor"),
         quantity = o.reqInt("quantity"),
+        stockTakenQty = o.optInt("stockTakenQty", 0),
     )
 
     private fun paymentJson(p: Payment) = JSONObject()
@@ -540,20 +900,20 @@ class BackupRepository(
         operatorId = o.optLongOrNull("operatorId"),
     )
 
+    /** Operator PIN material is never exported, for the same reason as the shop PIN. */
     private fun operatorJson(op: Operator) = JSONObject()
         .put("id", op.id)
         .put("name", op.name)
         .put("role", op.role.name)
-        .put("pinHash", op.pinHash ?: JSONObject.NULL)
-        .put("pinSalt", op.pinSalt ?: JSONObject.NULL)
         .put("active", op.active)
 
     private fun operatorFrom(o: JSONObject) = Operator(
         id = o.reqLong("id"),
         name = o.reqString("name"),
         role = o.reqEnum<Role>("role"),
-        pinHash = o.optStringOrNull("pinHash"),
-        pinSalt = o.optStringOrNull("pinSalt"),
+        // pinHash/pinSalt from a v1 file are stripped and ignored; see settingsFrom.
+        pinHash = null,
+        pinSalt = null,
         active = o.reqBool("active"),
     )
 

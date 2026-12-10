@@ -31,7 +31,7 @@ class AppContainer(context: Context) {
     val database: GameDeskDatabase = GameDeskDatabase.create(context)
     private val audit = AuditLogger(database.auditDao(), time)
 
-    val settings = SettingsRepository(database.settingsDao(), audit)
+    val settings = SettingsRepository(database, audit)
     val stations = StationRepository(database, time, audit)
     val sessions = SessionRepository(database, time, audit)
     val payments = PaymentRepository(database, time, audit)
