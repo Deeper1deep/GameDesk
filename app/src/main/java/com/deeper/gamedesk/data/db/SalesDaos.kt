@@ -39,9 +39,15 @@ interface ProductDao {
     )
     suspend fun takeStock(id: Long, quantity: Int): Int
 
-    /** Puts [quantity] back (after a cancelled line or sale). Only for products that track stock. */
-    @Query("UPDATE products SET stockQty = stockQty + :quantity WHERE id = :id AND trackStock = 1")
-    suspend fun returnStock(id: Long, quantity: Int): Int
+    /**
+     * Puts [quantity] back (after a cancelled line or sale). Unconditional on purpose: the
+     * caller passes the stock the line actually took at sale time
+     * ([SessionItem.stockTakenQty] / [SaleItem.stockTakenQty]), so the product's *current*
+     * trackStock flag must not decide whether the units come back. Returns 1 on success
+     * and 0 when the product row is gone.
+     */
+    @Query("UPDATE products SET stockQty = stockQty + :quantity WHERE id = :id")
+    suspend fun returnStockTaken(id: Long, quantity: Int): Int
 }
 
 @Dao
@@ -54,6 +60,10 @@ interface SaleDao {
 
     @Query("SELECT * FROM sales WHERE id = :id")
     suspend fun get(id: Long): Sale?
+
+    /** The sale a replayed idempotency key belongs to, if any (v6: `sales.idempotencyKey`). */
+    @Query("SELECT * FROM sales WHERE idempotencyKey = :key LIMIT 1")
+    suspend fun findByKey(key: String): Sale?
 
     @Insert
     suspend fun insertItems(items: List<SaleItem>)

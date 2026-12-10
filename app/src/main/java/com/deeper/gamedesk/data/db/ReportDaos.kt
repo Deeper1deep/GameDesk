@@ -1,6 +1,7 @@
 package com.deeper.gamedesk.data.db
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
@@ -62,16 +63,18 @@ interface ReportDao {
     suspend fun collectedByMethod(fromWall: Long, toWall: Long): List<MethodTotal>
 
     // Tips do not pay down the bill: the paid part of a session payment is amount - tip.
+    // Each session's outstanding is clamped at >= 0 before summing (S5): a legacy
+    // overpayment on one session must not drag down the others' outstanding.
     @Query(
-        "SELECT COALESCE(SUM(s.totalMinor - COALESCE((SELECT SUM(p.amountMinor - p.tipMinor) FROM payments p " +
-            "WHERE p.sessionId = s.id AND p.voidedAtWall IS NULL), 0)), 0) FROM sessions s " +
+        "SELECT COALESCE(SUM(MAX(s.totalMinor - COALESCE((SELECT SUM(p.amountMinor - p.tipMinor) FROM payments p " +
+            "WHERE p.sessionId = s.id AND p.voidedAtWall IS NULL), 0), 0)), 0) FROM sessions s " +
             "WHERE s.status = 'COMPLETED' AND s.endedAtWall >= :fromWall AND s.endedAtWall < :toWall",
     )
     suspend fun outstandingOnSessions(fromWall: Long, toWall: Long): Long
 
     @Query(
-        "SELECT COALESCE(SUM(a.totalMinor - COALESCE((SELECT SUM(p.amountMinor) FROM payments p " +
-            "WHERE p.saleId = a.id AND p.voidedAtWall IS NULL), 0)), 0) FROM sales a " +
+        "SELECT COALESCE(SUM(MAX(a.totalMinor - COALESCE((SELECT SUM(p.amountMinor) FROM payments p " +
+            "WHERE p.saleId = a.id AND p.voidedAtWall IS NULL), 0), 0)), 0) FROM sales a " +
             "WHERE a.status = 'COMPLETED' AND a.createdAtWall >= :fromWall AND a.createdAtWall < :toWall",
     )
     suspend fun outstandingOnSales(fromWall: Long, toWall: Long): Long
@@ -114,10 +117,12 @@ interface ReportDao {
     )
     suspend fun topProducts(fromWall: Long, toWall: Long, limit: Int): List<ProductSold>
 
+    // The bill-applied part of a session payment is amount - tip: a tip never pays the bill,
+    // so it must not count as paid here either (same as paidForSession/outstandingOnSessions).
     @Query(
         "SELECT * FROM (" +
             "SELECT 'SESSION' AS kind, s.id AS id, s.customerName AS customerName, s.endedAtWall AS atWall, " +
-            "s.totalMinor AS totalMinor, COALESCE((SELECT SUM(p.amountMinor) FROM payments p " +
+            "s.totalMinor AS totalMinor, COALESCE((SELECT SUM(p.amountMinor - p.tipMinor) FROM payments p " +
             "WHERE p.sessionId = s.id AND p.voidedAtWall IS NULL), 0) AS paidMinor " +
             "FROM sessions s WHERE s.status = 'COMPLETED' " +
             "UNION ALL " +
@@ -133,6 +138,10 @@ interface ReportDao {
 interface ClosingDao {
     @Insert
     suspend fun insert(closing: DailyClosing): Long
+
+    /** Removes a closing so the day can be closed again (reopen). The audit log keeps the record. */
+    @Delete
+    suspend fun delete(closing: DailyClosing)
 
     @Query("SELECT * FROM daily_closings WHERE businessDate = :date")
     suspend fun forDate(date: String): DailyClosing?
