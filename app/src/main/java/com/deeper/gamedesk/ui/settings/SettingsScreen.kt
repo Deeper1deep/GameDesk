@@ -537,7 +537,7 @@ private fun UpdateCard() {
 
                 is UpdateUiState.Downloading -> {
                     Text(
-                        text = stringResource(R.string.settings_update_opening, current.percent),
+                        text = stringResource(R.string.settings_update_downloading, current.percent),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     Text(
