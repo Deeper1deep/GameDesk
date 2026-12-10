@@ -44,8 +44,9 @@ object BillingEngine {
     /**
      * The price of [activeMillis] of play time: hourly rate pro rata over the billable time,
      * rounded half up to the nearest whole pound (38.33 -> 38, 38.50 -> 39), then raised to the
-     * minimum charge if needed. Nothing is charged (not even the minimum) when the billable
-     * time is zero.
+     * minimum charge if needed. The minimum itself is rounded UP to a whole pound first, so a
+     * stored minimum of 1.50 can never produce a 1.50 charge: whole pounds only. Nothing is
+     * charged (not even the minimum) when the billable time is zero.
      */
     fun sessionCharge(activeMillis: Long, config: PricingConfig): Money {
         val billable = billableMillis(activeMillis, config.rounding)
@@ -54,7 +55,16 @@ object BillingEngine {
         val raw = (numerator + MILLIS_PER_HOUR / 2) / MILLIS_PER_HOUR // half up, numerator >= 0
         val wholePounds =
             ((raw + Money.MINOR_PER_MAJOR / 2) / Money.MINOR_PER_MAJOR) * Money.MINOR_PER_MAJOR
-        return Money(maxOf(wholePounds, config.minimumCharge.minor))
+        val minimumWholePounds = roundUpToWholePounds(config.minimumCharge.minor)
+        return Money(maxOf(wholePounds, minimumWholePounds))
+    }
+
+    /** Rounds a minor amount up to a whole number of pounds (150 -> 200, 100 -> 100, 0 -> 0). */
+    fun roundUpToWholePounds(minor: Long): Long {
+        require(minor >= 0) { "Amount cannot be negative" }
+        val pounds = Math.floorDiv(minor, Money.MINOR_PER_MAJOR)
+        val remainder = if (minor % Money.MINOR_PER_MAJOR == 0L) 0L else 1L
+        return Math.multiplyExact(Math.addExact(pounds, remainder), Money.MINOR_PER_MAJOR)
     }
 
     fun buildInvoice(

@@ -25,4 +25,15 @@ object PlannedTime {
             runningSince = null,
         )
     }
+
+    /**
+     * Play time to bill when a session is finished. When the automatic stop is armed, the
+     * customer is never billed past the planned end — even when the automatic stop itself
+     * missed (closed app, dead battery, missed alarm) and finish() is what ends the session.
+     * Without an armed auto-stop the planned time is only a countdown, so overtime is billed.
+     * A session the owner resumed on purpose after an auto-stop has autoStop cleared, so its
+     * extra time is billed too.
+     */
+    fun cappedActiveMillis(plannedMillis: Long?, autoStop: Boolean, activeMillis: Long): Long =
+        if (autoStop && plannedMillis != null) minOf(activeMillis, plannedMillis) else activeMillis
 }

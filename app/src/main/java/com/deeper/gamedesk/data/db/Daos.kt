@@ -117,6 +117,9 @@ interface PaymentDao {
     @Update
     suspend fun update(payment: Payment)
 
+    @Query("SELECT * FROM payments WHERE id = :id")
+    suspend fun get(id: Long): Payment?
+
     @Query("SELECT * FROM payments WHERE idempotencyKey = :key LIMIT 1")
     suspend fun findByKey(key: String): Payment?
 
