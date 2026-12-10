@@ -6,7 +6,7 @@ name: Settings screenshot
 
 on:
   push:
-    branches: ["shot-settings-update"]
+    branches: ["shot-settings-update", "feature/in-app-update"]
   workflow_dispatch:
 
 permissions:
