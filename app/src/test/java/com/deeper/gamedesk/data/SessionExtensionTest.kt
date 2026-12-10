@@ -170,8 +170,11 @@ class SessionExtensionTest {
         time.advanceMinutes(75) // 30 already played + 75 more = the full 105-minute plan
         val finished = sessions.finish(id).value()
         assertEquals(105 * minute, finished.activeMillis)
-        assertEquals(5_250L, finished.playCharge.minor) // 105 minutes at 30/hour
-        assertEquals(5_250L, finished.total.minor)
+        // 105 minutes at 30/hour is 52.50, and the play charge rounds half-up to
+        // the nearest whole pound (BillingEngine.sessionCharge), so the bill is
+        // 53.00 — not 52.50. The time added is exact; only the money is rounded.
+        assertEquals(5_300L, finished.playCharge.minor)
+        assertEquals(5_300L, finished.total.minor)
     }
 
     @Test
