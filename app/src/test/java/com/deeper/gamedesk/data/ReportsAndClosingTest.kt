@@ -31,7 +31,10 @@ import com.deeper.gamedesk.data.repo.StationRepository
 import com.deeper.gamedesk.testutil.FakeTimeSource
 import java.time.LocalDate
 import java.time.ZoneOffset
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -200,6 +203,22 @@ class ReportsAndClosingTest {
         val top = reports.topProducts(0L, Long.MAX_VALUE)
         assertEquals(listOf("بيبسي", "شيبسي"), top.map { it.name })
         assertEquals(2, top.first().quantity)
+    }
+
+    @Test
+    fun observeChangesEmitsImmediatelyAndWhenAPaymentIsRecorded() = runBlocking {
+        val sessionId = busyDay() // 45.00 bill, 30.00 paid, 15.00 still owed
+        val emissions = mutableListOf<Unit>()
+        val job = launch { reports.observeChanges().collect { emissions.add(it) } }
+        try {
+            // The initial emission, so the observer is registered before the write.
+            withTimeout(5_000) { while (emissions.isEmpty()) delay(50) }
+            payments.paySession(sessionId, Money(1_500), PaymentMethod.CASH, null, "pay-obs").value()
+            withTimeout(5_000) { while (emissions.size < 2) delay(50) }
+            assertEquals(2, emissions.size)
+        } finally {
+            job.cancel()
+        }
     }
 
     @Test
