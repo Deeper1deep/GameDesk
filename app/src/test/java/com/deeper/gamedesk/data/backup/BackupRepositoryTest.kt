@@ -146,13 +146,23 @@ class BackupRepositoryTest {
             payment = SalePaymentInput(Money(1_000), PaymentMethod.WALLET, null, "sale-pay-1"),
         ).value()
         expenses.add(ExpenseDraft(ExpenseCategory.ELECTRICITY, 1_000L, "فاتورة")).value()
-        closings.close(BusinessDay.dateOf(time.wall, zone), zone, Money(4_500), null).value()
+        // A5: only a day that is over can be closed. The seeded day is today until the
+        // clock moves, so advance a day first and close the seeded day, not today.
+        // Closing today would return INVALID_INPUT and every test using seedShop would
+        // die here, before any export/import runs.
+        val closedDay = BusinessDay.dateOf(time.wall, zone)
+        time.advanceMinutes(24 * 60)
+        closings.close(closedDay, zone, Money(4_500), null).value()
         settings.save(settings.current().copy(shopName = "جيم ديسك", currencySymbol = "ج"))
         db.backupDao().insertOperators(listOf(Operator(id = 1, name = "tarek", role = Role.OWNER)))
     }
 
     private suspend fun reportTotals(): List<Long> {
-        val r = reports.report(BusinessDay.startOf(BusinessDay.dateOf(time.wall, zone), zone), Long.MAX_VALUE)
+        // The clock is a day past the seeded day by the time a test reads totals
+        // (seedShop advances it to close that day), so anchor the range at 0
+        // instead of the start of the current day, or the seeded day's figures
+        // would fall outside the window and every total would read 0.
+        val r = reports.report(0, Long.MAX_VALUE)
         return listOf(r.totalSales.minor, r.collected.minor, r.expenses.minor, r.outstanding.minor)
     }
 
