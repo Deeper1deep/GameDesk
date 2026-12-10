@@ -132,6 +132,49 @@ class SessionExtensionTest {
     }
 
     @Test
+    fun extendingByOneHourStoresTheNewPlanAndBillsExactlyOneHourMore() = runBlocking {
+        val id = sessions.start(station(), "أحمد", plannedMillis = 60 * minute).value()
+        time.advanceMinutes(75)
+        assertTrue(sessions.autoStopIfDue(id).value())
+
+        val newPlanned = sessions.extend(id, 60 * minute).value()
+        assertEquals(120 * minute, newPlanned)
+
+        // The new planned end is stored, and extending does not resume the session.
+        val extended = sessions.get(id)!!
+        assertEquals(120 * minute, extended.plannedMillis)
+        assertEquals(SessionStatus.PAUSED, extended.status)
+        assertTrue(AuditAction.SESSION_EXTENDED in auditActions())
+
+        // The added hour is played, and the extended plan stops by itself too.
+        sessions.resume(id).value()
+        time.advanceMinutes(60)
+        assertTrue(sessions.autoStopIfDue(id).value())
+        val finished = sessions.finish(id).value()
+        assertEquals(120 * minute, finished.activeMillis) // 60 planned + exactly 60 added
+        assertEquals(6_000L, finished.playCharge.minor)
+        assertEquals(6_000L, finished.total.minor)
+    }
+
+    @Test
+    fun extendingByACustom45MinutesStoresTheNewPlanAndBillsExactly45More() = runBlocking {
+        val id = sessions.start(station(), "أحمد", plannedMillis = 60 * minute).value()
+        time.advanceMinutes(30) // 30 minutes played, 30 left on the plan
+        // A custom amount that is not a preset: 45 minutes from the planned end.
+        val newPlanned = sessions.extend(id, 45 * minute).value()
+        assertEquals(105 * minute, newPlanned) // 60 + 45, from the planned end
+
+        val extended = sessions.get(id)!!
+        assertEquals(105 * minute, extended.plannedMillis)
+
+        time.advanceMinutes(75) // 30 already played + 75 more = the full 105-minute plan
+        val finished = sessions.finish(id).value()
+        assertEquals(105 * minute, finished.activeMillis)
+        assertEquals(5_250L, finished.playCharge.minor) // 105 minutes at 30/hour
+        assertEquals(5_250L, finished.total.minor)
+    }
+
+    @Test
     fun finishingAfterOverrunningWithoutExtendingBillsOnlyThePlannedEnd() = runBlocking {
         val id = sessions.start(station(), "أحمد", plannedMillis = 60 * minute).value()
         time.advanceMinutes(90)
@@ -266,6 +309,16 @@ class SessionExtensionTest {
         assertEquals(FailReason.INVALID_INPUT, sessions.extend(id, 0L).failure())
         assertEquals(FailReason.INVALID_INPUT, sessions.extend(id, -30 * minute).failure())
         assertEquals(60 * minute, sessions.get(id)!!.plannedMillis) // untouched
+    }
+
+    @Test
+    fun extendingByACustomZeroMinutesIsRefused() = runBlocking {
+        val id = sessions.start(station(), "أحمد", plannedMillis = 60 * minute).value()
+        // A custom amount of zero minutes is not an extension: refused, plan untouched.
+        // (The same refusal for 0 and negative amounts is also covered by
+        // extendingByZeroOrLessIsRefused; this names the custom-amount case.)
+        assertEquals(FailReason.INVALID_INPUT, sessions.extend(id, 0L).failure())
+        assertEquals(60 * minute, sessions.get(id)!!.plannedMillis)
     }
 
     @Test
