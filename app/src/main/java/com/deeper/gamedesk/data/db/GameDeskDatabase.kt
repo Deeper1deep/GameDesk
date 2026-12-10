@@ -41,6 +41,16 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
  * - `sales.idempotencyKey` (nullable) + unique index: replaying a sale with the same key
  *   returns the existing sale instead of creating a second one.
  *
+ * - `payments` is rebuilt without a default on `tipMinor`: MIGRATION_2_3 had to add
+ *   that column with `DEFAULT 0` (the only way to ADD a NOT NULL column), but the v6
+ *   entities declare no default, so a database that travelled 2->3->4->5->6 ended with
+ *   a different table definition than a fresh v6 database. The rebuild copies every
+ *   row and recreates all four indices, so the migrated schema agrees with the
+ *   exported v6 schema exactly. Nothing references payments, so the DROP is safe.
+ *   This runs here, in the last migration, so every device reaching v6 gets the
+ *   reconciled table — fixing it in MIGRATION_2_3 instead would not help devices
+ *   already past v3. v6 has not shipped yet, so no device has run this migration.
+ *
  * Backfill of `stockTakenQty` is BEST-EFFORT ONLY: it reads the product's CURRENT
  * `trackStock` flag, which may have changed since the sale. A line whose product tracked
  * stock then but does not now is backfilled 0 (its stock can no longer be proven to be
@@ -66,6 +76,19 @@ val MIGRATION_5_6: Migration = object : Migration(5, 6) {
                 "WHERE saleId IN (SELECT id FROM sales WHERE status = 'COMPLETED') " +
                 "AND productId IN (SELECT id FROM products WHERE trackStock = 1)",
         )
+        // Rebuild payments without the tipMinor default (see the KDoc above).
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `payments_new` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `sessionId` INTEGER, `saleId` INTEGER, `amountMinor` INTEGER NOT NULL, `tipMinor` INTEGER NOT NULL, `method` TEXT NOT NULL, `paidAtWall` INTEGER NOT NULL, `reference` TEXT, `idempotencyKey` TEXT NOT NULL, `operatorId` INTEGER, `voidedAtWall` INTEGER, FOREIGN KEY(`sessionId`) REFERENCES `sessions`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT , FOREIGN KEY(`saleId`) REFERENCES `sales`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        )
+        db.execSQL(
+            "INSERT INTO `payments_new` (`id`, `sessionId`, `saleId`, `amountMinor`, `tipMinor`, `method`, `paidAtWall`, `reference`, `idempotencyKey`, `operatorId`, `voidedAtWall`) SELECT `id`, `sessionId`, `saleId`, `amountMinor`, `tipMinor`, `method`, `paidAtWall`, `reference`, `idempotencyKey`, `operatorId`, `voidedAtWall` FROM `payments`",
+        )
+        db.execSQL("DROP TABLE `payments`")
+        db.execSQL("ALTER TABLE `payments_new` RENAME TO `payments`")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_payments_sessionId` ON `payments` (`sessionId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_payments_saleId` ON `payments` (`saleId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_payments_paidAtWall` ON `payments` (`paidAtWall`)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_payments_idempotencyKey` ON `payments` (`idempotencyKey`)")
     }
 }
 

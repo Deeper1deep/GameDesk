@@ -36,12 +36,13 @@ import org.robolectric.RobolectricTestRunner
  * throws FileNotFoundException for every `createDatabase` call — and they must
  * NOT be duplicated under `app/src/main/assets/schemas/` either (that extra
  * "schemas/" level is exactly what made the helper look in the wrong place).
- * Their identity hashes are the v5 hash carried over. That hash is NOT inert:
- * the chained 1->6 test reopens the migrated DB through the real Room builder,
- * and Room's identity check compares the stored hash (6.json's, i.e. v5's)
- * against the hash of the compiled v6 entities — so until 6.json carries the
- * true v6 hash, that reopen fails. The fixtures must still match the real old
- * schemas, which is what these tests verify.
+ * Identity hashes: 6.json carries the true v6 hash (df24d937549335cf60bbd86d3eeb9bf2,
+ * from a fresh Room build of the v6 entities). 5.json's hash is also genuine — it
+ * matches the hash in the generated v5 GameDeskDatabase_Impl. 1.json–4.json still
+ * carry the v5 hash as a placeholder: their true hashes cannot be recovered without
+ * a Room re-export of those entity versions, and they are inert — only the target
+ * schema's hash is ever stored in room_master_table and checked on reopen. The
+ * fixtures must still match the real old schemas, which is what these tests verify.
  *
  * Every test owns its database file (created, migrated, asserted, deleted); no wall
  * clock is used — all timestamps are fixed constants.
@@ -209,8 +210,6 @@ class GameDeskMigrationTest {
         seedV1Everywhere(db)
         db.close()
 
-        // TEMPORARY DIAGNOSTIC: the hash the helper stored in the migrated DB.
-        var foundHash = "?"
         helper.runMigrationsAndValidate(
             DB_NAME, 6, true,
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
@@ -236,38 +235,20 @@ class GameDeskMigrationTest {
             assertEquals(2L, migrated.longValue("SELECT stockTakenQty FROM session_items WHERE id = 1"))
             assertEquals(2L, migrated.longValue("SELECT stockTakenQty FROM sale_items WHERE id = 1"))
             assertNull(migrated.stringValue("SELECT idempotencyKey FROM sales WHERE id = 1"))
-            foundHash = migrated.stringValue("SELECT identity_hash FROM room_master_table WHERE id = 42") ?: "?"
+            // MIGRATION_5_6 rebuilds payments without the DEFAULT 0 that
+            // MIGRATION_2_3 had to use for the ADD COLUMN, so the migrated table
+            // matches the v6 entities exactly (no default on tipMinor).
+            val (tipType, tipNotNull, tipDefault) = migrated.columnInfo("payments", "tipMinor")
+            assertEquals("INTEGER", tipType)
+            assertEquals(1, tipNotNull)
+            assertNull(tipDefault)
         }
 
         // The migrated file opens through the real database builder afterwards.
-        // TEMPORARY DIAGNOSTIC (remove once the v6 identity hash is fixed): the
-        // reopen fails Room's identity check. The CI summary truncates failure
-        // messages at ~400 chars, so this throws ONLY the two hashes — nothing
-        // else — so both fit in full: found = the hash stored in the migrated
-        // DB, expected = the hash a fresh Room build of the v6 entities stores.
         val reopened = openMigrated()
-        try {
-            reopened.openHelper.writableDatabase.use { sqlite ->
-                assertEquals(2000L, sqlite.longValue("SELECT totalMinor FROM sales WHERE id = 1"))
-                assertEquals(500L, sqlite.longValue("SELECT amountMinor FROM payments WHERE id = 1"))
-            }
-        } catch (e: IllegalStateException) {
-            val expectedHash = try {
-                val probe = Room.inMemoryDatabaseBuilder(
-                    ApplicationProvider.getApplicationContext<Context>(),
-                    GameDeskDatabase::class.java,
-                ).allowMainThreadQueries().build()
-                try {
-                    probe.openHelper.writableDatabase
-                        .query("SELECT identity_hash FROM room_master_table WHERE id = 42", emptyArray())
-                        .use { c -> if (c.moveToFirst()) c.getString(0) else "?" }
-                } finally {
-                    probe.close()
-                }
-            } catch (probeFailure: Exception) {
-                "probe failed: ${probeFailure.message}"
-            }
-            throw AssertionError("found=$foundHash expected=$expectedHash")
+        reopened.openHelper.writableDatabase.use { sqlite ->
+            assertEquals(2000L, sqlite.longValue("SELECT totalMinor FROM sales WHERE id = 1"))
+            assertEquals(500L, sqlite.longValue("SELECT amountMinor FROM payments WHERE id = 1"))
         }
         reopened.close()
     }
