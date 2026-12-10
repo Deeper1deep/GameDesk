@@ -314,7 +314,7 @@ class AuditSuspectsTest {
     fun aRunningSessionWithAPartialRunningMarkCanStillBeFinished() = runBlocking {
         val session = corruptRunningSession(accumulatedMillis = 60_000L)
         // The defect itself: reading the row's clock state throws.
-        assertThrows(IllegalArgumentException::class.java) { db.sessionDao().get(session)!!.clockState() }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { db.sessionDao().get(session)!!.clockState() } }
 
         val finished = sessions.finish(session).value() // bills only the accumulated minute
         assertEquals(60_000L, finished.activeMillis)
@@ -358,7 +358,7 @@ class AuditSuspectsTest {
                 runningSinceBootId = time.boot,
             ),
         )
-        assertThrows(IllegalArgumentException::class.java) { db.sessionDao().get(session)!!.clockState() }
+        assertThrows(IllegalArgumentException::class.java) { runBlocking { db.sessionDao().get(session)!!.clockState() } }
 
         sessions.resume(session).value() // the stale mark is dropped and a fresh one is taken
 

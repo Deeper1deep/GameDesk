@@ -232,7 +232,7 @@ class FinancialSuspectsTest {
         time.advanceMinutes(24 * 60)
 
         val preview = closings.preview(closedDay, zone)
-        assertEquals(3_000L, preview.expectedCashMinor)
+        assertEquals(Money(3_000), preview.expectedCash)
         // A backdated expense lands after the preview, while the day is still open.
         expenses.add(
             ExpenseDraft(ExpenseCategory.ELECTRICITY, 1_000L, null),

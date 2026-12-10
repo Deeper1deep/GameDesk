@@ -197,7 +197,7 @@ class BackupRepositoryTest {
         seedShop()
         settings.setPin(null, "1234")
         db.backupDao().insertOperators(
-            listOf(Operator(id = 2, name = "عامل", role = Role.CASHIER, pinHash = "hash", pinSalt = "salt")),
+            listOf(Operator(id = 2, name = "عامل", role = Role.EMPLOYEE, pinHash = "hash", pinSalt = "salt")),
         )
         val text = exportText()
         assertFalse(text.contains("pinHash"))
