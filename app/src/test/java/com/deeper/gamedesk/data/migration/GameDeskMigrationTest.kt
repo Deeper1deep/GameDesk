@@ -36,9 +36,11 @@ import org.robolectric.RobolectricTestRunner
  * throws FileNotFoundException for every `createDatabase` call — and they must
  * NOT be duplicated under `app/src/main/assets/schemas/` either (that extra
  * "schemas/" level is exactly what made the helper look in the wrong place).
- * Their identity hashes are the v5 hash carried over: Room overwrites the stored hash
- * when a migration runs and validates the resulting tables column by column, so the
- * carried-over hash is inert here — but the fixtures must still match the real old
+ * Their identity hashes are the v5 hash carried over. That hash is NOT inert:
+ * the chained 1->6 test reopens the migrated DB through the real Room builder,
+ * and Room's identity check compares the stored hash (6.json's, i.e. v5's)
+ * against the hash of the compiled v6 entities — so until 6.json carries the
+ * true v6 hash, that reopen fails. The fixtures must still match the real old
  * schemas, which is what these tests verify.
  *
  * Every test owns its database file (created, migrated, asserted, deleted); no wall
@@ -207,6 +209,8 @@ class GameDeskMigrationTest {
         seedV1Everywhere(db)
         db.close()
 
+        // TEMPORARY DIAGNOSTIC: the hash the helper stored in the migrated DB.
+        var foundHash = "?"
         helper.runMigrationsAndValidate(
             DB_NAME, 6, true,
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
@@ -232,13 +236,15 @@ class GameDeskMigrationTest {
             assertEquals(2L, migrated.longValue("SELECT stockTakenQty FROM session_items WHERE id = 1"))
             assertEquals(2L, migrated.longValue("SELECT stockTakenQty FROM sale_items WHERE id = 1"))
             assertNull(migrated.stringValue("SELECT idempotencyKey FROM sales WHERE id = 1"))
+            foundHash = migrated.stringValue("SELECT identity_hash FROM room_master_table WHERE id = 42") ?: "?"
         }
 
         // The migrated file opens through the real database builder afterwards.
         // TEMPORARY DIAGNOSTIC (remove once the v6 identity hash is fixed): the
-        // reopen fails Room's identity check. Fail with the full message — and
-        // with the hash a fresh Room build stores — so CI prints the exact
-        // expected vs found hashes.
+        // reopen fails Room's identity check. The CI summary truncates failure
+        // messages at ~400 chars, so the two hashes go FIRST in the message:
+        // found = the hash stored in the migrated DB, expected = the hash a
+        // fresh Room build of the v6 entities stores.
         val reopened = openMigrated()
         try {
             reopened.openHelper.writableDatabase.use { sqlite ->
@@ -246,7 +252,7 @@ class GameDeskMigrationTest {
                 assertEquals(500L, sqlite.longValue("SELECT amountMinor FROM payments WHERE id = 1"))
             }
         } catch (e: IllegalStateException) {
-            val compiledHash = try {
+            val expectedHash = try {
                 val probe = Room.inMemoryDatabaseBuilder(
                     ApplicationProvider.getApplicationContext<Context>(),
                     GameDeskDatabase::class.java,
@@ -261,8 +267,8 @@ class GameDeskMigrationTest {
             } catch (probeFailure: Exception) {
                 "probe failed: ${probeFailure.message}"
             }
-            val msg = e.message.orEmpty().replace("\n", " ").replace(Regex("\\s+"), " ").take(300)
-            throw AssertionError("chained 1->6 mismatch: $msg | compiled v6 hash: $compiledHash")
+            val rest = e.message.orEmpty().replace("\n", " ").replace(Regex("\\s+"), " ").take(150)
+            throw AssertionError("found=$foundHash expected=$expectedHash :: $rest")
         }
         reopened.close()
     }
