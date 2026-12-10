@@ -155,6 +155,14 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
         }
     }
 
+    /** Reopens the selected (closed) day so it can be corrected and closed again. */
+    fun reopenDay(date: LocalDate, onDone: () -> Unit) = guarded {
+        handle(container.closings.reopen(date)) {
+            reload.update { it + 1 }
+            onDone()
+        }
+    }
+
     private companion object {
         const val KIND_SESSION = "SESSION"
     }

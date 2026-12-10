@@ -81,6 +81,7 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
     var showCustomPicker by remember { mutableStateOf(false) }
     var payingDebt by remember { mutableStateOf<DebtRow?>(null) }
     var showClosing by remember { mutableStateOf(false) }
+    var showReopen by remember { mutableStateOf(false) }
 
     val symbol = state.currencySymbol.ifBlank { stringResource(R.string.default_currency_symbol) }
     fun money(minor: Long): String = Formatting.moneyWithSymbol(Money(minor), symbol)
@@ -127,8 +128,11 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                     item {
                         ClosingSection(
                             closing = state.closingOfDay,
+                            // A day can only be closed once it is over.
+                            canClose = selection.anchor < state.today,
                             symbol = symbol,
                             onClose = { showClosing = true },
+                            onReopen = { showReopen = true },
                         )
                     }
                 }
@@ -301,6 +305,16 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
             onDismiss = { showClosing = false },
         )
     }
+
+    if (showReopen && selection != null && state.closingOfDay != null) {
+        ReopenDayDialog(
+            date = selection.anchor,
+            onConfirm = {
+                viewModel.reopenDay(selection.anchor) { showReopen = false }
+            },
+            onDismiss = { showReopen = false },
+        )
+    }
 }
 
 @Composable
@@ -443,16 +457,30 @@ private fun BreakdownCard(report: PeriodReport, symbol: String) {
 }
 
 @Composable
-private fun ClosingSection(closing: DailyClosing?, symbol: String, onClose: () -> Unit) {
+private fun ClosingSection(
+    closing: DailyClosing?,
+    canClose: Boolean,
+    symbol: String,
+    onClose: () -> Unit,
+    onReopen: () -> Unit,
+) {
     val tokens = GameDeskTokens.colors
     fun text(minor: Long) = Formatting.moneyWithSymbol(Money(minor), symbol)
 
     if (closing == null) {
-        GDButton(
-            text = stringResource(R.string.action_close_day),
-            onClick = onClose,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (canClose) {
+            GDButton(
+                text = stringResource(R.string.action_close_day),
+                onClick = onClose,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            Text(
+                text = stringResource(R.string.closing_too_early),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         return
     }
     GDCard(modifier = Modifier.fillMaxWidth()) {
@@ -480,5 +508,6 @@ private fun ClosingSection(closing: DailyClosing?, symbol: String, onClose: () -
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        TextButton(onClick = onReopen) { Text(stringResource(R.string.action_reopen_day)) }
     }
 }

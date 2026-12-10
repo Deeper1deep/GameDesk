@@ -36,6 +36,7 @@
     <string name="msg_pin_removed">تمت إزالة رمز PIN</string>
     <string name="lock_title">أدخل رمز PIN</string>
     <string name="lock_unlock">فتح</string>
+    <string name="lock_locked_minutes">محاولات خاطئة كثيرة. التطبيق مقفل، حاول بعد %1$d دقيقة.</string>
 
     <!-- Backup -->
     <string name="settings_section_backup">النسخ الاحتياطي</string>

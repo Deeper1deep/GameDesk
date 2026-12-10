@@ -156,8 +156,32 @@ fun DebtPaymentDialog(
 }
 
 /**
+ * Reopens a closed day: the closing is removed (the original stays in the audit log) so the
+ * day can be corrected and closed again. The day takes postings again until it is closed anew.
+ */
+@Composable
+fun ReopenDayDialog(
+    date: LocalDate,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.dialog_reopen_day_title, date.toString())) },
+        text = { Text(stringResource(R.string.dialog_reopen_day_text)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text(stringResource(R.string.action_reopen_day)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
+}
+
+/**
  * Closes a day: shows what the system expects in the drawer, asks for the cash really there and
- * shows the difference at once. A closing cannot be changed afterwards.
+ * shows the difference at once. Only a day that is over can be closed; a closing can be
+ * reopened afterwards (see [ReopenDayDialog]) and closed again.
  */
 @Composable
 fun DayClosingDialog(
