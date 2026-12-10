@@ -83,4 +83,9 @@
     <string name="settings_update_up_to_date">أنت على أحدث إصدار</string>
     <string name="settings_update_offline">تعذر التحقق: لا يوجد اتصال بالإنترنت</string>
     <string name="settings_update_failed">تعذر التحقق من التحديثات</string>
+    <string name="settings_update_check">تحقق</string>
+    <string name="settings_update_downloading">جارٍ التنزيل… %1$d%%</string>
+    <string name="settings_update_ready">تم تنزيل التحديث %1$s</string>
+    <string name="settings_update_install">تثبيت</string>
+    <string name="settings_update_no_space">لا توجد مساحة كافية لتنزيل التحديث</string>
 </resources>
