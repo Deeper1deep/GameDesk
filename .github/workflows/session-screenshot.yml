@@ -61,3 +61,4 @@ jobs:
           path: screenshots/
           if-no-files-found: warn
 # run 6: capture-before-assert test (head 6169aae)
+# run 7: compile-fixed test (head 8a1b370)
