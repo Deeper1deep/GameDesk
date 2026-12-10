@@ -23,6 +23,11 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        // Instrumentation tests (SessionEndScreenshotTest) run under
+        // AndroidJUnitRunner. Without this AGP defaults to the platform
+        // JUnit3 runner, which cannot discover @RunWith(AndroidJUnit4) classes
+        // ("No tests found in ...").
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     val releaseSigning = if (keystorePath != null) {
