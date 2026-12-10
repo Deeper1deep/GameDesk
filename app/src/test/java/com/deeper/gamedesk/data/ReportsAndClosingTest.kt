@@ -224,22 +224,26 @@ class ReportsAndClosingTest {
     @Test
     fun closingRecordsExpectedActualAndDifference() = runBlocking {
         busyDay()
-        val closing = closings.close(today, zone, Money(1_900), "عجز بسيط").value()
+        time.advanceMinutes(24 * 60) // the day is over; only then can it be closed
+        val closedDay = today.minusDays(1)
+        val closing = closings.close(closedDay, zone, Money(1_900), "عجز بسيط").value()
         assertEquals(2_000L, closing.expectedCashMinor)
         assertEquals(1_900L, closing.actualCashMinor)
         assertEquals(-100L, closing.differenceMinor)
         assertEquals(7_000L, closing.totalSalesMinor)
         assertEquals(1_500L, closing.outstandingMinor)
-        assertEquals(today.toString(), closings.forDate(today)!!.businessDate)
+        assertEquals(closedDay.toString(), closings.forDate(closedDay)!!.businessDate)
         assertTrue(AuditAction.DAY_CLOSED in db.auditDao().all().map { it.action })
     }
 
     @Test
     fun aDayCanOnlyBeClosedOnceAndItsClosingNeverChanges() = runBlocking {
         busyDay()
-        closings.close(today, zone, Money(2_000), null).value()
-        assertEquals(FailReason.ALREADY_CLOSED, closings.close(today, zone, Money(9_999), "تعديل").failure())
-        assertEquals(2_000L, closings.forDate(today)!!.actualCashMinor) // untouched
+        time.advanceMinutes(24 * 60) // the day is over; only then can it be closed
+        val closedDay = today.minusDays(1)
+        closings.close(closedDay, zone, Money(2_000), null).value()
+        assertEquals(FailReason.ALREADY_CLOSED, closings.close(closedDay, zone, Money(9_999), "تعديل").failure())
+        assertEquals(2_000L, closings.forDate(closedDay)!!.actualCashMinor) // untouched
     }
 
     @Test
@@ -251,7 +255,9 @@ class ReportsAndClosingTest {
 
     @Test
     fun anEmptyDayCanBeClosedWithZeroes() = runBlocking {
-        val closing = closings.close(today, zone, Money.ZERO, null).value()
+        time.advanceMinutes(24 * 60) // the day is over; only then can it be closed
+        val closedDay = today.minusDays(1)
+        val closing = closings.close(closedDay, zone, Money.ZERO, null).value()
         assertEquals(0L, closing.expectedCashMinor)
         assertEquals(0L, closing.differenceMinor)
         assertEquals(0, closing.sessionsCount)
