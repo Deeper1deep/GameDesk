@@ -74,4 +74,18 @@
     <string name="audit_pin_changed">تغيير رمز الحماية</string>
     <string name="audit_backup_exported">تصدير نسخة احتياطية</string>
     <string name="audit_backup_restored">استعادة نسخة احتياطية</string>
+    <!-- In-app update check -->
+    <string name="settings_section_update">تحديث البرنامج</string>
+    <string name="settings_version_current">الإصدار الحالي %1$s</string>
+    <string name="settings_update_checking">جارٍ التحقق من التحديثات…</string>
+    <string name="settings_update_available">يوجد إصدار أحدث %1$s</string>
+    <string name="settings_update_open">تنزيل التحديث</string>
+    <string name="settings_update_up_to_date">أنت على أحدث إصدار</string>
+    <string name="settings_update_offline">تعذر التحقق: لا يوجد اتصال بالإنترنت</string>
+    <string name="settings_update_failed">تعذر التحقق من التحديثات</string>
+    <string name="settings_update_check">تحقق</string>
+    <string name="settings_update_downloading">جارٍ التنزيل… %1$d%%</string>
+    <string name="settings_update_ready">تم تنزيل التحديث %1$s</string>
+    <string name="settings_update_install">تثبيت</string>
+    <string name="settings_update_no_space">لا توجد مساحة كافية لتنزيل التحديث</string>
 </resources>

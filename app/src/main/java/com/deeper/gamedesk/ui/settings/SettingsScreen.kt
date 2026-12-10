@@ -1,7 +1,9 @@
 package com.deeper.gamedesk.ui.settings
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
@@ -30,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,7 +60,22 @@ import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.common.auditLabel
 import com.deeper.gamedesk.ui.common.label
 import com.deeper.gamedesk.ui.theme.Spacing
+import com.deeper.gamedesk.update.ApkDownloader
+import com.deeper.gamedesk.update.DownloadFailure
+import com.deeper.gamedesk.update.DownloadResult
+import com.deeper.gamedesk.update.FailureReason
+import com.deeper.gamedesk.update.HttpFetcher
+import com.deeper.gamedesk.update.UpdateChecker
+import com.deeper.gamedesk.update.UpdateEvent
+import com.deeper.gamedesk.update.UpdateInfo
+import com.deeper.gamedesk.update.UpdateInstaller
+import com.deeper.gamedesk.update.UpdateResult
+import com.deeper.gamedesk.update.UpdateUiState
+import com.deeper.gamedesk.update.reduce
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewModel(it) }) {
@@ -165,6 +183,9 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
                     onExport = { exportLauncher.launch("gamedesk-backup-${LocalDate.now()}.json") },
                     onImport = { importLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
                 )
+            }
+            item {
+                UpdateCard()
             }
             item {
                 AuditCard(state = state)
@@ -421,6 +442,191 @@ private fun BackupCard(onExport: () -> Unit, onImport: () -> Unit) {
 }
 
 @Composable
+private fun UpdateCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val installed = remember(context) { installedVersion(context) }
+    val downloader = remember(context) { ApkDownloader { context.cacheDir } }
+    var state by remember(context) { mutableStateOf<UpdateUiState>(UpdateUiState.Idle) }
+
+    fun check() {
+        state = reduce(state, UpdateEvent.CheckStarted)
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                UpdateChecker(HttpFetcher::get).check(installed.versionCode)
+            }
+            state = reduce(state, UpdateEvent.CheckFinished(result))
+        }
+    }
+
+    fun install(file: java.io.File) {
+        UpdateInstaller.installIntent(context, file)?.let { intent ->
+            try {
+                context.startActivity(intent)
+            } catch (missing: Exception) {
+                // No package installer to open; the card still shows the file is ready.
+            }
+        }
+    }
+
+    fun download(info: UpdateInfo) {
+        state = reduce(state, UpdateEvent.DownloadStarted)
+        scope.launch {
+            val result = downloader.download(info.apkUrl, "GameDesk-${info.versionName}.apk") { percent ->
+                state = reduce(state, UpdateEvent.DownloadProgress(percent))
+            }
+            when (result) {
+                is DownloadResult.Done -> {
+                    state = reduce(state, UpdateEvent.DownloadFinished(result.file.absolutePath))
+                    install(result.file)
+                }
+                is DownloadResult.Failed -> state = reduce(state, UpdateEvent.DownloadFailed(result.reason))
+            }
+        }
+    }
+
+    // The automatic check on opening the screen; the button repeats it on demand.
+    LaunchedEffect(context) { check() }
+
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            SectionTitle(stringResource(R.string.settings_section_update))
+            Text(
+                text = stringResource(R.string.settings_version_current, installed.versionName),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            when (val current = state) {
+                UpdateUiState.Idle, UpdateUiState.Checking -> Text(
+                    text = stringResource(R.string.settings_update_checking),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                UpdateUiState.UpToDate -> {
+                    Text(
+                        text = stringResource(R.string.settings_update_up_to_date),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    GDButton(
+                        text = stringResource(R.string.settings_update_check),
+                        onClick = { check() },
+                        style = GDButtonStyle.SECONDARY,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                is UpdateUiState.Available -> {
+                    Text(
+                        text = stringResource(R.string.settings_update_available, current.info.versionName),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    GDButton(
+                        text = stringResource(R.string.settings_update_open),
+                        onClick = { download(current.info) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    GDButton(
+                        text = stringResource(R.string.settings_update_check),
+                        onClick = { check() },
+                        style = GDButtonStyle.SECONDARY,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                is UpdateUiState.Downloading -> {
+                    Text(
+                        text = stringResource(R.string.settings_update_downloading, current.percent),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_update_available, current.info.versionName),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                is UpdateUiState.Ready -> {
+                    Text(
+                        text = stringResource(R.string.settings_update_ready, current.info.versionName),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    GDButton(
+                        text = stringResource(R.string.settings_update_install),
+                        onClick = { install(java.io.File(current.apkPath)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                is UpdateUiState.Failed -> {
+                    Text(
+                        text = stringResource(failureText(current.reason)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    GDButton(
+                        text = stringResource(R.string.settings_update_check),
+                        onClick = { check() },
+                        style = GDButtonStyle.SECONDARY,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                is UpdateUiState.DownloadFailed -> {
+                    Text(
+                        text = stringResource(downloadFailureText(current.reason)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    GDButton(
+                        text = stringResource(R.string.settings_update_check),
+                        onClick = { check() },
+                        style = GDButtonStyle.SECONDARY,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun failureText(reason: FailureReason): Int = when (reason) {
+    FailureReason.NETWORK, FailureReason.TIMEOUT -> R.string.settings_update_offline
+    else -> R.string.settings_update_failed
+}
+
+private fun downloadFailureText(reason: DownloadFailure): Int = when (reason) {
+    DownloadFailure.NETWORK, DownloadFailure.TIMEOUT -> R.string.settings_update_offline
+    DownloadFailure.STORAGE -> R.string.settings_update_no_space
+    DownloadFailure.HTTP -> R.string.settings_update_failed
+}
+
+/** The installed build's version, read from PackageManager (this app has no BuildConfig fields). */
+private data class InstalledVersion(val versionName: String, val versionCode: Int)
+
+private fun installedVersion(context: Context): InstalledVersion = try {
+    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+    val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        info.longVersionCode.toInt()
+    } else {
+        info.versionCode
+    }
+    InstalledVersion(info.versionName.orEmpty(), code)
+} catch (missing: Exception) {
+    InstalledVersion("", 0)
+}
+
+private fun openInBrowser(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (noBrowser: Exception) {
+        // A device with no browser to open it: the row still shows the newer version.
+    }
+}
+
+@Composable
 private fun AuditCard(state: SettingsUiState) {
     GDCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -524,3 +730,4 @@ private fun PinField(value: String, onChange: (String) -> Unit, label: Int) {
         modifier = Modifier.fillMaxWidth(),
     )
 }
+
