@@ -78,7 +78,11 @@ class UpdateFlowTest {
 
     @Test
     fun lateProgressAfterFailureIsIgnored() {
-        val failed = reduce(UpdateUiState.Available(info), UpdateEvent.DownloadFailed(DownloadFailure.TIMEOUT))
+        val failed = reduce(
+            reduce(UpdateUiState.Available(info), UpdateEvent.DownloadStarted),
+            UpdateEvent.DownloadFailed(DownloadFailure.TIMEOUT),
+        )
+        assertEquals(UpdateUiState.DownloadFailed(DownloadFailure.TIMEOUT), failed)
         val after = reduce(reduce(failed, UpdateEvent.DownloadStarted), UpdateEvent.DownloadProgress(60))
         assertEquals(UpdateUiState.DownloadFailed(DownloadFailure.TIMEOUT), after)
     }
