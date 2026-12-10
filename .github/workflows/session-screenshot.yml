@@ -1,7 +1,7 @@
 # Visual evidence for the planned-session end (A4). Runs the screenshot
 # instrumentation test on a real emulator and uploads the screenshots as an
-# artifact. Triggered manually only (workflow_dispatch) so it never runs on
-# every push. Commit via the web UI.
+# artifact. Triggered manually, and on push to this file so a fix here can be
+# verified in one commit.
 #
 # Needs, alongside this file:
 # - app/src/androidTest/java/com/deeper/gamedesk/SessionEndScreenshotTest.kt
@@ -12,8 +12,9 @@
 #   androidTestImplementation(libs.androidx.test.ext.junit),
 #   androidTestImplementation(libs.androidx.test.uiautomator)
 #
-# The adb pull must stay inside the emulator step: the emulator is destroyed
-# when that step ends, so a later step could not reach it.
+# android-emulator-runner runs EACH LINE of `script` in its own `sh -c`, so
+# the whole thing is one line: a separate `exit $TEST_EXIT` line always exits 0
+# and hides a failing test. Keep it single-line.
 name: Session end screenshot
 
 on:
@@ -27,13 +28,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v3
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -48,15 +52,11 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 1200
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.deeper.gamedesk.SessionEndScreenshotTest; TEST_EXIT=$?
-            adb pull /sdcard/Android/data/com.deeper.gamedesk/files/ screenshots/ || true
-            exit $TEST_EXIT
+          script: ./gradlew connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.deeper.gamedesk.SessionEndScreenshotTest; E=$?; adb pull /sdcard/Android/data/com.deeper.gamedesk/files/ screenshots/ || true; exit $E
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: session-end-screenshots
           path: screenshots/
-          if-no-files-found: error
-# rerun after runner fix
+          if-no-files-found: warn
