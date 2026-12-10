@@ -18,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -235,10 +236,33 @@ class GameDeskMigrationTest {
         }
 
         // The migrated file opens through the real database builder afterwards.
+        // TEMPORARY DIAGNOSTIC (remove once the v6 identity hash is fixed): the
+        // reopen fails Room's identity check. Fail with the full message — and
+        // with the hash a fresh Room build stores — so CI prints the exact
+        // expected vs found hashes.
         val reopened = openMigrated()
-        reopened.openHelper.writableDatabase.use { sqlite ->
-            assertEquals(2000L, sqlite.longValue("SELECT totalMinor FROM sales WHERE id = 1"))
-            assertEquals(500L, sqlite.longValue("SELECT amountMinor FROM payments WHERE id = 1"))
+        try {
+            reopened.openHelper.writableDatabase.use { sqlite ->
+                assertEquals(2000L, sqlite.longValue("SELECT totalMinor FROM sales WHERE id = 1"))
+                assertEquals(500L, sqlite.longValue("SELECT amountMinor FROM payments WHERE id = 1"))
+            }
+        } catch (e: IllegalStateException) {
+            val compiledHash = try {
+                val probe = Room.inMemoryDatabaseBuilder(
+                    ApplicationProvider.getApplicationContext<Context>(),
+                    GameDeskDatabase::class.java,
+                ).allowMainThreadQueries().build()
+                try {
+                    probe.openHelper.writableDatabase
+                        .query("SELECT identity_hash FROM room_master_table WHERE id = 42", emptyArray())
+                        .use { c -> if (c.moveToFirst()) c.getString(0) else "?" }
+                } finally {
+                    probe.close()
+                }
+            } catch (probeFailure: Exception) {
+                "probe failed: ${probeFailure.message}"
+            }
+            fail("MIGRATION-DIAGNOSTIC: ${e.message} | compiled v6 hash: $compiledHash")
         }
         reopened.close()
     }
