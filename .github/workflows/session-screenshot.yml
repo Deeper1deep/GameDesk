@@ -18,6 +18,9 @@ name: Session end screenshot
 
 on:
   workflow_dispatch:
+  push:
+    branches: ["feature/missing-features"]
+    paths: [".github/workflows/session-screenshot.yml"]
 
 jobs:
   screenshot:
