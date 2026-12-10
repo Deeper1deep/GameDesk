@@ -15,6 +15,7 @@ import com.deeper.gamedesk.data.repo.Outcome
 import com.deeper.gamedesk.data.repo.StationDraft
 import java.io.File
 import java.util.regex.Pattern
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -42,12 +43,16 @@ import org.junit.runner.RunWith
  * - 04-window-hierarchy.xml — the full UiAutomator hierarchy at the planned
  *   end, so a missing control can be diagnosed from what was actually there.
  *
- * The Extend control is matched by its testTag ("extend_session", set on the
- * card's Extend button in HomeScreen.kt) first, then by its text ("تمديد").
- * The card is tall and the button sits at its bottom, so if it is below the
- * fold on a small emulator screen the test scrolls the list and looks again —
- * the same interaction a user would do. The control must still be found and
- * tapped; scrolling is not a weaker assertion.
+ * The Extend control is matched by its exact text ("تمديد") — the button the
+ * card renders for any planned session (HomeScreen.kt, StationCardView: the
+ * button exists exactly when session != null && plannedMillis != null). The
+ * card is tall and the button sits at its bottom, so if it is below the fold
+ * on a small emulator screen the test scrolls the list and looks again — the
+ * same interaction a user would do. The control must still be found and
+ * tapped; scrolling is not a weaker assertion. Before looking for it, the
+ * test asserts on the seeded state itself: the started session must carry
+ * plannedMillis = 60_000, otherwise the button cannot render and the failure
+ * is in the seed, not in the card.
  */
 @RunWith(AndroidJUnit4::class)
 class SessionEndScreenshotTest {
@@ -81,14 +86,8 @@ class SessionEndScreenshotTest {
         }
     }
 
-    /** The Extend control, by its testTag first, then by its text. Returns which matched. */
-    private fun findExtend(): Pair<UiObject2?, String> {
-        val byTag = device.findObject(By.res("com.deeper.gamedesk:id/extend_session"))
-        if (byTag != null) return byTag to "testTag"
-        val byText = device.findObject(By.text("تمديد"))
-        if (byText != null) return byText to "text"
-        return null to "neither"
-    }
+    /** The Extend control, by its exact text. */
+    private fun findExtend(): UiObject2? = device.findObject(By.text("تمديد"))
 
     @Test
     fun sessionScreenAtPlannedEndShowsAlertAndExtendOptions() {
@@ -104,9 +103,21 @@ class SessionEndScreenshotTest {
         val notes = StringBuilder()
 
         ActivityScenario.launch(MainActivity::class.java).use {
-            runBlocking {
+            val sessionId = runBlocking {
                 container.sessions.start(stationId, "أحمد", plannedMillis = 60_000L).value()
             }
+
+            // Assert on the seeded state before looking for the button: the card
+            // renders Extend exactly when the session has a planned end, so a
+            // seed without one would fail here, not at the button.
+            val seeded = runBlocking {
+                container.sessions.observeOpen().first().singleOrNull { it.id == sessionId }
+            }
+            assertNotNull("seeded session missing from open sessions", seeded)
+            assertTrue(
+                "seeded session has no planned end (button cannot render)",
+                seeded!!.plannedMillis == 60_000L,
+            )
 
             // Wait for the planned end, then capture the evidence BEFORE asserting
             // anything about it.
@@ -126,20 +137,15 @@ class SessionEndScreenshotTest {
             // Look for the Extend control; scroll the list and look again, up to
             // three times, because the button sits at the bottom of a tall card.
             var extend: UiObject2? = null
-            var foundBy = "neither"
             for (attempt in 0 until 3) {
-                val (found, by) = findExtend()
-                if (found != null) {
-                    extend = found
-                    foundBy = by
-                    break
-                }
+                extend = findExtend()
+                if (extend != null) break
                 if (attempt < 2) {
                     device.findObject(By.scrollable(true))?.scrollForward()
                     device.waitForIdle()
                 }
             }
-            notes.append("extend control found: ${extend != null} (by $foundBy)\n")
+            notes.append("extend control found: ${extend != null} (by text \"تمديد\")\n")
             File(dir, "03-notes.txt").writeText(notes.toString())
 
             assertTrue("time-up alert never appeared", timeUpSeen)
