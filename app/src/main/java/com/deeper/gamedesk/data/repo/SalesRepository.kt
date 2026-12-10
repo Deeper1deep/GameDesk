@@ -31,7 +31,8 @@ data class CompletedSale(val saleId: Long, val total: Money, val paid: Money)
 /**
  * Selling products: lines added to a running session (they end up on that session's bill) and
  * stand-alone sales without a play session. Stock is taken atomically; prices are copied onto the
- * line at the moment of sale.
+ * line at the moment of sale, as is how much stock the line took ([SessionItem.stockTakenQty] /
+ * [SaleItem.stockTakenQty]) so a void always returns exactly that.
  */
 class SalesRepository(
     private val db: GameDeskDatabase,
@@ -84,6 +85,7 @@ class SalesRepository(
                     unitCostMinor = product.costMinor,
                     quantity = quantity,
                     addedAtWall = time.wallMillis(),
+                    stockTakenQty = if (product.trackStock) quantity else 0,
                 ),
             )
             Outcome.Ok(id)
@@ -92,7 +94,9 @@ class SalesRepository(
 
     /**
      * Cancels a product line of a session that is still open and puts the stock back.
-     * After the session is finished its bill is fixed and this is refused.
+     * After the session is finished its bill is fixed and this is refused. The stock taken
+     * at sale time is what comes back ([SessionItem.stockTakenQty]) — even if the product
+     * no longer tracks stock, the units taken then are still owed back.
      */
     suspend fun voidSessionItem(itemId: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
         val item = items.get(itemId) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
@@ -103,7 +107,7 @@ class SalesRepository(
             return@withTransaction Outcome.Fail(FailReason.INVALID_STATE)
         }
         items.update(item.copy(voidedAtWall = time.wallMillis()))
-        products.returnStock(item.productId, item.quantity)
+        restock(item.productId, item.stockTakenQty, "session_item", itemId)
         audit.log(
             AuditAction.SESSION_ITEM_VOIDED,
             "session_item",
@@ -113,18 +117,45 @@ class SalesRepository(
         Outcome.Ok(Unit)
     }
 
+    /**
+     * Puts the stock of one voided line back: exactly what the line took at sale time
+     * ([SessionItem.stockTakenQty] / [SaleItem.stockTakenQty]). The product's *current*
+     * trackStock flag is deliberately not consulted — a product that stopped tracking stock
+     * after the sale still owes the units back. A line that took nothing (trackStock was
+     * off at sale time) restocks nothing. The void itself always stands; a restock that
+     * affects 0 rows (the product row is gone) is surfaced in the audit log.
+     */
+    private suspend fun restock(productId: Long, stockTakenQty: Int, entityType: String, entityId: Long) {
+        if (stockTakenQty <= 0) return
+        if (products.returnStockTaken(productId, stockTakenQty) != 1) {
+            audit.log(
+                AuditAction.STOCK_RESTORE_SKIPPED,
+                entityType,
+                entityId,
+                "productId=$productId; quantity=$stockTakenQty; product is gone, stock not restored",
+            )
+        }
+    }
+
     // ---- stand-alone sales ---------------------------------------------------------------
 
     /**
      * Sells products without a play session. All lines are sold or none are: if one runs short of
      * stock, nothing is taken and nothing is recorded. With a [payment] the sale is collected
      * (fully or partly); without one the whole amount stays as debt.
+     *
+     * [idempotencyKey] is the key of the sale itself, checked first regardless of [payment]:
+     * replaying a sale with the same key returns the existing sale instead of creating a
+     * second one, and a key that belongs to a voided sale is rejected. When no explicit key
+     * is given, the payment's key is used (a sale without a payment and without a key cannot
+     * be deduplicated). The key is stored on the sale row (v6).
      */
     suspend fun sell(
         lines: List<SaleLine>,
         customerName: String?,
         discount: Money = Money.ZERO,
         payment: SalePaymentInput? = null,
+        idempotencyKey: String? = null,
     ): Outcome<CompletedSale> {
         if (lines.isEmpty() || lines.any { it.quantity !in 1..MAX_QUANTITY } || discount.isNegative) {
             return Outcome.Fail(FailReason.INVALID_INPUT)
@@ -132,13 +163,28 @@ class SalesRepository(
         if (payment != null && (!payment.amount.isPositive || payment.idempotencyKey.isBlank())) {
             return Outcome.Fail(FailReason.INVALID_INPUT)
         }
+        if (idempotencyKey != null && idempotencyKey.isBlank()) {
+            return Outcome.Fail(FailReason.INVALID_INPUT)
+        }
         val wanted = lines.groupBy { it.productId }.map { (productId, group) -> productId to group.sumOf { it.quantity } }
 
         return try {
             db.withTransaction<Outcome<CompletedSale>> {
-                if (payment != null) {
-                    val existingSaleId = payments.findByKey(payment.idempotencyKey)?.saleId
-                    if (existingSaleId != null) return@withTransaction completedSale(existingSaleId)
+                // The sale's own key, checked before anything else: a replay is answered even
+                // on a closed day, and a key of a voided sale is rejected, not replayed.
+                val saleKey = idempotencyKey ?: payment?.idempotencyKey
+                if (saleKey != null) {
+                    val existingSale = sales.findByKey(saleKey)
+                    if (existingSale != null) {
+                        if (existingSale.status == SaleStatus.VOIDED) {
+                            return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
+                        }
+                        return@withTransaction completedSale(existingSale.id)
+                    }
+                }
+                // A replay is answered even on a closed day; only a NEW sale is refused there.
+                if (db.isClosedDay(businessDateOf(time.wallMillis()))) {
+                    return@withTransaction Outcome.Fail(FailReason.ALREADY_CLOSED)
                 }
 
                 // First look at everything (no writes), so most mistakes fail before any change.
@@ -167,6 +213,7 @@ class SalesRepository(
                         customerName = customerName?.trim()?.takeIf { it.isNotEmpty() },
                         discountMinor = discount.minor,
                         totalMinor = total.minor,
+                        idempotencyKey = saleKey,
                     ),
                 )
                 sales.insertItems(
@@ -178,12 +225,13 @@ class SalesRepository(
                             unitPriceMinor = product.priceMinor,
                             unitCostMinor = product.costMinor,
                             quantity = quantity,
+                            stockTakenQty = if (product.trackStock) quantity else 0,
                         )
                     },
                 )
                 var paid = Money.ZERO
                 if (payment != null) {
-                    payments.insertIgnore(
+                    val paymentRowId = payments.insertIgnore(
                         Payment(
                             saleId = saleId,
                             amountMinor = payment.amount.minor,
@@ -193,6 +241,9 @@ class SalesRepository(
                             idempotencyKey = payment.idempotencyKey,
                         ),
                     )
+                    // The key was taken after the check above: roll the whole sale back
+                    // instead of reporting it as paid with no payment row.
+                    if (paymentRowId == -1L) throw Rollback(FailReason.INVALID_INPUT)
                     paid = payment.amount
                     audit.log(AuditAction.PAYMENT_ADDED, "sale", saleId, "amount=${payment.amount.minor}; method=${payment.method}")
                 }
@@ -220,7 +271,17 @@ class SalesRepository(
             if (sale.status != SaleStatus.COMPLETED) return@withTransaction Outcome.Fail(FailReason.INVALID_STATE)
             val settlement = Settlement(Money(sale.totalMinor), Money(payments.paidForSale(saleId)))
 
-            if (payments.findByKey(idempotencyKey) != null) return@withTransaction Outcome.Ok(settlement)
+            val existing = payments.findByKey(idempotencyKey)
+            if (existing != null) {
+                if (existing.saleId == saleId && existing.voidedAtWall == null) {
+                    return@withTransaction Outcome.Ok(settlement) // already recorded
+                }
+                return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
+            }
+            // A replay is answered even on a closed day; only a NEW payment is refused there.
+            if (db.isClosedDay(businessDateOf(time.wallMillis()))) {
+                return@withTransaction Outcome.Fail(FailReason.ALREADY_CLOSED)
+            }
             if (amount > settlement.remaining) return@withTransaction Outcome.Fail(FailReason.OVERPAYMENT)
 
             val rowId = payments.insertIgnore(
@@ -233,7 +294,7 @@ class SalesRepository(
                     idempotencyKey = idempotencyKey,
                 ),
             )
-            if (rowId == -1L) return@withTransaction Outcome.Ok(settlement)
+            if (rowId == -1L) return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
             audit.log(AuditAction.PAYMENT_ADDED, "sale", saleId, "amount=${amount.minor}; method=$method")
             Outcome.Ok(settlement.withPayment(amount))
         }
@@ -241,15 +302,24 @@ class SalesRepository(
 
     /**
      * Cancels a stand-alone sale: puts the stock back and voids its payments (the money goes back
-     * to the customer). The sale and the refund stay visible in the audit log.
+     * to the customer). The sale and the refund stay visible in the audit log. A sale from a day
+     * that is already closed cannot be voided — its revenue and payments belong to that closing —
+     * reopen the day first. Each line returns exactly the stock it took at sale time
+     * ([SaleItem.stockTakenQty]), even if its product no longer tracks stock.
      */
     suspend fun voidSale(saleId: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
         val sale = sales.get(saleId) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (sale.status == SaleStatus.VOIDED) return@withTransaction Outcome.Fail(FailReason.INVALID_STATE)
+        if (db.isClosedDay(businessDateOf(sale.createdAtWall))) {
+            return@withTransaction Outcome.Fail(FailReason.ALREADY_CLOSED)
+        }
         val now = time.wallMillis()
         val activePayments = payments.activeForSale(saleId)
+        if (activePayments.any { db.isClosedDay(businessDateOf(it.paidAtWall)) }) {
+            return@withTransaction Outcome.Fail(FailReason.ALREADY_CLOSED)
+        }
         activePayments.forEach { payments.update(it.copy(voidedAtWall = now)) }
-        sales.itemsOf(saleId).forEach { products.returnStock(it.productId, it.quantity) }
+        sales.itemsOf(saleId).forEach { restock(it.productId, it.stockTakenQty, "sale", saleId) }
         sales.update(sale.copy(status = SaleStatus.VOIDED, voidedAtWall = now))
         audit.log(
             AuditAction.SALE_VOIDED,

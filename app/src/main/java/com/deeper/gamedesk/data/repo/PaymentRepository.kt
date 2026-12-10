@@ -40,7 +40,10 @@ class PaymentRepository(
      * kept instead: it is stored in [Payment.tipMinor] as extra revenue and the bill still
      * closes at exactly its total.
      * Sending the same [idempotencyKey] again (double tap, retry) returns the current state
-     * without recording a second payment.
+     * without recording a second payment. A key that belongs to a different payment (another
+     * session, a sale) is refused: keys are scoped to the payment they created.
+     * A payment that keeps nothing — the bill is already fully paid and no tip was chosen —
+     * records nothing: no zero-amount row, no consumed key, no audit event.
      */
     suspend fun paySession(
         sessionId: Long,
@@ -59,8 +62,16 @@ class PaymentRepository(
             val paidBefore = Money(payments.paidForSession(sessionId))
             val settlement = Settlement(Money(total), paidBefore)
 
-            if (payments.findByKey(idempotencyKey) != null) {
-                return@withTransaction Outcome.Ok(settlement) // already recorded
+            val existing = payments.findByKey(idempotencyKey)
+            if (existing != null) {
+                if (existing.sessionId == sessionId && existing.voidedAtWall == null) {
+                    return@withTransaction Outcome.Ok(settlement) // already recorded
+                }
+                return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
+            }
+            // A replay is answered even on a closed day; only a NEW payment is refused there.
+            if (db.isClosedDay(businessDateOf(time.wallMillis()))) {
+                return@withTransaction Outcome.Fail(FailReason.ALREADY_CLOSED)
             }
             // Only what the shop actually keeps is recorded: the bill-applied part is capped
             // at what is still owed, and the part above the bill is either returned change
@@ -68,6 +79,9 @@ class PaymentRepository(
             val appliedMinor = minOf(amount.minor, settlement.remaining.minor)
             val tipMinor = if (tip) amount.minor - appliedMinor else 0L
             val keptMinor = appliedMinor + tipMinor
+            // Fully paid already (and no tip): there is nothing to keep, so nothing is
+            // recorded at all — no zero-amount row, no consumed key, no audit event.
+            if (keptMinor == 0L) return@withTransaction Outcome.Ok(settlement)
             val rowId = payments.insertIgnore(
                 Payment(
                     sessionId = sessionId,
@@ -80,15 +94,43 @@ class PaymentRepository(
                     idempotencyKey = idempotencyKey,
                 ),
             )
-            if (rowId == -1L) return@withTransaction Outcome.Ok(settlement)
+            if (rowId == -1L) return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
             audit.log(
                 AuditAction.PAYMENT_ADDED,
                 "session",
                 sessionId,
                 "amount=$keptMinor; handed=${amount.minor}; change=${amount.minor - keptMinor}; method=$method; tip=$tipMinor",
             )
-            if (appliedMinor == 0L) return@withTransaction Outcome.Ok(settlement) // already fully paid
+            if (appliedMinor == 0L) return@withTransaction Outcome.Ok(settlement) // tip only
             Outcome.Ok(settlement.withPayment(Money(appliedMinor)))
         }
     }
+
+    /**
+     * Voids one session payment: the money goes back to the customer, the bill is owed again,
+     * and the voided payment stops counting in collected money, tips and outstanding — the
+     * same exclusion the sale void already gives sale payments. A payment that is already
+     * voided, or that belongs to a sale, is refused. A payment from a day that is already
+     * closed cannot be voided: reopen the day first.
+     */
+    suspend fun voidSessionPayment(paymentId: Long): Outcome<Unit> =
+        db.withTransaction<Outcome<Unit>> {
+            val payment = payments.get(paymentId)
+                ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
+            if (payment.sessionId == null || payment.voidedAtWall != null) {
+                return@withTransaction Outcome.Fail(FailReason.INVALID_STATE)
+            }
+            if (db.isClosedDay(businessDateOf(payment.paidAtWall))) {
+                return@withTransaction Outcome.Fail(FailReason.ALREADY_CLOSED)
+            }
+            payments.update(payment.copy(voidedAtWall = time.wallMillis()))
+            audit.log(
+                AuditAction.PAYMENT_VOIDED,
+                "payment",
+                paymentId,
+                "session=${payment.sessionId}; amount=${payment.amountMinor}; tip=${payment.tipMinor}; " +
+                    "method=${payment.method}",
+            )
+            Outcome.Ok(Unit)
+        }
 }
