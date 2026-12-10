@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -452,13 +453,14 @@ private fun StationCardView(
         }
 
         // A planned session can be extended from its card — while it is running, while
-        // it is paused, and after it stopped at its planned end.
+        // it is paused, and after it stopped at its planned end. The testTag is the
+        // stable handle the screenshot test matches on (see SessionEndScreenshotTest).
         if (session != null && card.plannedMillis != null) {
             GDButton(
                 text = stringResource(R.string.action_extend),
                 onClick = onExtend,
                 style = GDButtonStyle.SECONDARY,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().testTag("extend_session"),
             )
         }
     }
