@@ -26,12 +26,15 @@ import org.robolectric.RobolectricTestRunner
 /**
  * Room migration tests, one per supported upgrade path, on real SQLite.
  *
- * The schemas these tests migrate *from* live in
- * `app/src/test/assets/schemas/com.deeper.gamedesk.data.db.GameDeskDatabase/`:
- * `5.json` is the generated v5 schema; `1.json`–`4.json` are RECONSTRUCTED from it
- * (each is the later schema minus the columns its migration added — see the README in
- * that directory). They are test fixtures, not build output, so they are deliberately
- * NOT in `app/schemas/` (which holds only Room-generated schemas, `5.json` and `6.json`).
+ * The schemas these tests migrate *from* live in the MAIN assets,
+ * `app/src/main/assets/schemas/com.deeper.gamedesk.data.db.GameDeskDatabase/`:
+ * `5.json`/`6.json` are the generated schemas; `1.json`–`4.json` are RECONSTRUCTED
+ * from `5.json` (each is the later schema minus the columns its migration added —
+ * see app/src/main/assets/schemas/README.md). They must NOT live in `app/src/test/assets/`
+ * — under Robolectric the test source set's assets are not exposed through the
+ * instrumentation context, so `MigrationTestHelper` throws FileNotFoundException
+ * for every `createDatabase` call. `1.json`–`6.json` are also committed in
+ * `app/schemas/` (the Room export directory) for the same reason.
  * Their identity hashes are the v5 hash carried over: Room overwrites the stored hash
  * when a migration runs and validates the resulting tables column by column, so the
  * carried-over hash is inert here — but the fixtures must still match the real old
@@ -363,7 +366,7 @@ class GameDeskMigrationTest {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val dir = "schemas/${GameDeskDatabase::class.java.canonicalName}"
         val files = assets.list(dir)?.sorted().orEmpty()
-        assertEquals(listOf("1.json", "2.json", "3.json", "4.json", "5.json"), files)
+        assertEquals(listOf("1.json", "2.json", "3.json", "4.json", "5.json", "6.json"), files)
 
         val built = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext<Context>(),

@@ -1,7 +1,12 @@
-# Test-asset Room schemas
+# Test-asset Room schemas — SUPERSEDED, kept as duplicates
 
-`MigrationTestHelper` recreates old database versions from these JSON files, so a
-migration test can start from the schema it migrates *from*.
+`MigrationTestHelper` reads its schemas from the MAIN assets
+(`app/src/main/assets/schemas/...`), not from here: under Robolectric the test
+source set's assets are not exposed through the instrumentation context, so
+every `createDatabase` call threw FileNotFoundException. These copies are
+identical to the main-asset ones and are kept only because the push path used
+for this branch cannot delete files from the remote; do not edit them here —
+edit `app/src/main/assets/schemas/` instead.
 
 ## Provenance
 
@@ -22,13 +27,15 @@ migration test can start from the schema it migrates *from*.
     right is the table/column/index definitions, and those were verified against the
     migration SQL and against `5.json`.
 
-These files are test fixtures, NOT build output: do not copy them into
-`app/schemas/` (which holds only Room-generated schemas) and never hand-edit a file
-under `app/schemas/` — the build regenerates it.
+These files are test fixtures. `1.json`–`6.json` are also committed in
+`app/schemas/` (the Room export directory) so every migratable version has a
+committed schema there; `1.json`–`4.json` there are the same reconstructed
+fixtures. Never hand-edit the generated `6.json` under `app/schemas/` — the
+build regenerates its identity hash.
 
 ## Adding a version
 
 When the database version bumps to N+1: the build generates
-`app/schemas/.../N+1.json`. Copy the generated `N.json` from `app/schemas/` here
-(it becomes the new "migrate from" fixture) and extend `GameDeskMigrationTest`
-(including the drift test's expected file list).
+`app/schemas/.../N+1.json`. Copy the generated `N.json` from `app/schemas/` to
+`app/src/main/assets/schemas/` (it becomes the new "migrate from" fixture) and
+extend `GameDeskMigrationTest` (including the drift test's expected file list).
