@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Day opening: the cash the drawer starts the day with -->
+    <string name="day_opening_title">بداية اليوم</string>
+    <string name="day_opening_not_recorded">لم تُسجل نقدية بداية اليوم — اضغط لتسجيلها</string>
+    <string name="day_opening_recorded">نقدية بداية اليوم: %1$s</string>
+    <string name="day_opening_dialog_title">بداية اليوم</string>
+    <string name="day_opening_hint">المبلغ الموجود في الدرج عند فتح اليوم. يُستخدم في حساب النقدية المتوقعة عند الإقفال.</string>
+    <string name="day_opening_field">نقدية بداية اليوم</string>
+    <string name="day_opening_confirm">تسجيل</string>
+    <string name="closing_opening_cash">نقدية بداية اليوم</string>
+    <string name="closing_opening_missing">لم تُسجل نقدية بداية اليوم. أدخلها هنا لتُحسب في النقدية المتوقعة.</string>
+    <string name="closing_opening_optional">نقدية بداية اليوم (اختياري)</string>
+</resources>

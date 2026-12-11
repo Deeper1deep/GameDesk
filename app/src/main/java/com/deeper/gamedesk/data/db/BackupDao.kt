@@ -61,6 +61,9 @@ interface BackupDao {
     @Query("SELECT * FROM daily_closings")
     suspend fun allDailyClosings(): List<DailyClosing>
 
+    @Query("SELECT * FROM day_openings")
+    suspend fun allDayOpenings(): List<DayOpening>
+
     @Query("SELECT * FROM operators")
     suspend fun allOperators(): List<Operator>
 
@@ -128,6 +131,9 @@ interface BackupDao {
     suspend fun insertDailyClosings(rows: List<DailyClosing>)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertDayOpenings(rows: List<DayOpening>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertOperators(rows: List<Operator>)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -185,6 +191,9 @@ interface BackupDao {
     @Query("DELETE FROM daily_closings")
     suspend fun deleteDailyClosings()
 
+    @Query("DELETE FROM day_openings")
+    suspend fun deleteDayOpenings()
+
     @Query("DELETE FROM audit_events")
     suspend fun deleteAuditEvents()
 
@@ -217,3 +226,4 @@ interface BackupDao {
     @Query("DELETE FROM roles")
     suspend fun deleteRoles()
 }
+

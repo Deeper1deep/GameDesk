@@ -537,6 +537,24 @@ data class DailyClosing(
     val differenceMinor: Long,
     val note: String? = null,
     val operatorId: Long? = null,
+    /** The float this closing used, kept on the record so it explains its own expected cash. 0 before v11. */
+    val openingCashMinor: Long = 0,
+)
+
+/**
+ * The cash the drawer starts a business day with, entered once when the day is opened.
+ * One row per business date: the float belongs to its own day and is never carried over
+ * automatically, so yesterday's 500 says nothing about today. A day with no row is simply
+ * a day whose float was not recorded — the closing then works exactly as it did before
+ * floats existed.
+ */
+@Entity(tableName = "day_openings")
+data class DayOpening(
+    /** ISO date, e.g. 2026-12-07. One float per day. */
+    @PrimaryKey val businessDate: String,
+    /** Cash in the drawer at the start of the day, in piastres. Never negative. */
+    val openingCashMinor: Long,
+    val recordedAtWall: Long,
 )
 
 @Entity(tableName = "operators")
@@ -814,3 +832,4 @@ data class SyncPeer(
         return result
     }
 }
+

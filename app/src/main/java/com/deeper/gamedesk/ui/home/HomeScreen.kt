@@ -95,6 +95,7 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
     var extendForStationId by remember { mutableStateOf<Long?>(null) }
     var itemsForStationId by remember { mutableStateOf<Long?>(null) }
     var paymentFor by remember { mutableStateOf<FinishedSession?>(null) }
+    var openingDay by remember { mutableStateOf(false) }
 
     // Notifications are only needed for the "time is up" alert, so they are requested once, the
     // first time a session with a planned duration is started. Refusing never blocks the session.
@@ -131,6 +132,13 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
         ) {
             item { HomeHeader(state.shopName, state.logoUri) }
             item { SummarySection(state.summary, symbol) }
+            item {
+                DayOpeningCard(
+                    openingCashMinor = state.openingCashMinor,
+                    symbol = symbol,
+                    onOpen = { openingDay = true },
+                )
+            }
             receipt?.let { model ->
                 item {
                     ReceiptActionsCard(
@@ -167,6 +175,15 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
             }
         }
         SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
+    }
+
+    if (openingDay) {
+        DayOpeningDialog(
+            symbol = symbol,
+            currentMinor = state.openingCashMinor,
+            onConfirm = { cash -> viewModel.setOpeningCash(cash) { openingDay = false } },
+            onDismiss = { openingDay = false },
+        )
     }
 
     val startCard = state.cards.firstOrNull { it.station.id == startForStationId }
@@ -497,3 +514,4 @@ private fun StationCardView(
         }
     }
 }
+

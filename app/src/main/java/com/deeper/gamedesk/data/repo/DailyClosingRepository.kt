@@ -74,7 +74,10 @@ class DailyClosingRepository(
             val report = reports.reportInternal(
                 BusinessDay.startOf(date, zone), BusinessDay.endExclusiveOf(date, zone),
             )
-            val expected = report.expectedCash
+            // The float the drawer started the day with, when it was recorded. A day with
+            // no recorded float reads 0, which is exactly the pre-float formula.
+            val openingCashMinor = db.dayOpeningDao().forDate(date.toString())?.openingCashMinor ?: 0L
+            val expected = report.expectedCash + Money(openingCashMinor)
             val closing = DailyClosing(
                 businessDate = date.toString(),
                 closedAtWall = time.wallMillis(),
@@ -84,6 +87,7 @@ class DailyClosingRepository(
                 collectedMinor = report.collected.minor,
                 collectedCashMinor = report.collectedCash.minor,
                 expensesMinor = report.expenses.minor,
+                openingCashMinor = openingCashMinor,
                 outstandingMinor = report.outstanding.minor,
                 sessionsCount = report.sessionsCount,
                 expectedCashMinor = expected.minor,
@@ -126,3 +130,4 @@ class DailyClosingRepository(
         }
     }
 }
+

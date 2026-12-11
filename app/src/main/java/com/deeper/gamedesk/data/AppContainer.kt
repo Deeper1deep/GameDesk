@@ -14,6 +14,7 @@ import com.deeper.gamedesk.data.backup.BackupRepository
 import com.deeper.gamedesk.data.repo.AuditLogger
 import com.deeper.gamedesk.data.repo.CustomerRepository
 import com.deeper.gamedesk.data.repo.DailyClosingRepository
+import com.deeper.gamedesk.data.repo.DayOpeningRepository
 import com.deeper.gamedesk.data.repo.ExpenseRepository
 import com.deeper.gamedesk.data.repo.PaymentRepository
 import com.deeper.gamedesk.data.repo.ProductRepository
@@ -75,6 +76,7 @@ class AppContainer(context: Context) {
     val expenses = ExpenseRepository(database, time, audit, auth, syncRole)
     val reports = ReportRepository(database, auth)
     val closings = DailyClosingRepository(database, time, audit, reports, auth, syncRole)
+    val dayOpenings = DayOpeningRepository(database, time, audit, auth, syncRole)
     val backup = BackupRepository(database, time, audit, auth, syncRole)
     val staff = StaffRepository(database, time, audit, credentials, auth, syncRole)
     val authentication = AuthenticationRepository(
@@ -112,3 +114,4 @@ class AppContainer(context: Context) {
         ).start()
     }
 }
+

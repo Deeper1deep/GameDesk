@@ -26,6 +26,7 @@ object AuditAction {
     const val EXPENSE_VOIDED = "EXPENSE_VOIDED"
     const val DAY_CLOSED = "DAY_CLOSED"
     const val DAY_REOPENED = "DAY_REOPENED"
+    const val DAY_OPENED = "DAY_OPENED"
     const val SETTINGS_CHANGED = "SETTINGS_CHANGED"
     const val PIN_CHANGED = "PIN_CHANGED"
     const val BACKUP_EXPORTED = "BACKUP_EXPORTED"
@@ -98,3 +99,4 @@ class AuditLogger(
         )
     }
 }
+

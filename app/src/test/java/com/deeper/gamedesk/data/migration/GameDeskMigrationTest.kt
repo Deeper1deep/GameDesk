@@ -17,6 +17,7 @@ import com.deeper.gamedesk.data.db.MIGRATION_6_7
 import com.deeper.gamedesk.data.db.MIGRATION_7_8
 import com.deeper.gamedesk.data.db.MIGRATION_8_9
 import com.deeper.gamedesk.data.db.MIGRATION_9_10
+import com.deeper.gamedesk.data.db.MIGRATION_10_11
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -887,11 +888,12 @@ class GameDeskMigrationTest {
         ).allowMainThreadQueries().build()
         val version = built.openHelper.writableDatabase.version
         built.close()
-        assertEquals(10, version)
+        assertEquals(11, version)
 
         val chain = listOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
             MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
+            MIGRATION_10_11,
         )
         assertEquals(1, chain.first().startVersion)
         assertEquals(version, chain.last().endVersion)
@@ -1045,12 +1047,45 @@ class GameDeskMigrationTest {
         )
     }
 
+    // ---- v10 -> v11 -----------------------------------------------------------------
+
+    @Test
+    fun v10ToV11_openingCashKeepsExistingClosingsExactly() {
+        val db = helper.createDatabase(DB_NAME, 10)
+        db.execSQL(
+            "INSERT INTO daily_closings (id, businessDate, closedAtWall, playRevenueMinor, itemsRevenueMinor, " +
+                "totalSalesMinor, collectedMinor, collectedCashMinor, expensesMinor, outstandingMinor, sessionsCount, " +
+                "expectedCashMinor, actualCashMinor, differenceMinor, note, operatorId) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(1, "2026-12-01", T, 5000, 0, 5000, 5000, 5000, 1000, 0, 3, 4000, 4000, 0, null, null),
+        )
+        db.close()
+
+        // Room itself runs 10 -> 11 here and validates the result against the compiled schema,
+        // so this test does not depend on a generated 11.json being committed to the repo.
+        val migrated = openMigrated()
+        try {
+            val raw = migrated.openHelper.writableDatabase
+            assertEquals(11, raw.version)
+            // The closing written before floats existed keeps every stored figure; it gains a 0 float.
+            assertEquals(4000L, raw.longValue("SELECT expectedCashMinor FROM daily_closings WHERE id = 1"))
+            assertEquals(4000L, raw.longValue("SELECT actualCashMinor FROM daily_closings WHERE id = 1"))
+            assertEquals(0L, raw.longValue("SELECT differenceMinor FROM daily_closings WHERE id = 1"))
+            assertEquals(0L, raw.longValue("SELECT openingCashMinor FROM daily_closings WHERE id = 1"))
+            assertEquals(0L, raw.count("day_openings"))
+        } finally {
+            migrated.close()
+        }
+    }
+
     private fun openMigrated(): GameDeskDatabase {
         val context = ApplicationProvider.getApplicationContext<Context>()
         return Room.databaseBuilder(context, GameDeskDatabase::class.java, DB_NAME)
             .addMigrations(
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
                 MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
+                MIGRATION_10_11,
+            MIGRATION_10_11,
             )
             .allowMainThreadQueries()
             .build()
@@ -1095,3 +1130,4 @@ class GameDeskMigrationTest {
         const val T = 1_800_000_000_000L
     }
 }
+
