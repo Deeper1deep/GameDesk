@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -45,6 +46,7 @@ import com.deeper.gamedesk.ui.common.label
 import com.deeper.gamedesk.ui.theme.Spacing
 
 /** Supplier payment (screen D): amount, method, and an optional linked purchase. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SupplierPaymentScreen(
     supplierId: Long,
@@ -130,7 +132,8 @@ fun SupplierPaymentScreen(
                     )
                 }
             }
-            if (state.linkedPurchase != null) {
+            val linkedPurchase = state.linkedPurchase
+            if (linkedPurchase != null) {
                 item {
                     GDCard(modifier = Modifier.fillMaxWidth()) {
                         Text(
@@ -139,7 +142,7 @@ fun SupplierPaymentScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = Formatting.dateTime(state.linkedPurchase.purchaseDate),
+                            text = Formatting.dateTime(linkedPurchase.purchaseDate),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

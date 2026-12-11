@@ -13,6 +13,7 @@ import com.deeper.gamedesk.data.repo.Outcome
 import com.deeper.gamedesk.data.repo.PurchaseDraft
 import com.deeper.gamedesk.data.repo.PurchaseLineInput
 import com.deeper.gamedesk.ui.common.UiMessage
+import com.deeper.gamedesk.ui.common.messageRes
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow

@@ -3,6 +3,7 @@ package com.deeper.gamedesk.ui.suppliers
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -46,6 +47,7 @@ import com.deeper.gamedesk.ui.common.label
 import com.deeper.gamedesk.ui.theme.Spacing
 
 /** Purchase entry (screen C): lines, paid now, and the computed total. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PurchaseEntryScreen(
     supplierId: Long,

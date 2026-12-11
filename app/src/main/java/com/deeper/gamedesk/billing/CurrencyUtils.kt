@@ -48,7 +48,7 @@ object CurrencyUtils {
         if (value.scale() > 2) return null
         if (value.signum() < 0) return null
         return try {
-            value.movePointRight(2).toLongExact()
+            value.movePointRight(2).longValueExact()
         } catch (e: ArithmeticException) {
             null
         }
@@ -62,7 +62,7 @@ object CurrencyUtils {
         if (major.scale() > 2) return null
         if (major.signum() < 0) return null
         return try {
-            major.movePointRight(2).toLongExact()
+            major.movePointRight(2).longValueExact()
         } catch (e: ArithmeticException) {
             null
         }

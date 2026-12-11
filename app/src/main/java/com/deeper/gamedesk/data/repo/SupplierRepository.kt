@@ -10,6 +10,7 @@ import com.deeper.gamedesk.data.db.Supplier
 import com.deeper.gamedesk.data.db.SupplierPayment
 import com.deeper.gamedesk.data.db.SupplierPurchase
 import com.deeper.gamedesk.data.db.SupplierPurchaseItem
+import com.deeper.gamedesk.data.db.SupplierRow
 import com.deeper.gamedesk.data.db.SupplierTotals
 import kotlinx.coroutines.flow.Flow
 

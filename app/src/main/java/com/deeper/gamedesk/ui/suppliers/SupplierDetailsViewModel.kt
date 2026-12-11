@@ -9,6 +9,7 @@ import com.deeper.gamedesk.data.db.SupplierPurchase
 import com.deeper.gamedesk.data.repo.Outcome
 import com.deeper.gamedesk.data.repo.SupplierDraft
 import com.deeper.gamedesk.ui.common.UiMessage
+import com.deeper.gamedesk.ui.common.messageRes
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,7 +33,7 @@ data class SupplierDetailsUiState(
 }
 
 /** One supplier's details: identity, balance card, purchase and payment history. */
-class SupplierDetailsViewModel(container: AppContainer, supplierId: Long) : ViewModel() {
+class SupplierDetailsViewModel(container: AppContainer, private val supplierId: Long) : ViewModel() {
     private val repo = container.suppliers
 
     private val busy = MutableStateFlow(false)
