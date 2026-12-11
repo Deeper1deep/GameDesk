@@ -325,8 +325,9 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
             date = selection.anchor,
             report = report,
             symbol = symbol,
-            onConfirm = { actual, note ->
-                viewModel.closeDay(actual, note) { showClosing = false }
+            openingCashMinor = state.openingCashMinor,
+            onConfirm = { actual, note, opening ->
+                viewModel.closeDay(actual, note, opening) { showClosing = false }
             },
             onDismiss = { showClosing = false },
         )
@@ -540,3 +541,4 @@ private fun ClosingSection(
         }
     }
 }
+
