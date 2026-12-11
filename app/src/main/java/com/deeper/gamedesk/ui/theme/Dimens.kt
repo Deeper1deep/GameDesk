@@ -2,6 +2,8 @@ package com.deeper.gamedesk.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Shapes
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 
 object Spacing {
@@ -14,15 +16,41 @@ object Spacing {
 }
 
 object Sizes {
-    /** Minimum touch height for primary actions: big, easy targets during a busy shift. */
-    val primaryButtonHeight = 56.dp
+    /** Minimum height of a primary action: big, easy targets during a busy shift. */
+    val primaryButtonHeight = 52.dp
+
+    /** Height of buttons that sit inside dialogs, sheets and rows. Still a 48dp touch target. */
+    val compactButtonHeight = 48.dp
     val minTouchTarget = 48.dp
+
+    val iconSm = 18.dp
+    val iconMd = 24.dp
+    val emptyStateBadge = 72.dp
+    val logo = 44.dp
+    val statusDot = 8.dp
+
+    /** Content never stretches wider than this, so tablets and landscape stay readable. */
+
+    val maxContentWidth = 840.dp
 }
 
+/** One consistent shape language: soft but restrained corners, pills for status only. */
 val GameDeskShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp),
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(14.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp),
 )
+
+enum class WindowClass { COMPACT, MEDIUM, EXPANDED }
+
+/** Phone portrait is compact, large phones and small tablets medium, tablets expanded. */
+fun windowClassFor(widthDp: Int): WindowClass = when {
+    widthDp < 600 -> WindowClass.COMPACT
+    widthDp < 840 -> WindowClass.MEDIUM
+    else -> WindowClass.EXPANDED
+}
+
+@Composable
+fun rememberWindowClass(): WindowClass = windowClassFor(LocalConfiguration.current.screenWidthDp)
