@@ -48,6 +48,17 @@ interface ProductDao {
      */
     @Query("UPDATE products SET stockQty = stockQty + :quantity WHERE id = :id")
     suspend fun returnStockTaken(id: Long, quantity: Int): Int
+
+    /**
+     * Adds [quantity] to stock in one atomic statement (a supplier purchase). Products
+     * that do not track stock are left alone, exactly like [takeStock] leaves them
+     * alone on a sale. Returns 1 when the row exists, 0 when it is gone.
+     */
+    @Query(
+        "UPDATE products SET stockQty = CASE WHEN trackStock = 1 THEN stockQty + :quantity ELSE stockQty END " +
+            "WHERE id = :id",
+    )
+    suspend fun addStock(id: Long, quantity: Int): Int
 }
 
 @Dao

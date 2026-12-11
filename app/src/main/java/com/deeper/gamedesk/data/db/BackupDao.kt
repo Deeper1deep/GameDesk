@@ -16,6 +16,18 @@ interface BackupDao {
     @Query("SELECT * FROM customers")
     suspend fun allCustomers(): List<Customer>
 
+    @Query("SELECT * FROM suppliers")
+    suspend fun allSuppliers(): List<Supplier>
+
+    @Query("SELECT * FROM supplier_purchases")
+    suspend fun allSupplierPurchases(): List<SupplierPurchase>
+
+    @Query("SELECT * FROM supplier_purchase_items")
+    suspend fun allSupplierPurchaseItems(): List<SupplierPurchaseItem>
+
+    @Query("SELECT * FROM supplier_payments")
+    suspend fun allSupplierPayments(): List<SupplierPayment>
+
     @Query("SELECT * FROM shop_settings")
     suspend fun allSettings(): List<ShopSettings>
 
@@ -57,6 +69,18 @@ interface BackupDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertCustomers(rows: List<Customer>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSuppliers(rows: List<Supplier>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSupplierPurchases(rows: List<SupplierPurchase>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSupplierPurchaseItems(rows: List<SupplierPurchaseItem>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSupplierPayments(rows: List<SupplierPayment>)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSettings(rows: List<ShopSettings>)
@@ -118,6 +142,18 @@ interface BackupDao {
 
     @Query("DELETE FROM customers")
     suspend fun deleteCustomers()
+
+    @Query("DELETE FROM supplier_payments")
+    suspend fun deleteSupplierPayments()
+
+    @Query("DELETE FROM supplier_purchase_items")
+    suspend fun deleteSupplierPurchaseItems()
+
+    @Query("DELETE FROM supplier_purchases")
+    suspend fun deleteSupplierPurchases()
+
+    @Query("DELETE FROM suppliers")
+    suspend fun deleteSuppliers()
 
     @Query("DELETE FROM expenses")
     suspend fun deleteExpenses()

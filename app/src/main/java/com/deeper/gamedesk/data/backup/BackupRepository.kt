@@ -27,6 +27,10 @@ import com.deeper.gamedesk.data.db.ShopSettings
 import com.deeper.gamedesk.data.db.Station
 import com.deeper.gamedesk.data.db.StationStatus
 import com.deeper.gamedesk.data.db.StationType
+import com.deeper.gamedesk.data.db.Supplier
+import com.deeper.gamedesk.data.db.SupplierPayment
+import com.deeper.gamedesk.data.db.SupplierPurchase
+import com.deeper.gamedesk.data.db.SupplierPurchaseItem
 import com.deeper.gamedesk.data.repo.AuditAction
 import com.deeper.gamedesk.data.repo.AuditLogger
 import com.deeper.gamedesk.data.repo.FailReason
@@ -53,7 +57,7 @@ data class BackupSummary(
     val closings: Int,
 )
 
-private const val FORMAT_VERSION = 3
+private const val FORMAT_VERSION = 4
 
 /**
  * Backup format versions.
@@ -68,13 +72,19 @@ private const val FORMAT_VERSION = 3
  *   `customers` section and no `customerId` on sessions or sales. It still imports —
  *   the checksum is verified over the v2 field list, and the restored shop simply has
  *   no customers (every session and sale reads as a walk-in).
- * - v3 (current): adds the `customers` section and `customerId` on sessions and
+ * - v3: adds the `customers` section and `customerId` on sessions and
  *   sales. The checksum covers the customers section too, so a v3 file whose
- *   customers were tampered with is rejected like any other tampering.
+ *   customers were tampered with is rejected like any other tampering. v3 predates
+ *   suppliers: it has no supplier sections, and still imports — the restored shop
+ *   simply has no suppliers.
+ * - v4 (current): adds the `suppliers`, `supplier_purchases`,
+ *   `supplier_purchase_items` and `supplier_payments` sections. The checksum covers
+ *   them too, so a v4 file whose supplier records were tampered with is rejected
+ *   like any other tampering.
  * Any other version is rejected.
  */
 private fun isSupportedFormatVersion(version: Int): Boolean =
-    version == 1 || version == 2 || version == FORMAT_VERSION
+    version == 1 || version == 2 || version == 3 || version == FORMAT_VERSION
 
 private class BadBackup(val key: String) : Exception(key)
 
@@ -147,6 +157,10 @@ class BackupRepository(
         val settings: ShopSettings?,
         val stations: List<Station>,
         val customers: List<Customer>,
+        val suppliers: List<Supplier>,
+        val supplierPurchases: List<SupplierPurchase>,
+        val supplierPurchaseItems: List<SupplierPurchaseItem>,
+        val supplierPayments: List<SupplierPayment>,
         val sessions: List<Session>,
         val sessionPauses: List<SessionPause>,
         val sessionItems: List<SessionItem>,
@@ -172,6 +186,10 @@ class BackupRepository(
                 settings = dao.allSettings().firstOrNull(),
                 stations = dao.allStations(),
                 customers = dao.allCustomers(),
+                suppliers = dao.allSuppliers(),
+                supplierPurchases = dao.allSupplierPurchases(),
+                supplierPurchaseItems = dao.allSupplierPurchaseItems(),
+                supplierPayments = dao.allSupplierPayments(),
                 sessions = dao.allSessions(),
                 sessionPauses = dao.allSessionPauses(),
                 sessionItems = dao.allSessionItems(),
@@ -197,6 +215,10 @@ class BackupRepository(
             "settings" to { snapshot.settings?.let(::settingsJson) ?: JSONObject.NULL },
             "stations" to { jsonArray(snapshot.stations, ::stationJson) },
             "customers" to { jsonArray(snapshot.customers, ::customerJson) },
+            "suppliers" to { jsonArray(snapshot.suppliers, ::supplierJson) },
+            "supplier_purchases" to { jsonArray(snapshot.supplierPurchases, ::supplierPurchaseJson) },
+            "supplier_purchase_items" to { jsonArray(snapshot.supplierPurchaseItems, ::supplierPurchaseItemJson) },
+            "supplier_payments" to { jsonArray(snapshot.supplierPayments, ::supplierPaymentJson) },
             "sessions" to { jsonArray(snapshot.sessions, ::sessionJson) },
             "sessionPauses" to { jsonArray(snapshot.sessionPauses, ::pauseJson) },
             "sessionItems" to { jsonArray(snapshot.sessionItems, ::sessionItemJson) },
@@ -315,6 +337,10 @@ class BackupRepository(
                 dao.deleteSales()
                 dao.deleteSessions()
                 dao.deleteCustomers()
+                dao.deleteSupplierPayments()
+                dao.deleteSupplierPurchaseItems()
+                dao.deleteSupplierPurchases()
+                dao.deleteSuppliers()
                 dao.deleteExpenses()
                 dao.deleteDailyClosings()
                 dao.deleteAuditEvents()
@@ -328,6 +354,10 @@ class BackupRepository(
                 if (parsed.products.isNotEmpty()) dao.insertProducts(parsed.products)
                 if (parsed.operators.isNotEmpty()) dao.insertOperators(parsed.operators)
                 if (parsed.customers.isNotEmpty()) dao.insertCustomers(parsed.customers)
+                if (parsed.suppliers.isNotEmpty()) dao.insertSuppliers(parsed.suppliers)
+                if (parsed.supplierPurchases.isNotEmpty()) dao.insertSupplierPurchases(parsed.supplierPurchases)
+                if (parsed.supplierPurchaseItems.isNotEmpty()) dao.insertSupplierPurchaseItems(parsed.supplierPurchaseItems)
+                if (parsed.supplierPayments.isNotEmpty()) dao.insertSupplierPayments(parsed.supplierPayments)
                 if (parsed.sessions.isNotEmpty()) dao.insertSessions(parsed.sessions)
                 if (parsed.sessionPauses.isNotEmpty()) dao.insertSessionPauses(parsed.sessionPauses)
                 if (parsed.sessionItems.isNotEmpty()) dao.insertSessionItems(parsed.sessionItems)
@@ -364,6 +394,10 @@ class BackupRepository(
         val settings: ShopSettings?,
         val stations: List<Station>,
         val customers: List<Customer>,
+        val suppliers: List<Supplier>,
+        val supplierPurchases: List<SupplierPurchase>,
+        val supplierPurchaseItems: List<SupplierPurchaseItem>,
+        val supplierPayments: List<SupplierPayment>,
         val sessions: List<Session>,
         val sessionPauses: List<SessionPause>,
         val sessionItems: List<SessionItem>,
@@ -382,19 +416,42 @@ class BackupRepository(
         if (root.optString("app") != "gamedesk") throw BadBackup("app")
         val version = root.optInt("formatVersion", -1)
         if (!isSupportedFormatVersion(version)) throw BadBackup("formatVersion")
-        // v1 predates checksums: structurally validated, checksum step skipped. v2 and v3
-        // must carry a checksum that matches the document, or the file was tampered with.
-        // v2 is verified over its own field list (no customers section); v3 over the
-        // full list. A checksum computed over the wrong list would reject every old file.
-        if (version == 2 || version == FORMAT_VERSION) verifyChecksum(root, version)
+        // v1 predates checksums: structurally validated, checksum step skipped. v2, v3
+        // and v4 must carry a checksum that matches the document, or the file was
+        // tampered with. Each version is verified over its own field list (v2 has no
+        // customers section, v3 has no supplier sections); a checksum computed over
+        // the wrong list would reject every old file.
+        if (version >= 2) verifyChecksum(root, version)
 
         val parsed = Parsed(
             settings = if (root.isNull("settings")) null else settingsFrom(root.getJSONObject("settings")),
             stations = root.getJSONArray("stations").objects().map(::stationFrom),
             // v1 and v2 predate customers: their files have no customers section, and
             // any customers a hand-edited old file carries are ignored, not imported.
-            customers = if (version == FORMAT_VERSION) {
+            customers = if (version >= 3) {
                 root.getJSONArray("customers").objects().map(::customerFrom)
+            } else {
+                emptyList()
+            },
+            // v1–v3 predate suppliers: their files have no supplier sections, and any
+            // supplier rows a hand-edited old file carries are ignored, not imported.
+            suppliers = if (version == FORMAT_VERSION) {
+                root.getJSONArray("suppliers").objects().map(::supplierFrom)
+            } else {
+                emptyList()
+            },
+            supplierPurchases = if (version == FORMAT_VERSION) {
+                root.getJSONArray("supplier_purchases").objects().map(::supplierPurchaseFrom)
+            } else {
+                emptyList()
+            },
+            supplierPurchaseItems = if (version == FORMAT_VERSION) {
+                root.getJSONArray("supplier_purchase_items").objects().map(::supplierPurchaseItemFrom)
+            } else {
+                emptyList()
+            },
+            supplierPayments = if (version == FORMAT_VERSION) {
+                root.getJSONArray("supplier_payments").objects().map(::supplierPaymentFrom)
             } else {
                 emptyList()
             },
@@ -418,6 +475,8 @@ class BackupRepository(
     private fun validate(parsed: Parsed) {
         val stationIds = parsed.stations.map { it.id }.toSet()
         val customerIds = parsed.customers.map { it.id }.toSet()
+        val supplierIds = parsed.suppliers.map { it.id }.toSet()
+        val supplierPurchaseIds = parsed.supplierPurchases.map { it.id }.toSet()
         val sessionIds = parsed.sessions.map { it.id }.toSet()
         val productIds = parsed.products.map { it.id }.toSet()
         val saleIds = parsed.sales.map { it.id }.toSet()
@@ -429,6 +488,10 @@ class BackupRepository(
 
         if (stationIds.size != parsed.stations.size) throw BadBackup("stations.id")
         if (customerIds.size != parsed.customers.size) throw BadBackup("customers.id")
+        if (supplierIds.size != parsed.suppliers.size) throw BadBackup("suppliers.id")
+        if (supplierPurchaseIds.size != parsed.supplierPurchases.size) throw BadBackup("supplier_purchases.id")
+        checkUnique(parsed.supplierPurchaseItems, { it.id }, "supplier_purchase_items.id")
+        checkUnique(parsed.supplierPayments, { it.id }, "supplier_payments.id")
         if (sessionIds.size != parsed.sessions.size) throw BadBackup("sessions.id")
         if (productIds.size != parsed.products.size) throw BadBackup("products.id")
         if (saleIds.size != parsed.sales.size) throw BadBackup("sales.id")
@@ -473,6 +536,43 @@ class BackupRepository(
         parsed.customers.forEach {
             if (it.name.isBlank()) throw BadBackup("customers.name")
             if (it.points < 0) throw BadBackup("customers.points")
+        }
+        parsed.suppliers.forEach {
+            if (it.name.isBlank()) throw BadBackup("suppliers.name")
+        }
+        parsed.supplierPurchases.forEach {
+            if (it.totalAmount <= 0) throw BadBackup("supplier_purchases.totalAmount")
+            if (it.paidAmount < 0 || it.paidAmount > it.totalAmount) throw BadBackup("supplier_purchases.paidAmount")
+        }
+        parsed.supplierPurchaseItems.forEach {
+            if (it.quantity <= 0) throw BadBackup("supplier_purchase_items.quantity")
+            checkNonNegative(it.unitCost, "supplier_purchase_items.unitCost")
+            // The line total is quantity * unit cost, exactly — a tampered line is rejected.
+            val expected = try {
+                Math.multiplyExact(it.quantity.toLong(), it.unitCost)
+            } catch (e: ArithmeticException) {
+                throw BadBackup("supplier_purchase_items.lineTotal")
+            }
+            if (it.lineTotal != expected) throw BadBackup("supplier_purchase_items.lineTotal")
+        }
+        // The purchase total is the sum of its line totals — checked here, not trusted.
+        parsed.supplierPurchases.forEach { purchase ->
+            val linesTotal = try {
+                parsed.supplierPurchaseItems
+                    .filter { it.purchaseId == purchase.id }
+                    .fold(0L) { acc, item -> Math.addExact(acc, item.lineTotal) }
+            } catch (e: ArithmeticException) {
+                throw BadBackup("supplier_purchases.totalAmount")
+            }
+            if (linesTotal != purchase.totalAmount) throw BadBackup("supplier_purchases.totalAmount")
+        }
+        parsed.supplierPayments.forEach {
+            if (it.amount <= 0) throw BadBackup("supplier_payments.amount")
+            try {
+                enumValueOf<PaymentMethod>(it.paymentMethod)
+            } catch (bad: IllegalArgumentException) {
+                throw BadBackup("supplier_payments.paymentMethod")
+            }
         }
         parsed.sessionPauses.forEach {
             if ((it.resumedAtWall ?: Long.MAX_VALUE) < it.pausedAtWall) throw BadBackup("sessionPauses.resumedAtWall")
@@ -536,6 +636,24 @@ class BackupRepository(
                 if (customer !in customerIds) throw BadBackup("sessions.customerId")
             }
         }
+        parsed.supplierPurchases.forEach {
+            if (it.supplierId !in supplierIds) throw BadBackup("supplier_purchases.supplierId")
+        }
+        parsed.supplierPurchaseItems.forEach {
+            if (it.purchaseId !in supplierPurchaseIds) throw BadBackup("supplier_purchase_items.purchaseId")
+            it.productId?.let { product ->
+                if (product !in productIds) throw BadBackup("supplier_purchase_items.productId")
+            }
+        }
+        parsed.supplierPayments.forEach {
+            if (it.supplierId !in supplierIds) throw BadBackup("supplier_payments.supplierId")
+            it.purchaseId?.let { purchaseId ->
+                if (purchaseId !in supplierPurchaseIds) throw BadBackup("supplier_payments.purchaseId")
+                // A payment linked to a purchase must belong to that purchase's supplier.
+                val purchase = parsed.supplierPurchases.first { p -> p.id == purchaseId }
+                if (purchase.supplierId != it.supplierId) throw BadBackup("supplier_payments.purchaseId")
+            }
+        }
         parsed.sales.forEach {
             it.customerId?.let { customer ->
                 if (customer !in customerIds) throw BadBackup("sales.customerId")
@@ -589,7 +707,8 @@ class BackupRepository(
     /**
      * The document's fields in checksum order, read back from a parsed file. v2 files
      * were checksummed without a customers section, so their list is the old one;
-     * v3 files include customers (after stations, matching the export order).
+     * v3 files include customers (after stations, matching the export order) but no
+     * supplier sections; v4 files include all four supplier sections as well.
      */
     private fun documentFields(root: JSONObject, version: Int): List<Pair<String, Any?>> {
         val fields = mutableListOf(
@@ -599,7 +718,13 @@ class BackupRepository(
             "settings" to root.get("settings"),
             "stations" to root.get("stations"),
         )
-        if (version == FORMAT_VERSION) fields += "customers" to root.get("customers")
+        if (version >= 3) fields += "customers" to root.get("customers")
+        if (version == FORMAT_VERSION) {
+            fields += "suppliers" to root.get("suppliers")
+            fields += "supplier_purchases" to root.get("supplier_purchases")
+            fields += "supplier_purchase_items" to root.get("supplier_purchase_items")
+            fields += "supplier_payments" to root.get("supplier_payments")
+        }
         fields += listOf(
             "sessions" to root.get("sessions"),
             "sessionPauses" to root.get("sessionPauses"),
@@ -616,7 +741,7 @@ class BackupRepository(
         return fields
     }
 
-    /** Rejects a v2/v3 file whose checksum is missing, malformed, or does not match its content. */
+    /** Rejects a v2/v3/v4 file whose checksum is missing, malformed, or does not match its content. */
     private fun verifyChecksum(root: JSONObject, version: Int) {
         val expected = root.optString("checksum", "")
         if (!expected.matches(Regex("[0-9a-f]{64}"))) throw BadBackup("checksum")
@@ -742,6 +867,86 @@ class BackupRepository(
         points = o.reqInt("points"),
         active = o.reqBool("active"),
         createdAtWall = o.reqLong("createdAtWall"),
+    )
+
+    private fun supplierJson(s: Supplier) = JSONObject()
+        .put("id", s.id)
+        .put("name", s.name)
+        .put("phone", s.phone ?: JSONObject.NULL)
+        .put("address", s.address ?: JSONObject.NULL)
+        .put("notes", s.notes ?: JSONObject.NULL)
+        .put("isArchived", s.isArchived)
+        .put("createdAt", s.createdAt)
+        .put("updatedAt", s.updatedAt)
+
+    private fun supplierFrom(o: JSONObject) = Supplier(
+        id = o.reqLong("id"),
+        name = o.reqString("name"),
+        phone = o.optStringOrNull("phone"),
+        address = o.optStringOrNull("address"),
+        notes = o.optStringOrNull("notes"),
+        isArchived = o.reqBool("isArchived"),
+        createdAt = o.reqLong("createdAt"),
+        updatedAt = o.reqLong("updatedAt"),
+    )
+
+    private fun supplierPurchaseJson(p: SupplierPurchase) = JSONObject()
+        .put("id", p.id)
+        .put("supplierId", p.supplierId)
+        .put("totalAmount", p.totalAmount)
+        .put("paidAmount", p.paidAmount)
+        .put("purchaseDate", p.purchaseDate)
+        .put("notes", p.notes ?: JSONObject.NULL)
+        .put("createdAt", p.createdAt)
+
+    private fun supplierPurchaseFrom(o: JSONObject) = SupplierPurchase(
+        id = o.reqLong("id"),
+        supplierId = o.reqLong("supplierId"),
+        totalAmount = o.reqLong("totalAmount"),
+        paidAmount = o.reqLong("paidAmount"),
+        purchaseDate = o.reqLong("purchaseDate"),
+        notes = o.optStringOrNull("notes"),
+        createdAt = o.reqLong("createdAt"),
+    )
+
+    private fun supplierPurchaseItemJson(i: SupplierPurchaseItem) = JSONObject()
+        .put("id", i.id)
+        .put("purchaseId", i.purchaseId)
+        .put("productId", i.productId?.let { it } ?: JSONObject.NULL)
+        .put("productName", i.productName)
+        .put("quantity", i.quantity)
+        .put("unitCost", i.unitCost)
+        .put("lineTotal", i.lineTotal)
+
+    private fun supplierPurchaseItemFrom(o: JSONObject) = SupplierPurchaseItem(
+        id = o.reqLong("id"),
+        purchaseId = o.reqLong("purchaseId"),
+        productId = o.optLongOrNull("productId"),
+        productName = o.reqString("productName"),
+        quantity = o.reqInt("quantity"),
+        unitCost = o.reqLong("unitCost"),
+        lineTotal = o.reqLong("lineTotal"),
+    )
+
+    private fun supplierPaymentJson(p: SupplierPayment) = JSONObject()
+        .put("id", p.id)
+        .put("supplierId", p.supplierId)
+        .put("purchaseId", p.purchaseId?.let { it } ?: JSONObject.NULL)
+        .put("amount", p.amount)
+        .put("paymentMethod", p.paymentMethod)
+        .put("paymentDate", p.paymentDate)
+        .put("notes", p.notes ?: JSONObject.NULL)
+        .put("createdAt", p.createdAt)
+
+    private fun supplierPaymentFrom(o: JSONObject) = SupplierPayment(
+        id = o.reqLong("id"),
+        supplierId = o.reqLong("supplierId"),
+        purchaseId = o.optLongOrNull("purchaseId"),
+        amount = o.reqLong("amount"),
+        paymentMethod = o.reqString("paymentMethod"),
+        paymentDate = o.reqLong("paymentDate"),
+        notes = o.optStringOrNull("notes"),
+        createdAt = o.reqLong("createdAt"),
     )
 
     private fun sessionJson(s: Session) = JSONObject()

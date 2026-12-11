@@ -74,6 +74,15 @@
     <string name="audit_pin_changed">تغيير رمز الحماية</string>
     <string name="audit_backup_exported">تصدير نسخة احتياطية</string>
     <string name="audit_backup_restored">استعادة نسخة احتياطية</string>
+    <string name="audit_customer_added">إضافة زبون</string>
+    <string name="audit_customer_edited">تعديل زبون</string>
+    <string name="audit_customer_archived">أرشفة زبون</string>
+    <string name="audit_supplier_added">إضافة مورد</string>
+    <string name="audit_supplier_edited">تعديل مورد</string>
+    <string name="audit_supplier_archived">أرشفة مورد</string>
+    <string name="audit_supplier_deleted">حذف مورد</string>
+    <string name="audit_supplier_purchase_recorded">تسجيل مشتريات من مورد</string>
+    <string name="audit_supplier_payment_recorded">تسجيل دفعة لمورد</string>
     <!-- In-app update check -->
     <string name="settings_section_update">تحديث البرنامج</string>
     <string name="settings_version_current">الإصدار الحالي %1$s</string>

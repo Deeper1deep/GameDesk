@@ -41,6 +41,133 @@ data class Customer(
     val createdAtWall: Long,
 )
 
+/**
+ * A supplier the shop buys stock from. Archived suppliers are hidden from the
+ * list and pickers but keep all their purchase and payment history. A supplier
+ * with any purchase or payment history is never physically deleted (see
+ * [SupplierRepository.delete]); one with no history may be deleted.
+ */
+@Entity(tableName = "suppliers", indices = [Index("isArchived")])
+data class Supplier(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val phone: String? = null,
+    val address: String? = null,
+    val notes: String? = null,
+    /** Archived suppliers are hidden but keep all their history. */
+    val isArchived: Boolean = false,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+/**
+ * One purchase from a supplier: a historical financial record, never silently
+ * deleted. [totalAmount] is the sum of the item line totals, computed at creation,
+ * never typed in. [paidAmount] is the running total paid against the purchase —
+ * what was paid at creation (0..totalAmount) plus every later purchase-linked
+ * [SupplierPayment]; the rest stays as debt on the supplier until it reaches
+ * [totalAmount]. It must therefore never be added to the linked payments again
+ * when computing what is still owed.
+ */
+@Entity(
+    tableName = "supplier_purchases",
+    foreignKeys = [
+        ForeignKey(
+            entity = Supplier::class,
+            parentColumns = ["id"],
+            childColumns = ["supplierId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+    ],
+    indices = [Index("supplierId")],
+)
+data class SupplierPurchase(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val supplierId: Long,
+    /** Total in piastres: the sum of the item line totals. Always positive. */
+    val totalAmount: Long,
+    /** Paid against this purchase so far, in piastres: creation payment plus later linked payments. 0..[totalAmount]. */
+    val paidAmount: Long,
+    val purchaseDate: Long,
+    val notes: String? = null,
+    val createdAt: Long,
+)
+
+/**
+ * One line of a supplier purchase. The product name is a snapshot: renaming the
+ * product never rewrites history. [productId] is null only when the product no
+ * longer exists — products are never physically deleted (only deactivated), so in
+ * practice it is always set; the nullability keeps a hand-edited backup from
+ * breaking the history.
+ */
+@Entity(
+    tableName = "supplier_purchase_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = SupplierPurchase::class,
+            parentColumns = ["id"],
+            childColumns = ["purchaseId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+        ForeignKey(
+            entity = Product::class,
+            parentColumns = ["id"],
+            childColumns = ["productId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+    ],
+    indices = [Index("purchaseId")],
+)
+data class SupplierPurchaseItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val purchaseId: Long,
+    val productId: Long? = null,
+    /** Name as it was at purchase time. */
+    val productName: String,
+    val quantity: Int,
+    /** Cost per unit in piastres. Never negative. */
+    val unitCost: Long,
+    /** quantity * unitCost, overflow-checked at creation. */
+    val lineTotal: Long,
+)
+
+/**
+ * One payment to a supplier. [purchaseId] links the payment to a specific
+ * purchase; null means a general payment against the supplier's overall
+ * outstanding balance. Payments are never edited or deleted: they are history.
+ */
+@Entity(
+    tableName = "supplier_payments",
+    foreignKeys = [
+        ForeignKey(
+            entity = Supplier::class,
+            parentColumns = ["id"],
+            childColumns = ["supplierId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+        ForeignKey(
+            entity = SupplierPurchase::class,
+            parentColumns = ["id"],
+            childColumns = ["purchaseId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+    ],
+    indices = [Index("supplierId"), Index("purchaseId")],
+)
+data class SupplierPayment(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val supplierId: Long,
+    /** The purchase this payment is against, or null for a general payment. */
+    val purchaseId: Long? = null,
+    /** Amount in piastres. Always positive. */
+    val amount: Long,
+    /** A [PaymentMethod] enum name. */
+    val paymentMethod: String,
+    val paymentDate: Long,
+    val notes: String? = null,
+    val createdAt: Long,
+)
+
 /** The single settings row of this installation (id is always 1). All money is in minor units. */
 @Entity(tableName = "shop_settings")
 data class ShopSettings(

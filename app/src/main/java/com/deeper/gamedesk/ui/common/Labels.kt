@@ -52,6 +52,15 @@ fun String.auditLabel(): String = when (this) {
     AuditAction.PIN_CHANGED -> stringResource(R.string.audit_pin_changed)
     AuditAction.BACKUP_EXPORTED -> stringResource(R.string.audit_backup_exported)
     AuditAction.BACKUP_RESTORED -> stringResource(R.string.audit_backup_restored)
+    AuditAction.CUSTOMER_ADDED -> stringResource(R.string.audit_customer_added)
+    AuditAction.CUSTOMER_EDITED -> stringResource(R.string.audit_customer_edited)
+    AuditAction.CUSTOMER_ARCHIVED -> stringResource(R.string.audit_customer_archived)
+    AuditAction.SUPPLIER_ADDED -> stringResource(R.string.audit_supplier_added)
+    AuditAction.SUPPLIER_EDITED -> stringResource(R.string.audit_supplier_edited)
+    AuditAction.SUPPLIER_ARCHIVED -> stringResource(R.string.audit_supplier_archived)
+    AuditAction.SUPPLIER_DELETED -> stringResource(R.string.audit_supplier_deleted)
+    AuditAction.SUPPLIER_PURCHASE_RECORDED -> stringResource(R.string.audit_supplier_purchase_recorded)
+    AuditAction.SUPPLIER_PAYMENT_RECORDED -> stringResource(R.string.audit_supplier_payment_recorded)
     else -> this
 }
 

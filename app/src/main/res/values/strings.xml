@@ -7,6 +7,7 @@
     <string name="nav_stations">الأجهزة</string>
     <string name="nav_sales">المبيعات</string>
     <string name="nav_customers">الزبائن</string>
+    <string name="nav_suppliers">الموردون</string>
     <string name="nav_reports">التقارير</string>
     <string name="nav_settings">الإعدادات</string>
 

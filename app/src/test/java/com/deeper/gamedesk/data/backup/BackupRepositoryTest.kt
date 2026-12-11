@@ -23,6 +23,8 @@ import com.deeper.gamedesk.data.repo.Outcome
 import com.deeper.gamedesk.data.repo.PaymentRepository
 import com.deeper.gamedesk.data.repo.ProductDraft
 import com.deeper.gamedesk.data.repo.ProductRepository
+import com.deeper.gamedesk.data.repo.PurchaseDraft
+import com.deeper.gamedesk.data.repo.PurchaseLineInput
 import com.deeper.gamedesk.data.repo.ReportRepository
 import com.deeper.gamedesk.data.repo.SaleLine
 import com.deeper.gamedesk.data.repo.SalePaymentInput
@@ -31,13 +33,15 @@ import com.deeper.gamedesk.data.repo.SessionRepository
 import com.deeper.gamedesk.data.repo.SettingsRepository
 import com.deeper.gamedesk.data.repo.StationDraft
 import com.deeper.gamedesk.data.repo.StationRepository
+import com.deeper.gamedesk.data.repo.SupplierDraft
+import com.deeper.gamedesk.data.repo.SupplierPaymentDraft
+import com.deeper.gamedesk.data.repo.SupplierRepository
 import com.deeper.gamedesk.testutil.FakeTimeSource
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
-import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -62,6 +66,7 @@ class BackupRepositoryTest {
     private lateinit var sessions: SessionRepository
     private lateinit var payments: PaymentRepository
     private lateinit var products: ProductRepository
+    private lateinit var suppliers: SupplierRepository
     private lateinit var sales: SalesRepository
     private lateinit var expenses: ExpenseRepository
     private lateinit var reports: ReportRepository
@@ -81,6 +86,7 @@ class BackupRepositoryTest {
         sessions = SessionRepository(db, time, audit)
         payments = PaymentRepository(db, time, audit)
         products = ProductRepository(db, audit)
+        suppliers = SupplierRepository(db, time, audit)
         sales = SalesRepository(db, time, audit)
         expenses = ExpenseRepository(db, time, audit)
         reports = ReportRepository(db)
@@ -201,7 +207,7 @@ class BackupRepositoryTest {
         seedShop()
         val root = JSONObject(exportText())
         assertEquals("gamedesk", root.getString("app"))
-        assertEquals(3, root.getInt("formatVersion"))
+        assertEquals(4, root.getInt("formatVersion"))
         assertTrue(root.getJSONArray("stations").length() == 1)
         // v3 carries a SHA-256 checksum over the canonical document.
         assertTrue(root.getString("checksum").matches(Regex("[0-9a-f]{64}")))
@@ -303,6 +309,108 @@ class BackupRepositoryTest {
         assertTrue(db.backupDao().allCustomers().isEmpty())
         assertNull(db.backupDao().allSessions().single().customerId)
         assertNull(db.backupDao().allSales().single().customerId)
+    }
+
+    @Test
+    fun suppliersRoundTripKeepsSuppliersPurchasesAndPayments() = runBlocking {
+        val supplierId = suppliers.add(SupplierDraft("المورد الأول", "0100", "القاهرة", "ملاحظة")).value()
+        val pepsi = products.add(ProductDraft("بيبسي", "مشروبات", 1_000L, null, 20, 0, true)).value()
+        val purchaseId = suppliers.createPurchase(
+            PurchaseDraft(
+                supplierId,
+                listOf(PurchaseLineInput(pepsi, 3, 2_000)),
+                paidMinor = 1_500,
+                paidMethod = PaymentMethod.CASH,
+                notes = "فاتورة ١",
+            ),
+        ).value()
+        suppliers.recordPayment(
+            SupplierPaymentDraft(supplierId, null, 1_000, PaymentMethod.WALLET, null),
+        ).value()
+
+        val json = exportText()
+        val root = JSONObject(json)
+        assertEquals(4, root.getInt("formatVersion"))
+        assertEquals(1, root.getJSONArray("suppliers").length())
+        assertEquals(1, root.getJSONArray("supplier_purchases").length())
+        assertEquals(1, root.getJSONArray("supplier_purchase_items").length())
+        assertEquals(2, root.getJSONArray("supplier_payments").length())
+        backup.importJson(json).value()
+
+        val restoredSupplier = db.backupDao().allSuppliers().single()
+        assertEquals(supplierId, restoredSupplier.id)
+        assertEquals("المورد الأول", restoredSupplier.name)
+        assertEquals("0100", restoredSupplier.phone)
+        assertEquals("القاهرة", restoredSupplier.address)
+        assertEquals("ملاحظة", restoredSupplier.notes)
+        assertEquals(false, restoredSupplier.isArchived)
+
+        val restoredPurchase = db.backupDao().allSupplierPurchases().single()
+        assertEquals(purchaseId, restoredPurchase.id)
+        assertEquals(supplierId, restoredPurchase.supplierId)
+        assertEquals(6_000L, restoredPurchase.totalAmount)
+        assertEquals(1_500L, restoredPurchase.paidAmount)
+        assertEquals("فاتورة ١", restoredPurchase.notes)
+
+        val item = db.backupDao().allSupplierPurchaseItems().single()
+        assertEquals(purchaseId, item.purchaseId)
+        assertEquals(pepsi, item.productId)
+        assertEquals("بيبسي", item.productName)
+        assertEquals(3, item.quantity)
+        assertEquals(2_000L, item.unitCost)
+        assertEquals(6_000L, item.lineTotal)
+
+        val payments = db.backupDao().allSupplierPayments().sortedBy { it.id }
+        assertEquals(2, payments.size)
+        assertEquals(purchaseId, payments[0].purchaseId)
+        assertEquals(1_500L, payments[0].amount)
+        assertEquals("CASH", payments[0].paymentMethod)
+        assertNull(payments[1].purchaseId)
+        assertEquals(1_000L, payments[1].amount)
+        assertEquals("WALLET", payments[1].paymentMethod)
+
+        assertEquals(3_500L, suppliers.balance(supplierId))
+    }
+
+    @Test
+    fun v3BackupWithoutSuppliersStillImports() = runBlocking {
+        val supplierId = suppliers.add(SupplierDraft("المورد الأول", null, null, null)).value()
+        val pepsi = products.add(ProductDraft("بيبسي", "مشروبات", 1_000L, null, 20, 0, true)).value()
+        suppliers.createPurchase(
+            PurchaseDraft(
+                supplierId,
+                listOf(PurchaseLineInput(pepsi, 1, 1_000)),
+                paidMinor = 0,
+                paidMethod = null,
+                notes = null,
+            ),
+        ).value()
+
+        // A genuine v3 file: no supplier sections, and a checksum over the v3 field
+        // list — computed by production's own computeChecksum, so the forged file
+        // hashes exactly like a real v3 export. The field list is the v3 format
+        // contract (v2 fields plus customers, no supplier sections).
+        val root = JSONObject(exportText())
+        root.remove("suppliers")
+        root.remove("supplier_purchases")
+        root.remove("supplier_purchase_items")
+        root.remove("supplier_payments")
+        root.put("formatVersion", 3)
+        root.remove("checksum")
+        val v3Fields = listOf(
+            "app", "formatVersion", "exportedAtWall", "settings", "stations", "customers",
+            "sessions", "sessionPauses", "sessionItems", "products", "sales",
+            "saleItems", "payments", "expenses", "dailyClosings", "operators", "auditEvents",
+        )
+        root.put("checksum", backup.computeChecksum(v3Fields.map { it to root.get(it) }.asSequence()))
+
+        backup.importJson(root.toString()).value()
+        // v3 predates suppliers: nothing was imported, and the tables stay empty
+        // even though the shop had a supplier before the import.
+        assertTrue(db.backupDao().allSuppliers().isEmpty())
+        assertTrue(db.backupDao().allSupplierPurchases().isEmpty())
+        assertTrue(db.backupDao().allSupplierPurchaseItems().isEmpty())
+        assertTrue(db.backupDao().allSupplierPayments().isEmpty())
     }
 
     @Test
