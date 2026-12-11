@@ -70,7 +70,7 @@ class PermissionOverrideTest {
     }
 
     @Test
-    fun overrideRemovesWhatTheRoleGrants() = runBlocking {
+    fun overrideRemovesWhatTheRoleGrants(): Unit = runBlocking {
         h.activateAndSignInOwner()
         val productId = seedProduct()
         val saleId = sales.sell(listOf(SaleLine(productId, 1)), null).value().saleId

@@ -79,7 +79,7 @@ class ProtectedOperationTest {
     }
 
     @Test
-    fun cashierIsRefusedEveryProtectedOperation() = runBlocking {
+    fun cashierIsRefusedEveryProtectedOperation(): Unit = runBlocking {
         h.activateAndSignInOwner()
         val (stationId, productId) = seedStationAndProduct()
         val saleId = sales.sell(listOf(SaleLine(productId, 1)), null).value().saleId
@@ -144,7 +144,7 @@ class ProtectedOperationTest {
     }
 
     @Test
-    fun cashierRunsSessionsAndSalesWithoutDiscount() = runBlocking {
+    fun cashierRunsSessionsAndSalesWithoutDiscount(): Unit = runBlocking {
         h.activateAndSignInOwner()
         val (stationId, productId) = seedStationAndProduct()
         h.createStaff("كاشير", StaffHarness.CASHIER_PHONE, StaffHarness.CASHIER_ROLE)
@@ -192,7 +192,7 @@ class ProtectedOperationTest {
     }
 
     @Test
-    fun ownerCanDoEverything() = runBlocking {
+    fun ownerCanDoEverything(): Unit = runBlocking {
         h.activateAndSignInOwner()
         val (_, productId) = seedStationAndProduct()
         expenses.add(ExpenseDraft(ExpenseCategory.RENT, 5_000, null)).value()
@@ -203,7 +203,7 @@ class ProtectedOperationTest {
     }
 
     @Test
-    fun legacyModeAllowsEverythingAsBefore() = runBlocking {
+    fun legacyModeAllowsEverythingAsBefore(): Unit = runBlocking {
         val (_, productId) = seedStationAndProduct()
         expenses.add(ExpenseDraft(ExpenseCategory.RENT, 5_000, null)).value()
         reports.report(0, Long.MAX_VALUE).value()
