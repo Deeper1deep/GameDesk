@@ -18,6 +18,7 @@ import com.deeper.gamedesk.data.repo.SalesRepository
 import com.deeper.gamedesk.data.repo.SessionRepository
 import com.deeper.gamedesk.data.repo.SettingsRepository
 import com.deeper.gamedesk.data.repo.StationRepository
+import com.deeper.gamedesk.data.repo.SupplierRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,7 @@ class AppContainer(context: Context) {
     val settings = SettingsRepository(database, audit)
     val stations = StationRepository(database, time, audit)
     val customers = CustomerRepository(database, time, audit)
+    val suppliers = SupplierRepository(database, time, audit)
     val sessions = SessionRepository(database, time, audit)
     val payments = PaymentRepository(database, time, audit)
     val products = ProductRepository(database, audit)

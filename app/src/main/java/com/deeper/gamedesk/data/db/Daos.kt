@@ -42,6 +42,134 @@ interface CustomerDao {
     suspend fun addPoints(id: Long, delta: Int): Int
 }
 
+/**
+ * One query for both sides of a supplier's balance, so the balance can never be
+ * computed two different ways. [balance][SupplierRepository.balance] is
+ * [totalPurchases] minus [totalPayments]; both are zero when there is no history.
+ */
+data class SupplierTotals(val totalPurchases: Long, val totalPayments: Long)
+
+/** One supplier row with its outstanding balance, for the list screen. */
+data class SupplierRow(
+    @androidx.room.Embedded val supplier: Supplier,
+    val balance: Long,
+)
+
+@Dao
+interface SupplierDao {
+    @Insert
+    suspend fun insert(supplier: Supplier): Long
+
+    @Update
+    suspend fun update(supplier: Supplier)
+
+    /** Physical delete, used only when the supplier has no purchase or payment history. */
+    @Query("DELETE FROM suppliers WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("SELECT * FROM suppliers WHERE id = :id")
+    suspend fun get(id: Long): Supplier?
+
+    @Query("SELECT * FROM suppliers WHERE id = :id")
+    fun observeById(id: Long): Flow<Supplier?>
+
+    /** Active suppliers, for the list and pickers. */
+    @Query("SELECT * FROM suppliers WHERE isArchived = 0 ORDER BY name")
+    fun observeActive(): Flow<List<Supplier>>
+
+    /** Archived suppliers, for the archived list. Their history stays reachable. */
+    @Query("SELECT * FROM suppliers WHERE isArchived = 1 ORDER BY name")
+    fun observeArchived(): Flow<List<Supplier>>
+
+    /**
+     * Suppliers whose name or phone contains [query], in one archive state. `instr`
+     * is a plain substring match, so a query containing `%` or `_` cannot widen the
+     * search. An empty query matches every supplier in that state.
+     */
+    @Query(
+        "SELECT * FROM suppliers WHERE isArchived = :archived AND " +
+            "(instr(name, :query) > 0 OR instr(phone, :query) > 0) ORDER BY name",
+    )
+    fun search(query: String, archived: Boolean): Flow<List<Supplier>>
+
+    /**
+     * The same search with each supplier's outstanding balance attached, in one
+     * query: total purchases minus total payments. The list screen reads this so
+     * it never issues one balance query per row.
+     */
+    @Query(
+        "SELECT s.*, (SELECT COALESCE(SUM(totalAmount), 0) FROM supplier_purchases WHERE supplierId = s.id) - " +
+            "(SELECT COALESCE(SUM(amount), 0) FROM supplier_payments WHERE supplierId = s.id) AS balance " +
+            "FROM suppliers s WHERE s.isArchived = :archived AND " +
+            "(instr(s.name, :query) > 0 OR instr(s.phone, :query) > 0) ORDER BY s.name",
+    )
+    fun searchWithBalance(query: String, archived: Boolean): Flow<List<SupplierRow>>
+
+    /** Both sides of the balance in one query; see [SupplierTotals]. */
+    @Query(
+        "SELECT (SELECT COALESCE(SUM(totalAmount), 0) FROM supplier_purchases WHERE supplierId = :supplierId) AS totalPurchases, " +
+            "(SELECT COALESCE(SUM(amount), 0) FROM supplier_payments WHERE supplierId = :supplierId) AS totalPayments",
+    )
+    suspend fun totals(supplierId: Long): SupplierTotals
+
+    /** Both sides of the balance, observed, for the details screen. */
+    @Query(
+        "SELECT (SELECT COALESCE(SUM(totalAmount), 0) FROM supplier_purchases WHERE supplierId = :supplierId) AS totalPurchases, " +
+            "(SELECT COALESCE(SUM(amount), 0) FROM supplier_payments WHERE supplierId = :supplierId) AS totalPayments",
+    )
+    fun observeTotals(supplierId: Long): Flow<SupplierTotals>
+}
+
+@Dao
+interface SupplierPurchaseDao {
+    @Insert
+    suspend fun insert(purchase: SupplierPurchase): Long
+
+    /** Updates a purchase — used to keep [SupplierPurchase.paidAmount] in step with linked payments. */
+    @Update
+    suspend fun update(purchase: SupplierPurchase)
+
+    @Insert
+    suspend fun insertItems(items: List<SupplierPurchaseItem>)
+
+    @Query("SELECT * FROM supplier_purchases WHERE id = :id")
+    suspend fun get(id: Long): SupplierPurchase?
+
+    /** Item count per purchase, for the details screen's history rows. */
+    @androidx.room.MapInfo(keyColumn = "purchaseId", valueColumn = "count")
+    @Query("SELECT purchaseId, COUNT(*) AS count FROM supplier_purchase_items GROUP BY purchaseId")
+    fun itemCounts(): Flow<Map<Long, Int>>
+
+    @Query("SELECT * FROM supplier_purchase_items WHERE purchaseId = :purchaseId ORDER BY id")
+    suspend fun itemsOf(purchaseId: Long): List<SupplierPurchaseItem>
+
+    /** Newest purchase first, for the supplier's history. */
+    @Query("SELECT * FROM supplier_purchases WHERE supplierId = :supplierId ORDER BY purchaseDate DESC, id DESC")
+    fun observeForSupplier(supplierId: Long): Flow<List<SupplierPurchase>>
+
+    @Query("SELECT COUNT(*) FROM supplier_purchases WHERE supplierId = :supplierId")
+    suspend fun countForSupplier(supplierId: Long): Int
+}
+
+@Dao
+interface SupplierPaymentDao {
+    @Insert
+    suspend fun insert(payment: SupplierPayment): Long
+
+    @Query("SELECT * FROM supplier_payments WHERE id = :id")
+    suspend fun get(id: Long): SupplierPayment?
+
+    /** Newest payment first, for the supplier's history. */
+    @Query("SELECT * FROM supplier_payments WHERE supplierId = :supplierId ORDER BY paymentDate DESC, id DESC")
+    fun observeForSupplier(supplierId: Long): Flow<List<SupplierPayment>>
+
+    @Query("SELECT * FROM supplier_payments WHERE purchaseId = :purchaseId ORDER BY paymentDate DESC, id DESC")
+    suspend fun paymentsForPurchase(purchaseId: Long): List<SupplierPayment>
+
+    @Query("SELECT COUNT(*) FROM supplier_payments WHERE supplierId = :supplierId")
+    suspend fun countForSupplier(supplierId: Long): Int
+}
+
 @Dao
 interface SettingsDao {
     @Query("SELECT * FROM shop_settings WHERE id = 1")

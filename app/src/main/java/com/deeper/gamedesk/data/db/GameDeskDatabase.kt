@@ -33,6 +33,42 @@ val MIGRATION_6_7: Migration = object : Migration(6, 7) {
     }
 }
 
+/**
+ * v8: supplier management and purchase tracking.
+ *
+ * - New `suppliers` table: id, name, phone, address, notes, isArchived, createdAt, updatedAt.
+ * - New `supplier_purchases` table: id, supplierId (FK RESTRICT), totalAmount, paidAmount,
+ *   purchaseDate, notes, createdAt.
+ * - New `supplier_purchase_items` table: id, purchaseId (FK CASCADE), productId (nullable,
+ *   FK RESTRICT), productName snapshot, quantity, unitCost, lineTotal.
+ * - New `supplier_payments` table: id, supplierId (FK RESTRICT), purchaseId (nullable,
+ *   FK RESTRICT), amount, paymentMethod (a PaymentMethod enum name), paymentDate, notes,
+ *   createdAt.
+ * - Real foreign keys are safe here: these are NEW tables created by the migration, not
+ *   ALTERs on existing tables, so no rebuild is needed.
+ */
+val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `suppliers` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `phone` TEXT, `address` TEXT, `notes` TEXT, `isArchived` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL)",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_suppliers_isArchived` ON `suppliers` (`isArchived`)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `supplier_purchases` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `supplierId` INTEGER NOT NULL, `totalAmount` INTEGER NOT NULL, `paidAmount` INTEGER NOT NULL, `purchaseDate` INTEGER NOT NULL, `notes` TEXT, `createdAt` INTEGER NOT NULL, FOREIGN KEY(`supplierId`) REFERENCES `suppliers`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_supplier_purchases_supplierId` ON `supplier_purchases` (`supplierId`)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `supplier_purchase_items` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `purchaseId` INTEGER NOT NULL, `productId` INTEGER, `productName` TEXT NOT NULL, `quantity` INTEGER NOT NULL, `unitCost` INTEGER NOT NULL, `lineTotal` INTEGER NOT NULL, FOREIGN KEY(`purchaseId`) REFERENCES `supplier_purchases`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`productId`) REFERENCES `products`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_supplier_purchase_items_purchaseId` ON `supplier_purchase_items` (`purchaseId`)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `supplier_payments` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `supplierId` INTEGER NOT NULL, `purchaseId` INTEGER, `amount` INTEGER NOT NULL, `paymentMethod` TEXT NOT NULL, `paymentDate` INTEGER NOT NULL, `notes` TEXT, `createdAt` INTEGER NOT NULL, FOREIGN KEY(`supplierId`) REFERENCES `suppliers`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT , FOREIGN KEY(`purchaseId`) REFERENCES `supplier_purchases`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_supplier_payments_supplierId` ON `supplier_payments` (`supplierId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_supplier_payments_purchaseId` ON `supplier_payments` (`purchaseId`)")
+    }
+}
+
 /** v2: sessions can have a planned duration (countdown) and an automatic stop. */
 val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -157,6 +193,10 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
         ShopSettings::class,
         Station::class,
         Customer::class,
+        Supplier::class,
+        SupplierPurchase::class,
+        SupplierPurchaseItem::class,
+        SupplierPayment::class,
         Session::class,
         SessionPause::class,
         Product::class,
@@ -169,13 +209,16 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
         Operator::class,
         AuditEvent::class,
     ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 abstract class GameDeskDatabase : RoomDatabase() {
     abstract fun settingsDao(): SettingsDao
     abstract fun stationDao(): StationDao
     abstract fun customerDao(): CustomerDao
+    abstract fun supplierDao(): SupplierDao
+    abstract fun supplierPurchaseDao(): SupplierPurchaseDao
+    abstract fun supplierPaymentDao(): SupplierPaymentDao
     abstract fun sessionDao(): SessionDao
     abstract fun sessionItemDao(): SessionItemDao
     abstract fun paymentDao(): PaymentDao
@@ -193,7 +236,7 @@ abstract class GameDeskDatabase : RoomDatabase() {
         // No destructive fallback: a schema change must ship with a real migration.
         fun create(context: Context): GameDeskDatabase =
             Room.databaseBuilder(context.applicationContext, GameDeskDatabase::class.java, FILE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                 .build()
     }
 }

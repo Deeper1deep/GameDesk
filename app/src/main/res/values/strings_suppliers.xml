@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Suppliers and purchases -->
+    <string name="suppliers_empty">لا يوجد موردون حتى الآن</string>
+    <string name="suppliers_search_hint">ابحث عن مورد بالاسم أو رقم الهاتف</string>
+    <string name="action_add_supplier">إضافة مورد</string>
+    <string name="action_show_archived_suppliers">الموردون المؤرشفون</string>
+    <string name="action_show_active_suppliers">الموردون النشطون</string>
+    <string name="label_supplier_balance">الرصيد: %1$s</string>
+    <string name="label_supplier_archived">مورد مؤرشف</string>
+    <string name="action_delete">حذف</string>
+
+    <!-- Supplier details -->
+    <string name="supplier_details_title">تفاصيل المورد</string>
+    <string name="label_supplier_outstanding">الرصيد المستحق</string>
+    <string name="label_supplier_total_purchases">إجمالي المشتريات</string>
+    <string name="label_supplier_total_payments">إجمالي المدفوعات</string>
+    <string name="label_supplier_purchase_history">سجل المشتريات</string>
+    <string name="label_supplier_payment_history">سجل المدفوعات</string>
+    <string name="action_edit_supplier">تعديل المورد</string>
+    <string name="action_record_purchase">تسجيل مشتريات</string>
+    <string name="action_record_supplier_payment">تسجيل دفعة</string>
+    <string name="action_archive_supplier">أرشفة المورد</string>
+    <string name="suppliers_no_purchases">لا توجد مشتريات بعد</string>
+    <string name="suppliers_no_payments">لا توجد مدفوعات بعد</string>
+    <string name="label_purchase_items_count">عدد الأصناف: %1$d</string>
+    <string name="label_purchase_paid">المدفوع: %1$s</string>
+    <string name="label_purchase_remaining">المتبقي: %1$s</string>
+    <string name="label_payment_linked_purchase">مرتبطة بمشتريات بتاريخ %1$s</string>
+    <string name="label_payment_general">دفعة عامة</string>
+    <string name="supplier_not_found">المورد غير موجود</string>
+
+    <!-- Add / edit supplier dialog -->
+    <string name="dialog_supplier_add">إضافة مورد جديد</string>
+    <string name="dialog_supplier_edit">تعديل بيانات المورد</string>
+    <string name="field_supplier_name">اسم المورد</string>
+    <string name="field_supplier_phone">رقم الهاتف</string>
+    <string name="field_supplier_address">العنوان</string>
+    <string name="field_supplier_notes">ملاحظات</string>
+    <string name="action_save_changes">حفظ التعديلات</string>
+
+    <!-- Archive supplier dialog -->
+    <string name="dialog_supplier_archive">أرشفة المورد</string>
+    <string name="dialog_supplier_archive_message">هل أنت متأكد من أرشفة هذا المورد؟ ستظل سجلات المشتريات والمدفوعات محفوظة.</string>
+    <string name="action_archive">أرشفة</string>
+
+    <!-- Purchase entry -->
+    <string name="purchase_entry_title">تسجيل مشتريات جديدة</string>
+    <string name="field_supplier">المورد</string>
+    <string name="field_purchase_date">تاريخ الشراء</string>
+    <string name="action_add_purchase_product">إضافة منتج</string>
+    <string name="field_choose_product">اختر المنتج</string>
+    <string name="field_quantity">الكمية</string>
+    <string name="field_unit_cost">سعر الوحدة</string>
+    <string name="label_total">الإجمالي</string>
+    <string name="label_line_total">الإجمالي: %1$s</string>
+    <string name="field_notes">ملاحظات</string>
+    <string name="field_paid_now">المدفوع الآن</string>
+    <string name="label_remaining">المتبقي</string>
+    <string name="action_save_purchase">حفظ المشتريات</string>
+    <string name="err_purchase_no_items">يرجى إضافة منتج واحد على الأقل</string>
+    <string name="err_purchase_quantity">الكمية يجب أن تكون أكبر من صفر</string>
+    <string name="err_purchase_bad_price">السعر غير صالح</string>
+    <string name="err_purchase_paid_exceeds_total">المبلغ المدفوع لا يمكن أن يتجاوز إجمالي المشتريات</string>
+    <string name="msg_purchase_saved">تم تسجيل المشتريات بنجاح</string>
+    <string name="label_purchase_item_line">%1$s × %2$d — %3$s</string>
+
+    <!-- Purchase item entry dialog -->
+    <string name="dialog_purchase_item_add">إضافة منتج للمشتريات</string>
+    <string name="action_add">إضافة</string>
+    <string name="product_pick_empty">لا يوجد منتج بهذا الاسم</string>
+    <string name="product_pick_search_hint">ابحث بالاسم</string>
+
+    <!-- Supplier payment -->
+    <string name="supplier_payment_title">تسجيل دفعة للمورد</string>
+    <string name="label_outstanding_amount">المبلغ المستحق</string>
+    <string name="field_payment_amount">مبلغ الدفعة</string>
+    <string name="field_payment_method">طريقة الدفع</string>
+    <string name="field_date">التاريخ</string>
+    <string name="label_payment_linked">الدفعة مرتبطة بمشتريات محددة</string>
+    <string name="label_payment_general">دفعة عامة للمورد</string>
+    <string name="action_save_supplier_payment">حفظ الدفعة</string>
+    <string name="err_payment_amount">المبلغ يجب أن يكون أكبر من صفر</string>
+    <string name="err_payment_exceeds_balance">المبلغ يتجاوز الرصيد المستحق</string>
+    <string name="err_payment_no_method">اختر طريقة الدفع</string>
+    <string name="err_payment_no_balance">لا يوجد رصيد مستحق على المورد</string>
+    <string name="msg_supplier_payment_saved">تم تسجيل الدفعة بنجاح</string>
+
+    <!-- Payment confirmation dialog -->
+    <string name="dialog_payment_confirm">تأكيد تسجيل الدفعة</string>
+    <string name="dialog_payment_confirm_message">تأكيد تسجيل دفعة بقيمة %1$s للمورد %2$s؟</string>
+    <string name="action_confirm">تأكيد</string>
+    <string name="action_back">رجوع</string>
+</resources>

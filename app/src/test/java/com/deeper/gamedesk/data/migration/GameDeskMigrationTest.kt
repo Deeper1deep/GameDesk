@@ -14,6 +14,7 @@ import com.deeper.gamedesk.data.db.MIGRATION_3_4
 import com.deeper.gamedesk.data.db.MIGRATION_4_5
 import com.deeper.gamedesk.data.db.MIGRATION_5_6
 import com.deeper.gamedesk.data.db.MIGRATION_6_7
+import com.deeper.gamedesk.data.db.MIGRATION_7_8
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -28,7 +29,7 @@ import org.robolectric.RobolectricTestRunner
  * Room migration tests, one per supported upgrade path, on real SQLite.
  *
  * The schemas these tests migrate *from* live in `app/schemas/` — the Room
- * export directory, committed with 1.json–7.json. They reach the tests through
+ * export directory, committed with 1.json–8.json. They reach the tests through
  * the debug source set: `app/build.gradle.kts` merges `app/schemas/` into the
  * debug assets, so `MigrationTestHelper` finds them at
  * `<dbClass>/<version>.json` with no "schemas/" prefix. They must NOT live in
@@ -45,7 +46,10 @@ import org.robolectric.RobolectricTestRunner
  * schema's hash is ever stored in room_master_table and checked on reopen. 7.json
  * carries the true v7 hash (2907878188790cc169eb82e3bc8efac9, from the first Room
  * build of the v7 entities — the value the temporary IdentityHashProbeTest printed
- * before it was deleted). The fixtures must still match the real old schemas, which is what these
+ * before it was deleted). 8.json still carries the v7 hash as a placeholder for the
+ * same reason: its true hash comes from the first Room build of the v8 entities
+ * (see IdentityHashProbeTest), and the v7→v8 and chained tests fail identity
+ * verification until 8.json carries it. The fixtures must still match the real old schemas, which is what these
  * tests verify.
  *
  * Every test owns its database file (created, migrated, asserted, deleted); no wall
@@ -206,23 +210,27 @@ class GameDeskMigrationTest {
         }
     }
 
-    // ---- M-5: v1 -> v7, the full chain --------------------------------------------
+    // ---- M-5: v1 -> v8, the full chain --------------------------------------------
 
     @Test
-    fun v1ToV7_chainedMigrationKeepsEveryRow() {
+    fun v1ToV8_chainedMigrationKeepsEveryRow() {
         val db = helper.createDatabase(DB_NAME, 1)
         seedV1Everywhere(db)
         db.close()
 
         helper.runMigrationsAndValidate(
-            DB_NAME, 7, true,
-            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
+            DB_NAME, 8, true,
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
         ).use { migrated ->
             // M-6/M-7 invariants: row counts unchanged by the chain (the v3->v4 repair rewrites
             // values, never rows), and the repair ran: 700 handed on a 500 bill becomes 500.
             assertEquals(1L, migrated.count("shop_settings"))
             assertEquals(1L, migrated.count("stations"))
             assertEquals(0L, migrated.count("customers"))
+            assertEquals(0L, migrated.count("suppliers"))
+            assertEquals(0L, migrated.count("supplier_purchases"))
+            assertEquals(0L, migrated.count("supplier_purchase_items"))
+            assertEquals(0L, migrated.count("supplier_payments"))
             assertEquals(1L, migrated.count("sessions"))
             assertEquals(1L, migrated.count("session_pauses"))
             assertEquals(1L, migrated.count("products"))
@@ -398,6 +406,132 @@ class GameDeskMigrationTest {
         }
     }
 
+    // ---- v7 -> v8 -----------------------------------------------------------------
+
+    @Test
+    fun v7ToV8_supplierTablesAndForeignKeys() {
+        val db = helper.createDatabase(DB_NAME, 7)
+        seedStation(db)
+        db.execSQL(
+            "INSERT INTO products (id, name, category, priceMinor, costMinor, stockQty, lowStockThreshold, trackStock, active) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(1, "pepsi", "drinks", 1000, null, 10, 0, 1, 1),
+        )
+        db.execSQL(
+            "INSERT INTO sales (id, createdAtWall, customerName, status, discountMinor, totalMinor, note, voidedAtWall, idempotencyKey) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(1, T, null, "COMPLETED", 0, 2000, null, null, null),
+        )
+        db.close()
+
+        helper.runMigrationsAndValidate(DB_NAME, 8, true, MIGRATION_7_8).use { migrated ->
+            // The supplier tables are new and empty; the pre-v8 rows survived.
+            assertEquals(0L, migrated.count("suppliers"))
+            assertEquals(0L, migrated.count("supplier_purchases"))
+            assertEquals(0L, migrated.count("supplier_purchase_items"))
+            assertEquals(0L, migrated.count("supplier_payments"))
+            assertEquals(1L, migrated.count("products"))
+            assertEquals(1L, migrated.count("sales"))
+            // The new indices exist.
+            for (index in listOf(
+                "index_suppliers_isArchived",
+                "index_supplier_purchases_supplierId",
+                "index_supplier_purchase_items_purchaseId",
+                "index_supplier_payments_supplierId",
+                "index_supplier_payments_purchaseId",
+            )) {
+                assertTrue(
+                    migrated.stringValue(
+                        "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = '$index'",
+                    ) != null,
+                )
+            }
+            // The foreign keys are declared as the entities say: RESTRICT everywhere
+            // except purchase items, which cascade off their purchase.
+            assertEquals(
+                "suppliers|RESTRICT",
+                migrated.foreignKey("supplier_purchases", "supplierId"),
+            )
+            assertEquals(
+                "supplier_purchases|CASCADE",
+                migrated.foreignKey("supplier_purchase_items", "purchaseId"),
+            )
+            assertEquals(
+                "products|RESTRICT",
+                migrated.foreignKey("supplier_purchase_items", "productId"),
+            )
+            assertEquals(
+                "suppliers|RESTRICT",
+                migrated.foreignKey("supplier_payments", "supplierId"),
+            )
+            assertEquals(
+                "supplier_purchases|RESTRICT",
+                migrated.foreignKey("supplier_payments", "purchaseId"),
+            )
+            // productId and purchaseId are nullable, as the entities declare.
+            assertEquals(0, migrated.columnInfo("supplier_purchase_items", "productId").second)
+            assertEquals(0, migrated.columnInfo("supplier_payments", "purchaseId").second)
+
+            // Supplier records can be inserted, and the foreign keys are enforced:
+            // a purchase for a supplier that does not exist is rejected.
+            migrated.execSQL("PRAGMA foreign_keys=ON")
+            assertThrows(SQLiteConstraintException::class.java) {
+                migrated.execSQL(
+                    "INSERT INTO supplier_purchases (id, supplierId, totalAmount, paidAmount, purchaseDate, notes, createdAt) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>(1, 999, 10000, 0, T, null, T),
+                )
+            }
+            migrated.execSQL(
+                "INSERT INTO suppliers (id, name, phone, address, notes, isArchived, createdAt, updatedAt) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                arrayOf<Any?>(1, "المورد الأول", "0100", "القاهرة", null, 0, T, T),
+            )
+            migrated.execSQL(
+                "INSERT INTO supplier_purchases (id, supplierId, totalAmount, paidAmount, purchaseDate, notes, createdAt) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                arrayOf<Any?>(1, 1, 10000, 6000, T, null, T),
+            )
+            // A linked item and a general payment (null purchaseId) both insert;
+            // an item with no product keeps its name snapshot.
+            migrated.execSQL(
+                "INSERT INTO supplier_purchase_items (id, purchaseId, productId, productName, quantity, unitCost, lineTotal) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                arrayOf<Any?>(1, 1, 1, "pepsi", 5, 2000, 10000),
+            )
+            migrated.execSQL(
+                "INSERT INTO supplier_purchase_items (id, purchaseId, productId, productName, quantity, unitCost, lineTotal) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                arrayOf<Any?>(2, 1, null, "منتج محذوف", 1, 500, 500),
+            )
+            migrated.execSQL(
+                "INSERT INTO supplier_payments (id, supplierId, purchaseId, amount, paymentMethod, paymentDate, notes, createdAt) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                arrayOf<Any?>(1, 1, 1, 2000, "CASH", T + 1, null, T + 1),
+            )
+            migrated.execSQL(
+                "INSERT INTO supplier_payments (id, supplierId, purchaseId, amount, paymentMethod, paymentDate, notes, createdAt) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                arrayOf<Any?>(2, 1, null, 1000, "CASH", T + 2, null, T + 2),
+            )
+            assertEquals(1L, migrated.count("suppliers"))
+            assertEquals(1L, migrated.count("supplier_purchases"))
+            assertEquals(2L, migrated.count("supplier_purchase_items"))
+            assertEquals(2L, migrated.count("supplier_payments"))
+            assertEquals("منتج محذوف", migrated.stringValue("SELECT productName FROM supplier_purchase_items WHERE id = 2"))
+            assertNull(migrated.longValue("SELECT productId FROM supplier_purchase_items WHERE id = 2"))
+            assertNull(migrated.longValue("SELECT purchaseId FROM supplier_payments WHERE id = 2"))
+            // paidAmount is the running total paid against the purchase: 4000 paid at
+            // creation plus the 2000 linked payment, so 10000 - 6000 is still owed.
+            assertEquals(
+                4000L,
+                migrated.longValue(
+                    "SELECT totalAmount - paidAmount FROM supplier_purchases WHERE id = 1",
+                ),
+            )
+        }
+    }
+
     // ---- M-7: no destructive fallback ----------------------------------------------
 
     @Test
@@ -438,7 +572,7 @@ class GameDeskMigrationTest {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val dir = GameDeskDatabase::class.java.canonicalName
         val files = assets.list(dir)?.sorted().orEmpty()
-        assertEquals(listOf("1.json", "2.json", "3.json", "4.json", "5.json", "6.json", "7.json"), files)
+        assertEquals(listOf("1.json", "2.json", "3.json", "4.json", "5.json", "6.json", "7.json", "8.json"), files)
 
         val built = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext<Context>(),
@@ -446,9 +580,9 @@ class GameDeskMigrationTest {
         ).allowMainThreadQueries().build()
         val version = built.openHelper.writableDatabase.version
         built.close()
-        assertEquals(7, version)
+        assertEquals(8, version)
 
-        val chain = listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+        val chain = listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
         assertEquals(1, chain.first().startVersion)
         assertEquals(version, chain.last().endVersion)
         chain.zipWithNext { a, b -> assertEquals(a.endVersion, b.startVersion) }
@@ -604,7 +738,7 @@ class GameDeskMigrationTest {
     private fun openMigrated(): GameDeskDatabase {
         val context = ApplicationProvider.getApplicationContext<Context>()
         return Room.databaseBuilder(context, GameDeskDatabase::class.java, DB_NAME)
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
             .allowMainThreadQueries()
             .build()
     }
@@ -631,6 +765,16 @@ class GameDeskMigrationTest {
             }
         }
         throw AssertionError("no column $column in $table")
+    }
+
+    /** "parentTable|onDelete" of the foreign key on one column, from PRAGMA foreign_key_list. */
+    private fun SupportSQLiteDatabase.foreignKey(table: String, column: String): String {
+        query("PRAGMA foreign_key_list($table)", emptyArray()).use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(3) == column) return "${c.getString(2)}|${c.getString(6)}"
+            }
+        }
+        throw AssertionError("no foreign key on $table.$column")
     }
 
     private companion object {
