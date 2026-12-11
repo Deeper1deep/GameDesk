@@ -73,7 +73,7 @@ class PermissionOverrideTest {
     fun overrideRemovesWhatTheRoleGrants() = runBlocking {
         h.activateAndSignInOwner()
         val productId = seedProduct()
-        val saleId = sales.sell(listOf(SaleLine(productId, 1))).value().saleId
+        val saleId = sales.sell(listOf(SaleLine(productId, 1)), null).value().saleId
         val managerId = h.createStaff(
             "مدير", StaffHarness.MANAGER_PHONE, StaffHarness.MANAGER_ROLE,
         )
@@ -120,7 +120,7 @@ class PermissionOverrideTest {
     fun missingRoleRowWithNoOverrideIsDenied() = runBlocking {
         h.activateAndSignInOwner()
         val productId = seedProduct()
-        val saleId = sales.sell(listOf(SaleLine(productId, 1))).value().saleId
+        val saleId = sales.sell(listOf(SaleLine(productId, 1)), null).value().saleId
         h.createStaff("مدير", StaffHarness.MANAGER_PHONE, StaffHarness.MANAGER_ROLE)
         // Delete the manager VOID_SALE cell entirely: missing means denied.
         h.db.openHelper.writableDatabase.execSQL(

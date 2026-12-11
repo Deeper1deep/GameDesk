@@ -82,7 +82,7 @@ class ProtectedOperationTest {
     fun cashierIsRefusedEveryProtectedOperation() = runBlocking {
         h.activateAndSignInOwner()
         val (stationId, productId) = seedStationAndProduct()
-        val saleId = sales.sell(listOf(SaleLine(productId, 1))).value().saleId
+        val saleId = sales.sell(listOf(SaleLine(productId, 1)), null).value().saleId
         h.createStaff("كاشير", StaffHarness.CASHIER_PHONE, StaffHarness.CASHIER_ROLE)
         h.signIn(StaffHarness.CASHIER_PHONE)
 
@@ -153,7 +153,7 @@ class ProtectedOperationTest {
         h.time.advanceMinutes(60)
         val finished = sessions.finish(sessionId).value()
         assertTrue(finished.total.isPositive)
-        sales.sell(listOf(SaleLine(productId, 2))).value()
+        sales.sell(listOf(SaleLine(productId, 2)), null).value()
     }
 
     @Test
