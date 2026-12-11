@@ -44,4 +44,25 @@ enum class FailReason {
 
     /** The change would leave no active owner holding MANAGE_STAFF. */
     LAST_OWNER_MANAGE_STAFF,
+
+    /** The picked backup is password-protected; a password is required first. */
+    BACKUP_PASSWORD_REQUIRED,
+
+    /** Backup decryption failed authentication: wrong password or tampered file. */
+    BACKUP_WRONG_PASSWORD,
+
+    /** The encrypted backup envelope is structurally damaged or truncated. */
+    BACKUP_CORRUPT,
+
+    /** The encrypted backup envelope version or algorithms are not supported. */
+    BACKUP_UNSUPPORTED,
+
+    /** Creating the (encrypted) backup file failed. */
+    BACKUP_EXPORT_FAILED,
+
+    /** Restoring the backup file failed before validation could run. */
+    BACKUP_IMPORT_FAILED,
+
+    /** An empty backup password was supplied. */
+    BACKUP_PASSWORD_EMPTY,
 }

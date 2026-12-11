@@ -18,8 +18,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
@@ -42,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deeper.gamedesk.R
@@ -49,6 +55,7 @@ import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.billing.RoundingPolicy
 import com.deeper.gamedesk.data.auth.AppPermission
 import com.deeper.gamedesk.data.auth.AuthenticationMode
+import com.deeper.gamedesk.data.backup.EncryptedBackup
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.ShopSettings
 import com.deeper.gamedesk.data.db.enabledMethods
@@ -126,15 +133,23 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
         }
     }
 
-    var pendingImport by remember { mutableStateOf<Uri?>(null) }
+    var exportChoice by remember { mutableStateOf(false) }
+    var exportPasswordDialog by remember { mutableStateOf(false) }
     var pinDialog by remember { mutableStateOf<PinDialogKind?>(null) }
+    val importPrompt by viewModel.importPrompt.collectAsStateWithLifecycle()
+    val restorePasswordError by viewModel.restorePasswordError.collectAsStateWithLifecycle()
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri -> uri?.let(viewModel::exportBackup) }
+    val encryptedExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        if (uri == null) viewModel.cancelEncryptedExport() else viewModel.exportEncryptedBackup(uri)
+    }
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
-    ) { uri -> uri?.let { pendingImport = it } }
+    ) { uri -> uri?.let(viewModel::inspectImport) }
     val logoLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -222,7 +237,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
                     BackupCard(
                         canExport = state.auth.can(AppPermission.BACKUP_EXPORT),
                         canImport = state.auth.can(AppPermission.BACKUP_IMPORT),
-                        onExport = { exportLauncher.launch("gamedesk-backup-${LocalDate.now()}.json") },
+                        onExport = { exportChoice = true },
                         onImport = { importLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
                     )
                 }
@@ -237,21 +252,77 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
         SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
     }
 
-    pendingImport?.let { uri ->
+    if (exportChoice) {
         AlertDialog(
-            onDismissRequest = { pendingImport = null },
-            title = { Text(stringResource(R.string.backup_confirm_title)) },
-            text = { Text(stringResource(R.string.backup_confirm_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingImport = null
-                    viewModel.importBackup(uri)
-                }) { Text(stringResource(R.string.action_import)) }
+            onDismissRequest = { exportChoice = false },
+            title = { Text(stringResource(R.string.settings_backup_export)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                    GDButton(
+                        text = stringResource(R.string.backup_export_plain),
+                        onClick = {
+                            exportChoice = false
+                            exportLauncher.launch("gamedesk-backup-${LocalDate.now()}.json")
+                        },
+                        style = GDButtonStyle.SECONDARY,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    GDButton(
+                        text = stringResource(R.string.backup_export_protected),
+                        onClick = {
+                            exportChoice = false
+                            exportPasswordDialog = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             },
+            confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { pendingImport = null }) { Text(stringResource(R.string.action_cancel)) }
+                TextButton(onClick = { exportChoice = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             },
         )
+    }
+
+    if (exportPasswordDialog) {
+        ExportPasswordDialog(
+            onDismiss = { exportPasswordDialog = false },
+            onConfirmed = { password ->
+                exportPasswordDialog = false
+                viewModel.prepareEncryptedExport(password)
+                encryptedExportLauncher.launch("gamedesk-backup-${LocalDate.now()}.gdbk")
+            },
+        )
+    }
+
+    when (importPrompt) {
+        SettingsViewModel.ImportPrompt.CONFIRM_PLAIN -> {
+            AlertDialog(
+                onDismissRequest = viewModel::cancelImport,
+                title = { Text(stringResource(R.string.backup_confirm_title)) },
+                text = { Text(stringResource(R.string.backup_confirm_text)) },
+                confirmButton = {
+                    TextButton(onClick = viewModel::confirmPlainImport) {
+                        Text(stringResource(R.string.action_import))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = viewModel::cancelImport) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                },
+            )
+        }
+        SettingsViewModel.ImportPrompt.ENTER_PASSWORD -> {
+            RestorePasswordDialog(
+                errorRes = restorePasswordError,
+                onDismiss = viewModel::cancelImport,
+                onRestore = viewModel::submitRestorePassword,
+            )
+        }
+        null -> Unit
     }
 
     pinDialog?.let { kind ->
@@ -865,3 +936,176 @@ private fun PinField(value: String, onChange: (String) -> Unit, label: Int) {
     )
 }
 
+
+/**
+ * Password entry for a protected export. Passwords live only in this
+ * dialog's composition state (never saved state), are validated before the
+ * file picker launches, and are cleared when the dialog closes.
+ */
+@Composable
+private fun ExportPasswordDialog(
+    onDismiss: () -> Unit,
+    onConfirmed: (String) -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var errorRes by remember { mutableStateOf<Int?>(null) }
+
+    fun close() {
+        password = ""
+        confirmation = ""
+        errorRes = null
+        onDismiss()
+    }
+
+    AlertDialog(
+        onDismissRequest = ::close,
+        title = { Text(stringResource(R.string.backup_export_protected)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                BackupPasswordField(
+                    value = password,
+                    onChange = { password = it; errorRes = null },
+                    labelRes = R.string.backup_password_label,
+                )
+                BackupPasswordField(
+                    value = confirmation,
+                    onChange = { confirmation = it; errorRes = null },
+                    labelRes = R.string.backup_password_confirm_label,
+                )
+                errorRes?.let { res ->
+                    Text(
+                        text = stringResource(res),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.backup_password_forgotten_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = stringResource(R.string.backup_encryption_limitation_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    when (EncryptedBackup.validateNewPassword(password, confirmation)) {
+                        EncryptedBackup.PasswordProblem.EMPTY ->
+                            errorRes = R.string.backup_password_empty
+                        EncryptedBackup.PasswordProblem.MISMATCH ->
+                            errorRes = R.string.backup_password_mismatch
+                        null -> {
+                            val confirmed = password
+                            password = ""
+                            confirmation = ""
+                            onConfirmed(confirmed)
+                        }
+                    }
+                },
+            ) { Text(stringResource(R.string.settings_backup_export)) }
+        },
+        dismissButton = {
+            TextButton(onClick = ::close) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
+}
+
+/**
+ * Password entry for restoring an encrypted backup. A wrong password keeps
+ * this dialog open with the authentication error; the field is cleared on
+ * every attempt and when the dialog closes.
+ */
+@Composable
+private fun RestorePasswordDialog(
+    errorRes: Int?,
+    onDismiss: () -> Unit,
+    onRestore: (String) -> Unit,
+) {
+    var password by remember { mutableStateOf("") }
+
+    fun close() {
+        password = ""
+        onDismiss()
+    }
+
+    AlertDialog(
+        onDismissRequest = ::close,
+        title = { Text(stringResource(R.string.backup_confirm_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                Text(
+                    text = stringResource(R.string.backup_confirm_text),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                BackupPasswordField(
+                    value = password,
+                    onChange = { password = it },
+                    labelRes = R.string.backup_restore_password_label,
+                )
+                errorRes?.let { res ->
+                    Text(
+                        text = stringResource(res),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val entered = password
+                    password = ""
+                    onRestore(entered)
+                },
+            ) { Text(stringResource(R.string.backup_restore_action)) }
+        },
+        dismissButton = {
+            TextButton(onClick = ::close) { Text(stringResource(R.string.action_cancel)) }
+        },
+    )
+}
+
+/** Obscured password field with a working visibility toggle. */
+@Composable
+private fun BackupPasswordField(
+    value: String,
+    onChange: (String) -> Unit,
+    labelRes: Int,
+) {
+    var visible by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(stringResource(labelRes)) },
+        singleLine = true,
+        visualTransformation = if (visible) {
+            VisualTransformation.None
+        } else {
+            PasswordVisualTransformation()
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        trailingIcon = {
+            IconButton(onClick = { visible = !visible }) {
+                Icon(
+                    imageVector = if (visible) {
+                        Icons.Rounded.VisibilityOff
+                    } else {
+                        Icons.Rounded.Visibility
+                    },
+                    contentDescription = stringResource(
+                        if (visible) R.string.backup_password_hide else R.string.backup_password_show,
+                    ),
+                )
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}

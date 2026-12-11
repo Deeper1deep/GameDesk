@@ -8,10 +8,12 @@ import com.deeper.gamedesk.billing.RoundingPolicy
 import com.deeper.gamedesk.data.AppContainer
 import com.deeper.gamedesk.data.auth.AuthState
 import com.deeper.gamedesk.data.auth.PinLockout
+import com.deeper.gamedesk.data.backup.BackupImportSource
 import com.deeper.gamedesk.data.db.AuditEvent
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.ShopSettings
 import com.deeper.gamedesk.data.db.enabledMethods
+import com.deeper.gamedesk.data.repo.FailReason
 import com.deeper.gamedesk.data.repo.Outcome
 import com.deeper.gamedesk.ui.common.ActionViewModel
 import java.io.IOException
@@ -195,28 +197,164 @@ class SettingsViewModel(private val container: AppContainer) : ActionViewModel()
         }
     }
 
+    // The export password is held only across the file-picker step of one
+    // encrypted export, then cleared — on completion, failure, or picker
+    // cancellation. It is never persisted or kept in UI state.
+    private var pendingExportPassword: CharArray? = null
+
+    /** Validated password from the dialog, waiting for the picked destination. */
+    fun prepareEncryptedExport(password: String) {
+        clearPendingExportPassword()
+        pendingExportPassword = password.toCharArray()
+    }
+
+    /** Picker cancelled or dialog dismissed: forget the password. */
+    fun cancelEncryptedExport() = clearPendingExportPassword()
+
+    private fun clearPendingExportPassword() {
+        pendingExportPassword?.let { it.fill('\u0000') }
+        pendingExportPassword = null
+    }
+
+    /** Writes the password-protected backup to the document the user picked. */
+    fun exportEncryptedBackup(target: Uri) = guarded {
+        val password = pendingExportPassword
+        pendingExportPassword = null
+        if (password == null) {
+            notify(R.string.err_backup_export_failed)
+            return@guarded
+        }
+        try {
+            val outcome = container.appContext.contentResolver.openOutputStream(target, "wt")?.use { out ->
+                container.backup.exportEncryptedTo(out, password)
+            }
+            when (outcome) {
+                is Outcome.Ok -> notify(R.string.msg_backup_exported)
+                is Outcome.Fail -> handle(outcome)
+                null -> notify(R.string.err_backup_export_failed)
+            }
+        } catch (io: IOException) {
+            notify(R.string.err_backup_export_failed)
+        } finally {
+            password.fill('\u0000')
+        }
+    }
+
     /** Ends the staff session; the gate returns to the sign-in screen. */
     fun logout() = guarded {
         handle(container.authentication.signOut())
     }
 
+    /** Which restore dialog the screen should show for the picked file. */
+    enum class ImportPrompt { CONFIRM_PLAIN, ENTER_PASSWORD }
+
+    private val _importPrompt = MutableStateFlow<ImportPrompt?>(null)
+    val importPrompt: StateFlow<ImportPrompt?> = _importPrompt.asStateFlow()
+
+    /** Error shown inside the restore-password dialog (wrong password: retry in place). */
+    private val _restorePasswordError = MutableStateFlow<Int?>(null)
+    val restorePasswordError: StateFlow<Int?> = _restorePasswordError.asStateFlow()
+
+    // The picked file's bytes, held only while its restore dialog is open.
+    private var pendingImportBytes: ByteArray? = null
+
+    private fun clearPendingImport() {
+        pendingImportBytes?.let { it.fill(0) }
+        pendingImportBytes = null
+        _importPrompt.value = null
+        _restorePasswordError.value = null
+    }
+
     /**
-     * Restores the document the user picked, after the screen already warned about replacement.
-     * The file is read in bounded chunks by the repository, which refuses oversize files
-     * before they are ever fully loaded into memory.
+     * Reads the picked file and identifies it: plain JSON goes to the usual
+     * replacement confirmation, an encrypted envelope asks for its password,
+     * and corrupt or unsupported files are refused with their exact error.
+     * Nothing is restored here.
      */
-    fun importBackup(source: Uri) = guarded {
-        val outcome = try {
+    fun inspectImport(source: Uri) = guarded {
+        clearPendingImport()
+        val inspected = try {
             container.appContext.contentResolver.openInputStream(source)?.use { input ->
-                container.backup.importStream(input)
+                container.backup.inspectImport(input)
             }
         } catch (io: IOException) {
             null
         }
-        when (outcome) {
+        when (inspected) {
+            is BackupImportSource.Plain -> {
+                pendingImportBytes = inspected.bytes
+                _importPrompt.value = ImportPrompt.CONFIRM_PLAIN
+            }
+            is BackupImportSource.Encrypted -> {
+                pendingImportBytes = inspected.bytes
+                _importPrompt.value = ImportPrompt.ENTER_PASSWORD
+            }
+            is BackupImportSource.Failed -> handle(Outcome.Fail(inspected.reason))
+            null -> notify(R.string.err_backup_import_failed)
+        }
+    }
+
+    /** Confirmed plain restore: the existing validation and replacement pipeline. */
+    fun confirmPlainImport() = guarded {
+        val bytes = pendingImportBytes
+        clearPendingImport()
+        if (bytes == null) {
+            notify(R.string.err_backup_import_failed)
+            return@guarded
+        }
+        when (val outcome = container.backup.importPlain(bytes)) {
             is Outcome.Ok -> notify(R.string.msg_backup_restored)
             is Outcome.Fail -> handle(outcome)
-            null -> notify(R.string.err_invalid_backup)
         }
+        bytes.fill(0)
+    }
+
+    /**
+     * Encrypted restore attempt. A wrong password keeps the dialog open with
+     * the exact authentication error so the owner can retry; any other
+     * outcome closes it. The password copy is cleared either way.
+     */
+    fun submitRestorePassword(password: String) = guarded {
+        val bytes = pendingImportBytes
+        if (bytes == null) {
+            clearPendingImport()
+            notify(R.string.err_backup_import_failed)
+            return@guarded
+        }
+        if (password.isEmpty()) {
+            _restorePasswordError.value = R.string.backup_password_empty
+            return@guarded
+        }
+        val chars = password.toCharArray()
+        val outcome = try {
+            container.backup.importEncrypted(bytes, chars)
+        } finally {
+            chars.fill('\u0000')
+        }
+        when (outcome) {
+            is Outcome.Ok -> {
+                clearPendingImport()
+                notify(R.string.msg_backup_restored)
+            }
+            is Outcome.Fail -> {
+                if (outcome.reason == FailReason.BACKUP_WRONG_PASSWORD ||
+                    outcome.reason == FailReason.BACKUP_PASSWORD_EMPTY
+                ) {
+                    _restorePasswordError.value = R.string.err_backup_wrong_password
+                } else {
+                    clearPendingImport()
+                    handle(outcome)
+                }
+            }
+        }
+    }
+
+    /** Restore dialog dismissed: forget the picked file and any error. */
+    fun cancelImport() = clearPendingImport()
+
+    override fun onCleared() {
+        clearPendingExportPassword()
+        clearPendingImport()
+        super.onCleared()
     }
 }

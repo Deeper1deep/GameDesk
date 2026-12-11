@@ -54,6 +54,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.security.MessageDigest
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -68,6 +70,18 @@ data class BackupSummary(
     val expenses: Int,
     val closings: Int,
 )
+
+/** What a picked backup file turned out to be, before anything is restored. */
+sealed interface BackupImportSource {
+    /** Legacy plain JSON backup; restore needs no password. */
+    class Plain(val bytes: ByteArray) : BackupImportSource
+
+    /** Password-protected envelope; collect the password, then [BackupRepository.importEncrypted]. */
+    class Encrypted(val bytes: ByteArray) : BackupImportSource
+
+    /** Refused before restore: unauthorized, oversize, corrupt, or unsupported. */
+    data class Failed(val reason: FailReason) : BackupImportSource
+}
 
 private const val FORMAT_VERSION = 5
 
@@ -159,7 +173,11 @@ private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { ind
  *   file before any data is touched. v1 files predate checksums and are verified structurally.
  * - Export streams the document to the destination instead of building the whole database
  *   as one in-memory string; import reads in bounded chunks and fails before the file can
- *   exhaust memory (see [MAX_BACKUP_BYTES]).
+ *   exhaust memory (see [MAX_BACKUP_BYTES]). The optional password-protected export
+ *   ([exportEncryptedTo]) is the one exception: it builds the document in memory so the
+ *   complete encrypted envelope exists before the destination is touched, and no plaintext
+ *   ever reaches disk. Decryption likewise happens in memory, and the authenticated JSON
+ *   goes through the same validation as a plain file.
  * - Restore is a deliberate owner action that replaces the entire ledger, closings included,
  *   so the closed-day guards that block day-to-day postings do not apply to it: a backup
  *   that contains a closed day must still restore, or no real backup would ever restore.
@@ -214,6 +232,48 @@ class BackupRepository(
         if (!auth.allowed(AppPermission.BACKUP_EXPORT)) {
             return Outcome.Fail(FailReason.UNAUTHORIZED)
         }
+        writeBackupJson(out)
+        return Outcome.Ok(Unit)
+    }
+
+    /**
+     * Writes the same backup document as [exportTo], wrapped in the
+     * password-protected envelope (see [EncryptedBackup]). The JSON is built
+     * in memory and the complete envelope is finished before anything is
+     * written to [out], so a cancelled or failed export never exposes a
+     * partial file as a completed backup; no plaintext touches disk. The
+     * caller owns [out] and [password] and clears the password afterwards.
+     * Cancellation propagates; it is never converted to a failure outcome.
+     */
+    suspend fun exportEncryptedTo(out: OutputStream, password: CharArray): Outcome<Unit> {
+        if (!auth.allowed(AppPermission.BACKUP_EXPORT)) {
+            return Outcome.Fail(FailReason.UNAUTHORIZED)
+        }
+        if (password.isEmpty()) {
+            return Outcome.Fail(FailReason.BACKUP_PASSWORD_EMPTY)
+        }
+        currentCoroutineContext().ensureActive()
+        val buffer = ByteArrayOutputStream()
+        writeBackupJson(buffer)
+        val plaintext = buffer.toByteArray()
+        val envelope = try {
+            currentCoroutineContext().ensureActive()
+            EncryptedBackup.encrypt(plaintext, password)
+        } finally {
+            plaintext.fill(0)
+        }
+        currentCoroutineContext().ensureActive()
+        return try {
+            out.write(envelope)
+            out.flush()
+            Outcome.Ok(Unit)
+        } catch (io: IOException) {
+            Outcome.Fail(FailReason.BACKUP_EXPORT_FAILED)
+        }
+    }
+
+    /** The backup document itself, exactly as [exportTo] has always written it. */
+    private suspend fun writeBackupJson(out: OutputStream) {
         val snapshot = db.withTransaction {
             Snapshot(
                 settings = dao.allSettings().firstOrNull(),
@@ -290,7 +350,6 @@ class BackupRepository(
         }
         writer.endObject()
         writer.flush()
-        return Outcome.Ok(Unit)
     }
 
     /**
@@ -341,21 +400,102 @@ class BackupRepository(
         if (!auth.allowed(AppPermission.BACKUP_IMPORT)) {
             return Outcome.Fail(FailReason.UNAUTHORIZED)
         }
+        val bytes = try {
+            readBounded(input, MAX_BACKUP_BYTES)
+        } catch (io: IOException) {
+            return Outcome.Fail(FailReason.INVALID_BACKUP)
+        } ?: return Outcome.Fail(FailReason.INVALID_BACKUP)
+        // An encrypted file is never fed to the JSON parser: it needs the
+        // password flow (inspectImport + importEncrypted) instead.
+        if (EncryptedBackup.isEncrypted(bytes)) {
+            return Outcome.Fail(FailReason.BACKUP_PASSWORD_REQUIRED)
+        }
+        return importJson(bytes.toString(Charsets.UTF_8))
+    }
+
+    /**
+     * Reads a picked backup file (bounded, like [importStream]) and reports
+     * what it is, without restoring anything: plain JSON restores with no
+     * password, an encrypted envelope asks for one first, and corrupt or
+     * unsupported envelopes are refused here. The caller owns [input].
+     */
+    suspend fun inspectImport(input: InputStream): BackupImportSource {
+        if (!auth.allowed(AppPermission.BACKUP_IMPORT)) {
+            return BackupImportSource.Failed(FailReason.UNAUTHORIZED)
+        }
+        // The envelope adds a 53-byte header and a 16-byte tag around a
+        // payload that itself respects MAX_BACKUP_BYTES.
+        val bytes = try {
+            readBounded(input, MAX_BACKUP_BYTES + EncryptedBackup.HEADER_SIZE + 16)
+        } catch (io: IOException) {
+            return BackupImportSource.Failed(FailReason.BACKUP_IMPORT_FAILED)
+        } ?: return BackupImportSource.Failed(FailReason.INVALID_BACKUP)
+        return when (EncryptedBackup.classify(bytes)) {
+            EncryptedBackup.Kind.PLAIN -> BackupImportSource.Plain(bytes)
+            EncryptedBackup.Kind.ENCRYPTED -> BackupImportSource.Encrypted(bytes)
+            EncryptedBackup.Kind.UNSUPPORTED ->
+                BackupImportSource.Failed(FailReason.BACKUP_UNSUPPORTED)
+            EncryptedBackup.Kind.CORRUPT ->
+                BackupImportSource.Failed(FailReason.BACKUP_CORRUPT)
+        }
+    }
+
+    /** Restores plain JSON bytes from [inspectImport] through the existing pipeline. */
+    suspend fun importPlain(bytes: ByteArray): Outcome<BackupSummary> =
+        importJson(bytes.toString(Charsets.UTF_8))
+
+    /**
+     * Decrypts an encrypted backup in memory and hands the authenticated
+     * JSON to the existing validation and restore pipeline. Nothing in the
+     * database is touched until GCM authentication has succeeded for the
+     * whole file and [importJson] has validated the payload. The caller
+     * owns [password] and clears it afterwards; cancellation propagates.
+     */
+    suspend fun importEncrypted(bytes: ByteArray, password: CharArray): Outcome<BackupSummary> {
+        if (!auth.allowed(AppPermission.BACKUP_IMPORT)) {
+            return Outcome.Fail(FailReason.UNAUTHORIZED)
+        }
+        if (!EncryptedBackup.isEncrypted(bytes)) {
+            return Outcome.Fail(FailReason.INVALID_BACKUP)
+        }
+        if (password.isEmpty()) {
+            return Outcome.Fail(FailReason.BACKUP_PASSWORD_EMPTY)
+        }
+        currentCoroutineContext().ensureActive()
+        return when (val result = EncryptedBackup.decrypt(bytes, password)) {
+            is EncryptedBackup.DecryptResult.Failure -> Outcome.Fail(
+                when (result.error) {
+                    EncryptedBackup.Error.WRONG_PASSWORD_OR_TAMPERED ->
+                        FailReason.BACKUP_WRONG_PASSWORD
+                    EncryptedBackup.Error.CORRUPT -> FailReason.BACKUP_CORRUPT
+                    EncryptedBackup.Error.UNSUPPORTED -> FailReason.BACKUP_UNSUPPORTED
+                },
+            )
+            is EncryptedBackup.DecryptResult.Success -> try {
+                currentCoroutineContext().ensureActive()
+                importJson(result.plaintext.toString(Charsets.UTF_8))
+            } finally {
+                result.plaintext.fill(0)
+            }
+        }
+    }
+
+    /**
+     * Reads [input] fully in bounded chunks, or returns null as soon as it
+     * exceeds [cap] bytes — before the whole file is ever loaded.
+     */
+    private fun readBounded(input: InputStream, cap: Int): ByteArray? {
         val bytes = ByteArrayOutputStream()
         val chunk = ByteArray(READ_CHUNK_BYTES)
         var total = 0
-        try {
-            while (true) {
-                val read = input.read(chunk)
-                if (read < 0) break
-                total += read
-                if (total > MAX_BACKUP_BYTES) return Outcome.Fail(FailReason.INVALID_BACKUP)
-                bytes.write(chunk, 0, read)
-            }
-        } catch (io: IOException) {
-            return Outcome.Fail(FailReason.INVALID_BACKUP)
+        while (true) {
+            val read = input.read(chunk)
+            if (read < 0) break
+            total += read
+            if (total > cap) return null
+            bytes.write(chunk, 0, read)
         }
-        return importJson(bytes.toString(Charsets.UTF_8.name()))
+        return bytes.toByteArray()
     }
 
     /**

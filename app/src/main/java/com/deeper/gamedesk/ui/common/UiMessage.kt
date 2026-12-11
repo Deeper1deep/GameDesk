@@ -29,4 +29,11 @@ fun FailReason.messageRes(): Int = when (this) {
     FailReason.INACTIVE_ACCOUNT -> R.string.err_sign_in_inactive
     FailReason.LAST_OWNER -> R.string.err_staff_last_owner
     FailReason.LAST_OWNER_MANAGE_STAFF -> R.string.err_staff_last_owner_permission
+    FailReason.BACKUP_PASSWORD_REQUIRED -> R.string.err_backup_password_required
+    FailReason.BACKUP_WRONG_PASSWORD -> R.string.err_backup_wrong_password
+    FailReason.BACKUP_CORRUPT -> R.string.err_backup_corrupt
+    FailReason.BACKUP_UNSUPPORTED -> R.string.err_backup_unsupported
+    FailReason.BACKUP_EXPORT_FAILED -> R.string.err_backup_export_failed
+    FailReason.BACKUP_IMPORT_FAILED -> R.string.err_backup_import_failed
+    FailReason.BACKUP_PASSWORD_EMPTY -> R.string.backup_password_empty
 }

@@ -48,7 +48,7 @@
     <string name="action_import">استيراد</string>
     <string name="msg_backup_exported">تم تصدير النسخة الاحتياطية</string>
     <string name="msg_backup_restored">تمت استعادة النسخة الاحتياطية</string>
-    <string name="err_invalid_backup">ملف النسخة الاحتياطية غير صالح</string>
+    <string name="err_invalid_backup">ملف النسخة الاحتياطية غير صالح أو غير مدعوم.</string>
     <string name="err_backup_write_failed">تعذر حفظ ملف النسخة الاحتياطية</string>
 
     <!-- Audit log -->
