@@ -131,6 +131,14 @@ class EncryptedBackupRestoreTest {
         backup.importPlain((inspected as BackupImportSource.Plain).bytes).value()
         assertEquals(listOf("المالك", "كاشير"), staffNames())
 
+        // A restore ends the staff session by design (restored staff are
+        // credential-less): the owner recovers with the preserved shared PIN
+        // and signs in again before the next import.
+        h.authentication.recoverOwner(
+            StaffHarness.OWNER_PHONE, StaffHarness.OWNER_PIN, StaffHarness.OWNER_PASSCODE,
+        ).value()
+        h.authentication.signIn(StaffHarness.OWNER_PHONE, StaffHarness.OWNER_PASSCODE).value()
+
         // The original stream entry point keeps working for plain files too.
         backup.importStream(ByteArrayInputStream(plain)).value()
         assertEquals(listOf("المالك", "كاشير"), staffNames())
