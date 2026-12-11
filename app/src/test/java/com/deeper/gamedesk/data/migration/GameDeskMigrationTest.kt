@@ -224,9 +224,8 @@ class GameDeskMigrationTest {
         db.close()
 
         helper.runMigrationsAndValidate(
-            DB_NAME, 11, true,
+            DB_NAME, 10, true,
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
-            MIGRATION_10_11,
         ).use { migrated ->
             // M-6/M-7 invariants: row counts unchanged by the chain (the v3->v4 repair rewrites
             // values, never rows), and the repair ran: 700 handed on a 500 bill becomes 500.
@@ -1062,14 +1061,20 @@ class GameDeskMigrationTest {
         )
         db.close()
 
-        helper.runMigrationsAndValidate(DB_NAME, 11, true, MIGRATION_10_11).use { migrated ->
-            assertEquals(11, migrated.version)
+        // Room itself runs 10 -> 11 here and validates the result against the compiled schema,
+        // so this test does not depend on a generated 11.json being committed to the repo.
+        val migrated = openMigrated()
+        try {
+            val raw = migrated.openHelper.writableDatabase
+            assertEquals(11, raw.version)
             // The closing written before floats existed keeps every stored figure; it gains a 0 float.
-            assertEquals(4000L, migrated.longValue("SELECT expectedCashMinor FROM daily_closings WHERE id = 1"))
-            assertEquals(4000L, migrated.longValue("SELECT actualCashMinor FROM daily_closings WHERE id = 1"))
-            assertEquals(0L, migrated.longValue("SELECT differenceMinor FROM daily_closings WHERE id = 1"))
-            assertEquals(0L, migrated.longValue("SELECT openingCashMinor FROM daily_closings WHERE id = 1"))
-            assertEquals(0L, migrated.count("day_openings"))
+            assertEquals(4000L, raw.longValue("SELECT expectedCashMinor FROM daily_closings WHERE id = 1"))
+            assertEquals(4000L, raw.longValue("SELECT actualCashMinor FROM daily_closings WHERE id = 1"))
+            assertEquals(0L, raw.longValue("SELECT differenceMinor FROM daily_closings WHERE id = 1"))
+            assertEquals(0L, raw.longValue("SELECT openingCashMinor FROM daily_closings WHERE id = 1"))
+            assertEquals(0L, raw.count("day_openings"))
+        } finally {
+            migrated.close()
         }
     }
 
