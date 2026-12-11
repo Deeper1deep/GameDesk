@@ -74,6 +74,10 @@ class SupplierPaymentViewModelTest {
         messages = mutableListOf()
         collectScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         collectJob = collectScope.launch { viewModel.messagesFlow.collect { messages.add(it) } }
+        // uiState is WhileSubscribed: without a collector it never loads and
+        // requestSave sees the empty initial state (no supplier, no balance).
+        collectScope.launch { viewModel.uiState.collect { } }
+        waitUntil { viewModel.uiState.value.loaded }
     }
 
     @After
@@ -97,7 +101,8 @@ class SupplierPaymentViewModelTest {
 
     @Test
     fun confirm_twiceRapidly_recordsExactlyOnePayment() = runBlocking {
-        viewModel.amountText.value = "1000"
+        // The amount field is EGP text: "10" is 1,000 piastres of the 10,000 owed.
+        viewModel.amountText.value = "10"
         viewModel.setMethod(PaymentMethod.CASH)
         viewModel.requestSave()
         assertTrue(viewModel.showConfirm.value)
@@ -117,7 +122,8 @@ class SupplierPaymentViewModelTest {
 
     @Test
     fun requestSave_amountOverTheRemainingShowsAnErrorAndNoConfirmDialog() = runBlocking {
-        viewModel.amountText.value = "10001"
+        // 100.01 EGP is 10,001 piastres: one piastre over the 10,000 remaining.
+        viewModel.amountText.value = "100.01"
         viewModel.setMethod(PaymentMethod.CASH)
         viewModel.requestSave()
         waitUntil { messages.isNotEmpty() }
@@ -127,7 +133,7 @@ class SupplierPaymentViewModelTest {
 
     @Test
     fun requestSave_noMethodChosenShowsAnError() = runBlocking {
-        viewModel.amountText.value = "1000"
+        viewModel.amountText.value = "10"
         viewModel.requestSave()
         waitUntil { messages.isNotEmpty() }
         assertEquals(R.string.err_payment_no_method, messages.single().resId)

@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 8,
-    "identityHash": "2907878188790cc169eb82e3bc8efac9",
+    "identityHash": "8438b5ee488cd3d148b2dc95b663dceb",
     "entities": [
       {
         "tableName": "shop_settings",
@@ -1701,8 +1701,8 @@
     ],
     "views": [],
     "setupQueries": [
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2907878188790cc169eb82e3bc8efac9')",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2907878188790cc169eb82e3bc8efac9')"
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '8438b5ee488cd3d148b2dc95b663dceb')"
     ]
   }
 }

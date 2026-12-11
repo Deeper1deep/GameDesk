@@ -194,7 +194,9 @@ class SupplierRepositoryTest {
     @Test
     fun search_matchesNameOrPhone() = runBlocking {
         val first = addSupplier("أحمد للتجارة")
-        addSupplier("محمد")
+        // A different phone: the draft() default is shared, and a phone search
+        // must match only the supplier who actually has that number.
+        repo.add(draft("محمد").copy(phone = "01112223333")).value()
         assertEquals(listOf(first), repo.search("أحمد", false).first().map { it.id })
         assertEquals(listOf(first), repo.search("01001234567", false).first().map { it.id })
         assertTrue(repo.search("لا يوجد", false).first().isEmpty())
