@@ -1,6 +1,7 @@
 package com.deeper.gamedesk.data.repo
 
 import com.deeper.gamedesk.billing.TimeSource
+import com.deeper.gamedesk.data.auth.AuthSessionProvider
 import com.deeper.gamedesk.data.db.AuditDao
 import com.deeper.gamedesk.data.db.AuditEvent
 
@@ -40,16 +41,44 @@ object AuditAction {
     const val SUPPLIER_DELETED = "SUPPLIER_DELETED"
     const val SUPPLIER_PURCHASE_RECORDED = "SUPPLIER_PURCHASE_RECORDED"
     const val SUPPLIER_PAYMENT_RECORDED = "SUPPLIER_PAYMENT_RECORDED"
+    const val STAFF_CREATED = "STAFF_CREATED"
+    const val STAFF_UPDATED = "STAFF_UPDATED"
+    const val STAFF_DEACTIVATED = "STAFF_DEACTIVATED"
+    const val STAFF_REACTIVATED = "STAFF_REACTIVATED"
+    const val STAFF_CREDENTIAL_RESET = "STAFF_CREDENTIAL_RESET"
+    const val STAFF_SIGNED_IN = "STAFF_SIGNED_IN"
+    const val STAFF_SIGNED_OUT = "STAFF_SIGNED_OUT"
+    const val STAFF_MODE_ACTIVATED = "STAFF_MODE_ACTIVATED"
+    const val OWNER_RECOVERED = "OWNER_RECOVERED"
 }
 
-/** Writes the audit log. Call it inside the same transaction as the change it records. */
-class AuditLogger(private val dao: AuditDao, private val time: TimeSource) {
+/**
+ * Writes the audit log. Call it inside the same transaction as the change it records.
+ *
+ * Attribution: [actorStaffId] is filled from the trusted [AuthSessionProvider]
+ * on every entry — the signed-in staff member in staff mode, null in legacy
+ * mode — so existing call sites gain attribution without passing an actor id
+ * of their own (which a UI form must never be able to forge). A null provider
+ * (tests constructing the logger directly) records null, as before v9.
+ */
+class AuditLogger(
+    private val dao: AuditDao,
+    private val time: TimeSource,
+    private val auth: AuthSessionProvider? = null,
+) {
     suspend fun log(
         action: String,
         entityType: String,
         entityId: Long?,
         detail: String? = null,
         operatorId: Long? = null,
+        /**
+         * Internal use by the authentication flows only: sign-in and recovery
+         * record their entry in the same transaction that creates/ends the
+         * session, before the provider state reflects it. Never pass this from
+         * a UI form — attribution must come from the trusted session.
+         */
+        actorOverride: Long? = null,
     ) {
         dao.insert(
             AuditEvent(
@@ -59,6 +88,7 @@ class AuditLogger(private val dao: AuditDao, private val time: TimeSource) {
                 entityType = entityType,
                 entityId = entityId,
                 detail = detail,
+                actorStaffId = actorOverride ?: auth?.actorStaffId(),
             ),
         )
     }

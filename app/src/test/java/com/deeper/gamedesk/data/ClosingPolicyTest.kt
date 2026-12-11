@@ -129,7 +129,7 @@ class ClosingPolicyTest {
     @Test
     fun aMidDayPreviewIsNotAClosing() = runBlocking {
         dayOneActivity()
-        val preview = closings.preview(today, zone)
+        val preview = closings.preview(today, zone).value()
         assertEquals(3_000L, preview.collected.minor)
         assertNull(closings.forDate(today)) // a preview is never stored as a closing
     }
@@ -169,7 +169,7 @@ class ClosingPolicyTest {
         val spentAt = BusinessDay.startOf(closedDay, zone) + 12 * 3_600_000L
         val outcome = expenses.add(ExpenseDraft(ExpenseCategory.ELECTRICITY, 1_000L, null), spentAt)
         assertEquals(FailReason.ALREADY_CLOSED, outcome.failure())
-        val report = reports.report(BusinessDay.startOf(closedDay, zone), BusinessDay.endExclusiveOf(closedDay, zone))
+        val report = reports.report(BusinessDay.startOf(closedDay, zone), BusinessDay.endExclusiveOf(closedDay, zone)).value()
         assertEquals(0L, report.expenses.minor) // the closed day's figures are untouched
     }
 

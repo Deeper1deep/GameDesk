@@ -96,7 +96,7 @@ class ReportsAndClosingTest {
     private val today: LocalDate get() = BusinessDay.dateOf(time.wall, zone)
 
     private suspend fun reportOf(date: LocalDate): PeriodReport =
-        reports.report(BusinessDay.startOf(date, zone), BusinessDay.endExclusiveOf(date, zone))
+        reports.report(BusinessDay.startOf(date, zone), BusinessDay.endExclusiveOf(date, zone)).value()
 
     /**
      * One busy day: a 60 min session with 2 drinks (10.00 each) and a 5.00 discount (total 45.00),
@@ -190,17 +190,17 @@ class ReportsAndClosingTest {
     @Test
     fun debtsStationPerformanceAndTopProductsComeFromTheSameData() = runBlocking {
         val session = busyDay()
-        val debts = reports.debts()
+        val debts = reports.debts().value()
         assertEquals(1, debts.size)
         assertEquals("SESSION", debts.single().kind)
         assertEquals(session, debts.single().id)
         assertEquals(1_500L, debts.single().totalMinor - debts.single().paidMinor)
 
-        val perStation = reports.stationPerformance(0L, Long.MAX_VALUE)
+        val perStation = reports.stationPerformance(0L, Long.MAX_VALUE).value()
         assertEquals(1, perStation.size)
         assertEquals(4_500L, perStation.single().revenueMinor)
 
-        val top = reports.topProducts(0L, Long.MAX_VALUE)
+        val top = reports.topProducts(0L, Long.MAX_VALUE).value()
         assertEquals(listOf("بيبسي", "شيبسي"), top.map { it.name })
         assertEquals(2, top.first().quantity)
     }

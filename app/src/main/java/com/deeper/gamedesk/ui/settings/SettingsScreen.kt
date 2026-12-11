@@ -47,6 +47,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.billing.RoundingPolicy
+import com.deeper.gamedesk.data.auth.AppPermission
+import com.deeper.gamedesk.data.auth.AuthenticationMode
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.ShopSettings
 import com.deeper.gamedesk.data.db.enabledMethods
@@ -59,6 +61,10 @@ import com.deeper.gamedesk.ui.common.ShopLogoImage
 import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.common.auditLabel
 import com.deeper.gamedesk.ui.common.label
+import com.deeper.gamedesk.ui.staff.CurrentUserCard
+import com.deeper.gamedesk.ui.staff.StaffActivationScreen
+import com.deeper.gamedesk.ui.staff.StaffManageScreen
+import com.deeper.gamedesk.ui.staff.StaffManageUiState
 import com.deeper.gamedesk.ui.theme.Spacing
 import com.deeper.gamedesk.update.ApkDownloader
 import com.deeper.gamedesk.update.DownloadFailure
@@ -80,6 +86,21 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewModel(it) }) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+    when (page) {
+        SettingsPage.ACTIVATE -> {
+            StaffActivationScreen(
+                pinSet = state.settings.pinHash != null,
+                onDone = { page = SettingsPage.MAIN },
+            )
+            return
+        }
+        SettingsPage.STAFF -> {
+            StaffManageScreen(onBack = { page = SettingsPage.MAIN })
+            return
+        }
+        SettingsPage.MAIN -> Unit
+    }
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     LaunchedEffect(viewModel) {
@@ -176,13 +197,35 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
                 AppearanceCard(dark = state.settings.darkTheme, onChange = viewModel::setDarkTheme)
             }
             item {
-                SecurityCard(pinSet = state.settings.pinHash != null, onAction = { pinDialog = it })
-            }
-            item {
-                BackupCard(
-                    onExport = { exportLauncher.launch("gamedesk-backup-${LocalDate.now()}.json") },
-                    onImport = { importLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
+                StaffCard(
+                    state = state,
+                    onActivate = { page = SettingsPage.ACTIVATE },
+                    onManage = { page = SettingsPage.STAFF },
+                    onLogout = viewModel::logout,
                 )
+            }
+            // PIN management is owner territory in staff mode (the PIN is the
+            // recovery route); legacy mode keeps it exactly as before.
+            if (state.auth.can(AppPermission.MANAGE_STAFF)) {
+                item {
+                    SecurityCard(
+                        pinSet = state.settings.pinHash != null,
+                        staffMode = state.auth.mode == AuthenticationMode.STAFF_ACCOUNTS,
+                        onAction = { pinDialog = it },
+                    )
+                }
+            }
+            if (state.auth.can(AppPermission.BACKUP_EXPORT) ||
+                state.auth.can(AppPermission.BACKUP_IMPORT)
+            ) {
+                item {
+                    BackupCard(
+                        canExport = state.auth.can(AppPermission.BACKUP_EXPORT),
+                        canImport = state.auth.can(AppPermission.BACKUP_IMPORT),
+                        onExport = { exportLauncher.launch("gamedesk-backup-${LocalDate.now()}.json") },
+                        onImport = { importLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
+                    )
+                }
             }
             item {
                 UpdateCard()
@@ -223,6 +266,8 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
 }
 
 private enum class PinDialogKind { SET, CHANGE, REMOVE }
+
+private enum class SettingsPage { MAIN, ACTIVATE, STAFF }
 
 @Composable
 private fun SectionTitle(text: String) {
@@ -376,8 +421,77 @@ private fun AppearanceCard(dark: Boolean, onChange: (Boolean) -> Unit) {
     }
 }
 
+/**
+ * Staff accounts entry point. Legacy mode: optional activation. Staff mode:
+ * the current user, management (MANAGE_STAFF only) and logout.
+ */
 @Composable
-private fun SecurityCard(pinSet: Boolean, onAction: (PinDialogKind) -> Unit) {
+private fun StaffCard(
+    state: SettingsUiState,
+    onActivate: () -> Unit,
+    onManage: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    var confirmLogout by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+        if (state.auth.mode == AuthenticationMode.LEGACY_PIN) {
+            GDCard(modifier = Modifier.fillMaxWidth()) {
+                SectionTitle(stringResource(R.string.staff_activate_title))
+                Text(
+                    text = stringResource(R.string.staff_activate_optional),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                GDButton(
+                    text = stringResource(R.string.staff_activate_title),
+                    onClick = onActivate,
+                    style = GDButtonStyle.SECONDARY,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        } else {
+            CurrentUserCard(state = StaffManageUiState(auth = state.auth, loaded = true))
+            GDCard(modifier = Modifier.fillMaxWidth()) {
+                SectionTitle(stringResource(R.string.staff_manage_title))
+                if (state.auth.can(AppPermission.MANAGE_STAFF)) {
+                    GDButton(
+                        text = stringResource(R.string.staff_manage_title),
+                        onClick = onManage,
+                        style = GDButtonStyle.SECONDARY,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                GDButton(
+                    text = stringResource(R.string.staff_logout),
+                    onClick = { confirmLogout = true },
+                    style = GDButtonStyle.DANGER,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text(stringResource(R.string.staff_logout)) },
+            text = { Text(stringResource(R.string.staff_logout_confirm)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmLogout = false
+                    onLogout()
+                }) { Text(stringResource(R.string.staff_logout)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLogout = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SecurityCard(pinSet: Boolean, staffMode: Boolean, onAction: (PinDialogKind) -> Unit) {
     GDCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
             SectionTitle(stringResource(R.string.settings_section_security))
@@ -398,11 +512,15 @@ private fun SecurityCard(pinSet: Boolean, onAction: (PinDialogKind) -> Unit) {
                         onClick = { onAction(PinDialogKind.CHANGE) },
                         style = GDButtonStyle.SECONDARY,
                     )
-                    GDButton(
-                        text = stringResource(R.string.settings_pin_remove),
-                        onClick = { onAction(PinDialogKind.REMOVE) },
-                        style = GDButtonStyle.DANGER,
-                    )
+                    // In staff mode the PIN is the owner-recovery route and
+                    // must stay set; the repository refuses removal too.
+                    if (!staffMode) {
+                        GDButton(
+                            text = stringResource(R.string.settings_pin_remove),
+                            onClick = { onAction(PinDialogKind.REMOVE) },
+                            style = GDButtonStyle.DANGER,
+                        )
+                    }
                 }
             } else {
                 GDButton(
@@ -417,7 +535,12 @@ private fun SecurityCard(pinSet: Boolean, onAction: (PinDialogKind) -> Unit) {
 }
 
 @Composable
-private fun BackupCard(onExport: () -> Unit, onImport: () -> Unit) {
+private fun BackupCard(
+    canExport: Boolean,
+    canImport: Boolean,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+) {
     GDCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
             SectionTitle(stringResource(R.string.settings_section_backup))
@@ -426,17 +549,21 @@ private fun BackupCard(onExport: () -> Unit, onImport: () -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            GDButton(
-                text = stringResource(R.string.settings_backup_export),
-                onClick = onExport,
-                style = GDButtonStyle.SECONDARY,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            GDButton(
-                text = stringResource(R.string.settings_backup_import),
-                onClick = onImport,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            if (canExport) {
+                GDButton(
+                    text = stringResource(R.string.settings_backup_export),
+                    onClick = onExport,
+                    style = GDButtonStyle.SECONDARY,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (canImport) {
+                GDButton(
+                    text = stringResource(R.string.settings_backup_import),
+                    onClick = onImport,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
@@ -640,10 +767,17 @@ private fun AuditCard(state: SettingsUiState) {
             } else {
                 state.audit.forEach { event ->
                     Column {
+                        val actorName = event.actorStaffId?.let { state.staffNames[it] }
+                            ?: stringResource(R.string.audit_actor_unknown)
                         Text(
                             text = "${Formatting.dateTime(event.atWall)} — ${event.action.auditLabel()}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = actorName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         event.detail?.let { detail ->
                             Text(

@@ -2,6 +2,10 @@ package com.deeper.gamedesk.data.repo
 
 import android.util.Base64
 import androidx.room.withTransaction
+import com.deeper.gamedesk.data.auth.AppPermission
+import com.deeper.gamedesk.data.auth.AuthSessionProvider
+import com.deeper.gamedesk.data.auth.AuthenticationMode
+import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.GameDeskDatabase
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.SettingsDao
@@ -29,6 +33,7 @@ private fun ShopSettings.isValid(): Boolean =
 class SettingsRepository(
     private val db: GameDeskDatabase,
     private val audit: AuditLogger? = null,
+    private val auth: AuthSessionProvider? = null,
 ) {
     private val dao: SettingsDao = db.settingsDao()
 
@@ -41,8 +46,26 @@ class SettingsRepository(
      * Saves the settings and audits the change in one transaction: either both are written
      * or neither is. Invalid settings (negative money, unknown payment method) are refused
      * and nothing is written.
+     *
+     * The PIN material and the authentication mode are NOT writable through here:
+     * they are preserved from the stored row whatever the caller passes, so a
+     * settings save can never clear the recovery PIN or flip the auth mode.
+     * PIN changes go through [setPin]/[clearPin]; the mode flips only through
+     * staff activation.
      */
     suspend fun save(settings: ShopSettings): Outcome<Unit> {
+        if (!settings.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
+        val stored = current()
+        return saveInternal(
+            settings.copy(
+                pinHash = stored.pinHash,
+                pinSalt = stored.pinSalt,
+                authenticationMode = stored.authenticationMode,
+            ),
+        )
+    }
+
+    private suspend fun saveInternal(settings: ShopSettings): Outcome<Unit> {
         if (!settings.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         db.withTransaction {
             dao.upsert(settings.copy(id = 1))
@@ -72,10 +95,14 @@ class SettingsRepository(
      * the UI cannot bypass this: the repository is the check.
      */
     suspend fun setPin(oldPin: String?, pin: String): Outcome<Unit> {
+        // In staff mode the shared PIN is the owner-recovery route: only a
+        // MANAGE_STAFF holder (the owner) may set or change it, or a cashier
+        // could plant a PIN and recover into the owner account.
+        if (!auth.allowed(AppPermission.MANAGE_STAFF)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (!pin.matches(Regex("\\d{4,8}"))) return Outcome.Fail(FailReason.INVALID_INPUT)
         if (current().pinHash != null && !verifyPin(oldPin ?: "")) return Outcome.Fail(FailReason.WRONG_PIN)
         val salt = ByteArray(PIN_SALT_BYTES).also(SecureRandom()::nextBytes)
-        val saved = save(
+        val saved = saveInternal(
             current().copy(
                 pinSalt = Base64.encodeToString(salt, Base64.NO_WRAP),
                 pinHash = Base64.encodeToString(hash(pin, salt), Base64.NO_WRAP),
@@ -96,8 +123,16 @@ class SettingsRepository(
     }
 
     suspend fun clearPin(pin: String): Outcome<Unit> {
+        if (!auth.allowed(AppPermission.MANAGE_STAFF)) return Outcome.Fail(FailReason.UNAUTHORIZED)
+        // In staff mode the PIN must remain stored: it is the only recovery
+        // route if the owner forgets their passcode.
+        if (AuthenticationMode.fromStored(current().authenticationMode) ==
+            AuthenticationMode.STAFF_ACCOUNTS
+        ) {
+            return Outcome.Fail(FailReason.INVALID_STATE)
+        }
         if (!verifyPin(pin)) return Outcome.Fail(FailReason.WRONG_PIN)
-        val saved = save(current().copy(pinHash = null, pinSalt = null))
+        val saved = saveInternal(current().copy(pinHash = null, pinSalt = null))
         if (saved is Outcome.Fail) return saved
         audit?.log(AuditAction.PIN_CHANGED, "settings", null, "cleared")
         return Outcome.Ok(Unit)

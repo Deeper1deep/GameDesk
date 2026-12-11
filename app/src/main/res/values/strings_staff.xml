@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Employee accounts and role permissions (feature 4) -->
+
+
+    <!-- Shared staff fields -->
+    <string name="label_staff_name">اسم الموظف</string>
+    <string name="label_phone">رقم الهاتف</string>
+    <string name="label_role">الدور</string>
+    <string name="label_passcode">رمز الدخول</string>
+    <string name="label_passcode_confirm">تأكيد رمز الدخول</string>
+    <string name="label_passcode_new">رمز الدخول الجديد</string>
+    <string name="label_staff_active">نشط</string>
+    <string name="label_staff_inactive">غير نشط</string>
+
+    <!-- Sign-in -->
+    <string name="staff_sign_in_title">تسجيل دخول الموظفين</string>
+    <string name="staff_sign_in_subtitle">أدخل بيانات حسابك للمتابعة</string>
+    <string name="staff_sign_in_action">تسجيل الدخول</string>
+    <string name="err_sign_in_invalid">بيانات الدخول غير صحيحة</string>
+    <string name="err_sign_in_inactive">هذا الحساب غير نشط</string>
+    <string name="err_sign_in_failed">تعذر تسجيل الدخول</string>
+
+    <!-- Activation -->
+    <string name="staff_activate_title">تفعيل حسابات الموظفين</string>
+    <string name="staff_activate_explanation">يمكنك إنشاء حسابات مستقلة للموظفين وتحديد صلاحيات كل دور. سيظل التطبيق يعمل دون الحاجة إلى اتصال بالإنترنت.</string>
+    <string name="staff_activate_optional">حسابات الموظفين اختيارية. فعّلها إذا كنت تريد أن يسجل كل موظف الدخول بحسابه الخاص وتحديد صلاحياته.</string>
+    <string name="label_current_pin">الرقم السري الحالي</string>
+    <string name="label_owner_name">اسم المالك</string>
+    <string name="staff_activate_warning">بعد التفعيل، سيحتاج كل موظف إلى تسجيل الدخول باستخدام حسابه الخاص.</string>
+    <string name="msg_staff_mode_activated">تم تفعيل حسابات الموظفين. سجّل الدخول بحساب المالك.</string>
+
+    <!-- Owner recovery -->
+    <string name="staff_recovery_title">استعادة حساب المالك</string>
+    <string name="staff_recovery_message">استخدم الرقم السري الرئيسي الذي كنت تستخدمه قبل تفعيل حسابات الموظفين لاستعادة الوصول إلى حساب المالك.</string>
+    <string name="label_master_pin">الرقم السري الرئيسي</string>
+    <string name="staff_recovery_action">استعادة الحساب</string>
+    <string name="msg_owner_recovered">تمت استعادة حساب المالك بنجاح</string>
+    <string name="err_recovery_pin">تعذر التحقق من الرقم السري الرئيسي</string>
+
+    <!-- Staff management -->
+    <string name="staff_manage_title">إدارة الموظفين</string>
+    <string name="staff_add">إضافة موظف</string>
+    <string name="staff_edit">تعديل البيانات</string>
+    <string name="staff_reset_passcode">إعادة تعيين رمز الدخول</string>
+    <string name="staff_deactivate">تعطيل الحساب</string>
+    <string name="staff_reactivate">تفعيل الحساب</string>
+    <string name="staff_empty">لا يوجد موظفون بعد</string>
+    <string name="msg_staff_saved">تم حفظ بيانات الموظف</string>
+    <string name="err_staff_save_failed">تعذر حفظ بيانات الموظف</string>
+
+    <!-- Reset dialog -->
+    <string name="staff_reset_message">سيتم إنشاء رمز دخول جديد لهذا الموظف. لن يعمل الرمز القديم بعد إعادة التعيين.</string>
+    <string name="msg_passcode_updated">تم تحديث رمز الدخول بنجاح</string>
+
+    <!-- Deactivate dialog -->
+    <string name="staff_deactivate_title">تعطيل حساب الموظف</string>
+    <string name="staff_deactivate_message">لن يتمكن هذا الموظف من تسجيل الدخول بعد تعطيل حسابه. ستظل سجلات عملياته السابقة محفوظة.</string>
+
+    <!-- Current user / logout -->
+    <string name="staff_current_user">المستخدم الحالي</string>
+    <string name="staff_signed_in_at">وقت تسجيل الدخول: %1$s</string>
+    <string name="staff_status_connected">الحالة: متصل</string>
+    <string name="staff_no_user">لا يوجد مستخدم مسجل الدخول</string>
+    <string name="staff_logout">تسجيل الخروج</string>
+    <string name="staff_logout_confirm">هل تريد تسجيل الخروج من حسابك؟</string>
+
+    <!-- Audit actor -->
+    <string name="audit_actor_unknown">مستخدم سابق أو غير محدد</string>
+
+    <!-- Validation / authorization errors -->
+    <string name="err_unauthorized">ليس لديك صلاحية لتنفيذ هذا الإجراء</string>
+    <string name="err_staff_name_required">يرجى إدخال اسم الموظف</string>
+    <string name="err_staff_phone_invalid">يرجى إدخال رقم هاتف صحيح</string>
+    <string name="err_staff_phone_used">رقم الهاتف مستخدم بالفعل</string>
+    <string name="err_staff_passcode_short">رمز الدخول يجب أن يتكون من ٦ أرقام على الأقل</string>
+    <string name="err_staff_passcode_mismatch">رمزا الدخول غير متطابقين</string>
+    <string name="err_staff_last_owner">لا يمكن تعطيل أو تخفيض دور آخر مالك نشط</string>
+</resources>

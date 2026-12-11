@@ -4,6 +4,9 @@ import androidx.room.withTransaction
 import com.deeper.gamedesk.billing.BusinessDay
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.billing.TimeSource
+import com.deeper.gamedesk.data.auth.AppPermission
+import com.deeper.gamedesk.data.auth.AuthSessionProvider
+import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.DailyClosing
 import com.deeper.gamedesk.data.db.GameDeskDatabase
 import java.time.LocalDate
@@ -31,6 +34,7 @@ class DailyClosingRepository(
     private val time: TimeSource,
     private val audit: AuditLogger,
     private val reports: ReportRepository,
+    private val auth: AuthSessionProvider? = null,
 ) {
     private val dao = db.closingDao()
 
@@ -38,9 +42,17 @@ class DailyClosingRepository(
 
     suspend fun forDate(date: LocalDate): DailyClosing? = dao.forDate(date.toString())
 
-    /** The figures a closing of [date] would record right now. Used to preview before confirming. */
-    suspend fun preview(date: LocalDate, zone: ZoneId): PeriodReport =
-        reports.report(BusinessDay.startOf(date, zone), BusinessDay.endExclusiveOf(date, zone))
+    /**
+     * The figures a closing of [date] would record right now. Used to preview before
+     * confirming. Part of closing, so it requires DAY_CLOSING; the figures come from
+     * the ungated internal computation, since the closing check already ran.
+     */
+    suspend fun preview(date: LocalDate, zone: ZoneId): Outcome<PeriodReport> {
+        if (!auth.allowed(AppPermission.DAY_CLOSING)) return Outcome.Fail(FailReason.UNAUTHORIZED)
+        return Outcome.Ok(
+            reports.reportInternal(BusinessDay.startOf(date, zone), BusinessDay.endExclusiveOf(date, zone)),
+        )
+    }
 
     /**
      * Records the final closing of a day that is over. Today is refused while it is still in
@@ -48,13 +60,16 @@ class DailyClosingRepository(
      * be closed once; use [reopen] to correct one.
      */
     suspend fun close(date: LocalDate, zone: ZoneId, actualCash: Money, note: String?): Outcome<DailyClosing> {
+        if (!auth.allowed(AppPermission.DAY_CLOSING)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (actualCash.isNegative) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<DailyClosing>> {
             val today = BusinessDay.dateOf(time.wallMillis(), zone)
             if (!date.isBefore(today)) return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
             if (dao.forDate(date.toString()) != null) return@withTransaction Outcome.Fail(FailReason.ALREADY_CLOSED)
 
-            val report = preview(date, zone)
+            val report = reports.reportInternal(
+                BusinessDay.startOf(date, zone), BusinessDay.endExclusiveOf(date, zone),
+            )
             val expected = report.expectedCash
             val closing = DailyClosing(
                 businessDate = date.toString(),
@@ -89,8 +104,9 @@ class DailyClosingRepository(
      * stays in the audit log with its figures) and the day takes postings again until it is
      * closed anew. A day that was never closed cannot be reopened.
      */
-    suspend fun reopen(date: LocalDate, note: String? = null): Outcome<Unit> =
-        db.withTransaction<Outcome<Unit>> {
+    suspend fun reopen(date: LocalDate, note: String? = null): Outcome<Unit> {
+        if (!auth.allowed(AppPermission.DAY_CLOSING)) return Outcome.Fail(FailReason.UNAUTHORIZED)
+        return db.withTransaction<Outcome<Unit>> {
             val closing = dao.forDate(date.toString())
                 ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
             dao.delete(closing)
@@ -103,4 +119,5 @@ class DailyClosingRepository(
             )
             Outcome.Ok(Unit)
         }
+    }
 }

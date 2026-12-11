@@ -228,7 +228,7 @@ class PaymentFixesTest {
         val settlement = payments.settlementOfSession(session).value()
         assertEquals(0L, settlement.paid.minor)
         assertEquals(3_000L, settlement.remaining.minor)
-        val debts = reports.debts()
+        val debts = reports.debts().value()
         assertEquals(1, debts.size)
         assertEquals(0L, debts.single().paidMinor)
         assertEquals(3_000L, debts.single().totalMinor)

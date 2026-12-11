@@ -1,6 +1,9 @@
 package com.deeper.gamedesk.data.repo
 
 import androidx.room.withTransaction
+import com.deeper.gamedesk.data.auth.AppPermission
+import com.deeper.gamedesk.data.auth.AuthSessionProvider
+import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.GameDeskDatabase
 import com.deeper.gamedesk.data.db.Product
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +30,7 @@ private fun ProductDraft.isValid(): Boolean =
 class ProductRepository(
     private val db: GameDeskDatabase,
     private val audit: AuditLogger,
+    private val auth: AuthSessionProvider? = null,
 ) {
     private val dao = db.productDao()
 
@@ -37,6 +41,7 @@ class ProductRepository(
     fun observeLowStock(): Flow<List<Product>> = dao.observeLowStock()
 
     suspend fun add(draft: ProductDraft): Outcome<Long> {
+        if (!auth.allowed(AppPermission.MANAGE_PRODUCTS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Long>> {
             if (dao.countActiveWithName(draft.name.trim(), 0L) > 0) {
@@ -60,6 +65,7 @@ class ProductRepository(
 
     /** Edits name, category, prices, alert level and stock tracking. Never touches old sales. */
     suspend fun update(id: Long, draft: ProductDraft): Outcome<Unit> {
+        if (!auth.allowed(AppPermission.MANAGE_PRODUCTS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Unit>> {
             val old = dao.get(id) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
@@ -89,18 +95,22 @@ class ProductRepository(
     }
 
     /** Hides (or restores) a product. Its history stays; it is never deleted. */
-    suspend fun setActive(id: Long, active: Boolean): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
+    suspend fun setActive(id: Long, active: Boolean): Outcome<Unit> {
+        if (!auth.allowed(AppPermission.MANAGE_PRODUCTS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
+        return db.withTransaction<Outcome<Unit>> {
         val product = dao.get(id) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         dao.update(product.copy(active = active))
-        Outcome.Ok(Unit)
+            Outcome.Ok(Unit)
+        }
     }
 
     /**
      * Adds ([delta] > 0, a purchase) or removes ([delta] < 0, loss or count correction) stock.
      * The quantity can never go below zero. Returns the new quantity.
      */
-    suspend fun adjustStock(id: Long, delta: Int, note: String? = null): Outcome<Int> =
-        db.withTransaction<Outcome<Int>> {
+    suspend fun adjustStock(id: Long, delta: Int, note: String? = null): Outcome<Int> {
+        if (!auth.allowed(AppPermission.MANAGE_PRODUCTS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
+        return db.withTransaction<Outcome<Int>> {
             val product = dao.get(id) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
             if (!product.trackStock || delta == 0) return@withTransaction Outcome.Fail(FailReason.INVALID_STATE)
             val newQty = product.stockQty + delta
@@ -114,4 +124,5 @@ class ProductRepository(
             )
             Outcome.Ok(newQty)
         }
+    }
 }

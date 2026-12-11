@@ -10,6 +10,7 @@ import com.deeper.gamedesk.billing.PlannedTime
 import com.deeper.gamedesk.billing.SessionClock
 import com.deeper.gamedesk.billing.SessionStatus
 import com.deeper.gamedesk.data.AppContainer
+import com.deeper.gamedesk.data.auth.AppPermission
 import com.deeper.gamedesk.data.db.Customer
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.Product
@@ -86,6 +87,9 @@ data class HomeUiState(
     val currencySymbol: String = "",
     /** Payment methods the payment dialog may offer, from settings. */
     val paymentMethods: List<PaymentMethod> = PaymentMethod.entries,
+    /** Presentation gates; the repositories enforce APPLY_DISCOUNT / VOID_SALE. */
+    val canDiscount: Boolean = true,
+    val canVoid: Boolean = true,
 )
 
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
@@ -123,7 +127,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         container.sales.observeOpenItemTotals(),
     ) { open, totals -> open to totals.associate { it.sessionId to it.totalMinor } }
 
-    val state: StateFlow<HomeUiState> = combine(
+    private val baseState: Flow<HomeUiState> = combine(
         container.stations.observeActive(),
         openSessions,
         container.settings.observe(),
@@ -131,6 +135,13 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         tick,
     ) { stations, open, settings, money, _ ->
         buildState(stations, open.first, open.second, settings, money.first, money.second)
+    }
+
+    val state: StateFlow<HomeUiState> = combine(baseState, container.auth.state) { loaded, auth ->
+        loaded.copy(
+            canDiscount = auth.can(AppPermission.APPLY_DISCOUNT),
+            canVoid = auth.can(AppPermission.VOID_SALE),
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
     /** The receipt of the session that just finished, shown until dismissed. */

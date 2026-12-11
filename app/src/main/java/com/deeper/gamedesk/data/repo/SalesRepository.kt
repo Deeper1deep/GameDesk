@@ -6,6 +6,9 @@ import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.billing.SessionStatus
 import com.deeper.gamedesk.billing.Settlement
 import com.deeper.gamedesk.billing.TimeSource
+import com.deeper.gamedesk.data.auth.AppPermission
+import com.deeper.gamedesk.data.auth.AuthSessionProvider
+import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.GameDeskDatabase
 import com.deeper.gamedesk.data.db.Payment
 import com.deeper.gamedesk.data.db.PaymentMethod
@@ -39,6 +42,7 @@ class SalesRepository(
     private val db: GameDeskDatabase,
     private val time: TimeSource,
     private val audit: AuditLogger,
+    private val auth: AuthSessionProvider? = null,
 ) {
     private val products = db.productDao()
     private val items = db.sessionItemDao()
@@ -106,7 +110,9 @@ class SalesRepository(
      * at sale time is what comes back ([SessionItem.stockTakenQty]) — even if the product
      * no longer tracks stock, the units taken then are still owed back.
      */
-    suspend fun voidSessionItem(itemId: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
+    suspend fun voidSessionItem(itemId: Long): Outcome<Unit> {
+        if (!auth.allowed(AppPermission.VOID_SALE)) return Outcome.Fail(FailReason.UNAUTHORIZED)
+        return db.withTransaction<Outcome<Unit>> {
         val item = items.get(itemId) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (item.voidedAtWall != null) return@withTransaction Outcome.Fail(FailReason.INVALID_STATE)
         val session = sessions.get(item.sessionId)
@@ -122,7 +128,8 @@ class SalesRepository(
             itemId,
             "product=${item.productName}; quantity=${item.quantity}; amount=${item.unitPriceMinor * item.quantity}",
         )
-        Outcome.Ok(Unit)
+            Outcome.Ok(Unit)
+        }
     }
 
     /**
@@ -171,6 +178,9 @@ class SalesRepository(
     ): Outcome<CompletedSale> {
         if (lines.isEmpty() || lines.any { it.quantity !in 1..MAX_QUANTITY } || discount.isNegative) {
             return Outcome.Fail(FailReason.INVALID_INPUT)
+        }
+        if (discount.isPositive && !auth.allowed(AppPermission.APPLY_DISCOUNT)) {
+            return Outcome.Fail(FailReason.UNAUTHORIZED)
         }
         if (payment != null && (!payment.amount.isPositive || payment.idempotencyKey.isBlank())) {
             return Outcome.Fail(FailReason.INVALID_INPUT)
@@ -333,7 +343,9 @@ class SalesRepository(
      * reopen the day first. Each line returns exactly the stock it took at sale time
      * ([SaleItem.stockTakenQty]), even if its product no longer tracks stock.
      */
-    suspend fun voidSale(saleId: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
+    suspend fun voidSale(saleId: Long): Outcome<Unit> {
+        if (!auth.allowed(AppPermission.VOID_SALE)) return Outcome.Fail(FailReason.UNAUTHORIZED)
+        return db.withTransaction<Outcome<Unit>> {
         val sale = sales.get(saleId) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (sale.status == SaleStatus.VOIDED) return@withTransaction Outcome.Fail(FailReason.INVALID_STATE)
         if (db.isClosedDay(businessDateOf(sale.createdAtWall))) {
@@ -357,7 +369,8 @@ class SalesRepository(
             saleId,
             "total=${sale.totalMinor}; refunded=${activePayments.sumOf { it.amountMinor }}; pointsRevoked=$revoked",
         )
-        Outcome.Ok(Unit)
+            Outcome.Ok(Unit)
+        }
     }
 
     private suspend fun completedSale(saleId: Long): Outcome<CompletedSale> {

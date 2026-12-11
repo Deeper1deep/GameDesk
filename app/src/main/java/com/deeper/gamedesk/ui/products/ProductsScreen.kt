@@ -79,12 +79,13 @@ fun ProductsScreen(viewModel: ProductsViewModel = appViewModel { ProductsViewMod
                 ProductRow(
                     product = product,
                     symbol = symbol,
+                    canManage = state.canManage,
                     onEdit = { editing = ProductEdit.Existing(product) },
                     onStock = { stockFor = product },
                 )
             }
         }
-        ExtendedFloatingActionButton(
+        if (state.canManage) ExtendedFloatingActionButton(
             onClick = { editing = ProductEdit.New },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -125,7 +126,13 @@ fun ProductsScreen(viewModel: ProductsViewModel = appViewModel { ProductsViewMod
 }
 
 @Composable
-private fun ProductRow(product: Product, symbol: String, onEdit: () -> Unit, onStock: () -> Unit) {
+private fun ProductRow(
+    product: Product,
+    symbol: String,
+    canManage: Boolean,
+    onEdit: () -> Unit,
+    onStock: () -> Unit,
+) {
     val tokens = GameDeskTokens.colors
     val low = product.trackStock && product.stockQty <= product.lowStockThreshold
 
@@ -169,7 +176,7 @@ private fun ProductRow(product: Product, symbol: String, onEdit: () -> Unit, onS
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        if (canManage) Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             TextButton(onClick = onEdit) { Text(stringResource(R.string.action_edit)) }
             if (product.trackStock) {
                 TextButton(onClick = onStock) { Text(stringResource(R.string.action_adjust_stock)) }

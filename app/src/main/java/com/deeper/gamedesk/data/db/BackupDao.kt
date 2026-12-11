@@ -67,6 +67,15 @@ interface BackupDao {
     @Query("SELECT * FROM audit_events")
     suspend fun allAuditEvents(): List<AuditEvent>
 
+    @Query("SELECT * FROM staff")
+    suspend fun allStaff(): List<Staff>
+
+    @Query("SELECT * FROM roles")
+    suspend fun allRoles(): List<StaffRole>
+
+    @Query("SELECT * FROM role_permissions")
+    suspend fun allRolePermissions(): List<RolePermission>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertCustomers(rows: List<Customer>)
 
@@ -120,6 +129,15 @@ interface BackupDao {
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertAuditEvents(rows: List<AuditEvent>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertStaff(rows: List<Staff>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertRoles(rows: List<StaffRole>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertRolePermissions(rows: List<RolePermission>)
 
     // Delete children before parents so foreign keys never block the wipe.
     @Query("DELETE FROM payments")
@@ -175,4 +193,18 @@ interface BackupDao {
 
     @Query("DELETE FROM shop_settings")
     suspend fun deleteSettings()
+
+    // Staff sessions are never exported; a restore clears them because the
+    // staff rows they reference are replaced wholesale.
+    @Query("DELETE FROM staff_sessions")
+    suspend fun deleteStaffSessions()
+
+    @Query("DELETE FROM role_permissions")
+    suspend fun deleteRolePermissions()
+
+    @Query("DELETE FROM staff")
+    suspend fun deleteStaff()
+
+    @Query("DELETE FROM roles")
+    suspend fun deleteRoles()
 }

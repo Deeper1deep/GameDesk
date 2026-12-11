@@ -1,12 +1,12 @@
 package com.deeper.gamedesk.ui.settings
 
-import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.viewModelScope
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.billing.RoundingPolicy
 import com.deeper.gamedesk.data.AppContainer
+import com.deeper.gamedesk.data.auth.AuthState
 import com.deeper.gamedesk.data.db.AuditEvent
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.ShopSettings
@@ -26,6 +26,9 @@ private const val AUDIT_VIEWER_LIMIT = 200
 data class SettingsUiState(
     val settings: ShopSettings = ShopSettings(),
     val audit: List<AuditEvent> = emptyList(),
+    val auth: AuthState = AuthState(),
+    /** Staff id -> current name, for audit actor display (history survives deactivation). */
+    val staffNames: Map<Long, String> = emptyMap(),
 )
 
 /** What the lock screen shows about the brute-force throttle. */
@@ -40,8 +43,15 @@ class SettingsViewModel(private val container: AppContainer) : ActionViewModel()
     val state: StateFlow<SettingsUiState> = combine(
         container.settings.observe(),
         container.database.auditDao().observeRecent(AUDIT_VIEWER_LIMIT),
-    ) { settings, audit ->
-        SettingsUiState(settings, audit)
+        container.auth.state,
+        container.staff.observeAll(),
+    ) { settings, audit, auth, staff ->
+        SettingsUiState(
+            settings = settings,
+            audit = audit,
+            auth = auth,
+            staffNames = staff.associate { it.id to it.name },
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
     /** Saves the shop and billing fields. Money arrives already parsed as whole pounds. */
@@ -97,10 +107,9 @@ class SettingsViewModel(private val container: AppContainer) : ActionViewModel()
 
     // Brute-force throttle for the lock screen. State lives in SharedPreferences, so it
     // survives process death; see PinLockout for the policy.
-    private val lockout = PinLockout(
-        container.appContext.getSharedPreferences("pin_lockout", Context.MODE_PRIVATE),
-        container.time,
-    )
+    // The container's instance, shared with activation and owner recovery:
+    // one counter for every door that verifies the shared PIN.
+    private val lockout = container.pinLockout
 
     private val _lockoutUi = MutableStateFlow(lockout.state().toUi())
     val lockoutUi: StateFlow<LockoutUi> = _lockoutUi.asStateFlow()
@@ -172,14 +181,22 @@ class SettingsViewModel(private val container: AppContainer) : ActionViewModel()
     /** Writes the full backup to the document the user picked, streaming, not via one big string. */
     fun exportBackup(target: Uri) = guarded {
         try {
-            val written = container.appContext.contentResolver.openOutputStream(target, "wt")?.use { out ->
+            val outcome = container.appContext.contentResolver.openOutputStream(target, "wt")?.use { out ->
                 container.backup.exportTo(out)
-                true
-            } ?: false
-            notify(if (written) R.string.msg_backup_exported else R.string.err_backup_write_failed)
+            }
+            when (outcome) {
+                is Outcome.Ok -> notify(R.string.msg_backup_exported)
+                is Outcome.Fail -> handle(outcome)
+                null -> notify(R.string.err_backup_write_failed)
+            }
         } catch (io: IOException) {
             notify(R.string.err_backup_write_failed)
         }
+    }
+
+    /** Ends the staff session; the gate returns to the sign-in screen. */
+    fun logout() = guarded {
+        handle(container.authentication.signOut())
     }
 
     /**

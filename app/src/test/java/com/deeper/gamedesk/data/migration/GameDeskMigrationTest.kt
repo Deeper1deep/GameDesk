@@ -15,6 +15,7 @@ import com.deeper.gamedesk.data.db.MIGRATION_4_5
 import com.deeper.gamedesk.data.db.MIGRATION_5_6
 import com.deeper.gamedesk.data.db.MIGRATION_6_7
 import com.deeper.gamedesk.data.db.MIGRATION_7_8
+import com.deeper.gamedesk.data.db.MIGRATION_8_9
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -29,7 +30,7 @@ import org.robolectric.RobolectricTestRunner
  * Room migration tests, one per supported upgrade path, on real SQLite.
  *
  * The schemas these tests migrate *from* live in `app/schemas/` — the Room
- * export directory, committed with 1.json–8.json. They reach the tests through
+ * export directory, committed with 1.json–9.json. They reach the tests through
  * the debug source set: `app/build.gradle.kts` merges `app/schemas/` into the
  * debug assets, so `MigrationTestHelper` finds them at
  * `<dbClass>/<version>.json` with no "schemas/" prefix. They must NOT live in
@@ -46,10 +47,12 @@ import org.robolectric.RobolectricTestRunner
  * schema's hash is ever stored in room_master_table and checked on reopen. 7.json
  * carries the true v7 hash (2907878188790cc169eb82e3bc8efac9, from the first Room
  * build of the v7 entities — the value the temporary IdentityHashProbeTest printed
- * before it was deleted). 8.json still carries the v7 hash as a placeholder for the
- * same reason: its true hash comes from the first Room build of the v8 entities
- * (see IdentityHashProbeTest), and the v7→v8 and chained tests fail identity
- * verification until 8.json carries it. The fixtures must still match the real old schemas, which is what these
+ * before it was deleted). 8.json carries the true v8 hash
+ * (8438b5ee488cd3d148b2dc95b663dceb, corroborated by the probe and Room's
+ * expected hash). 9.json still carries the v8 hash as a placeholder: its true
+ * hash comes from the first Room build of the v9 entities (see
+ * IdentityHashProbeTest), and the v8→v9 and chained tests fail identity
+ * verification until 9.json carries it. The fixtures must still match the real old schemas, which is what these
  * tests verify.
  *
  * Every test owns its database file (created, migrated, asserted, deleted); no wall
@@ -210,17 +213,17 @@ class GameDeskMigrationTest {
         }
     }
 
-    // ---- M-5: v1 -> v8, the full chain --------------------------------------------
+    // ---- M-5: v1 -> v9, the full chain --------------------------------------------
 
     @Test
-    fun v1ToV8_chainedMigrationKeepsEveryRow() {
+    fun v1ToV9_chainedMigrationKeepsEveryRow() {
         val db = helper.createDatabase(DB_NAME, 1)
         seedV1Everywhere(db)
         db.close()
 
         helper.runMigrationsAndValidate(
-            DB_NAME, 8, true,
-            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
+            DB_NAME, 9, true,
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
         ).use { migrated ->
             // M-6/M-7 invariants: row counts unchanged by the chain (the v3->v4 repair rewrites
             // values, never rows), and the repair ran: 700 handed on a 500 bill becomes 500.
@@ -242,6 +245,16 @@ class GameDeskMigrationTest {
             assertEquals(1L, migrated.count("daily_closings"))
             assertEquals(1L, migrated.count("operators"))
             assertEquals(1L, migrated.count("audit_events"))
+            // Staff accounts arrive seeded but empty of people, in legacy mode.
+            assertEquals(3L, migrated.count("roles"))
+            assertEquals(27L, migrated.count("role_permissions"))
+            assertEquals(0L, migrated.count("staff"))
+            assertEquals(0L, migrated.count("staff_sessions"))
+            assertEquals(
+                "LEGACY_PIN",
+                migrated.stringValue("SELECT authenticationMode FROM shop_settings WHERE id = 1"),
+            )
+            assertNull(migrated.longValue("SELECT actorStaffId FROM audit_events WHERE id = 1"))
             assertEquals(500L, migrated.longValue("SELECT amountMinor FROM payments WHERE id = 1"))
             assertEquals(0L, migrated.longValue("SELECT autoStop FROM sessions WHERE id = 1"))
             assertNull(migrated.longValue("SELECT defaultHourlyRateMinor FROM shop_settings WHERE id = 1"))
@@ -532,6 +545,159 @@ class GameDeskMigrationTest {
         }
     }
 
+    // ---- v8 -> v9 -----------------------------------------------------------------
+
+    @Test
+    fun v8ToV9_staffTablesSeededAndShopUnchanged() {
+        val db = helper.createDatabase(DB_NAME, 8)
+        seedStation(db)
+        db.execSQL(
+            "INSERT INTO shop_settings (id, shopName, currencySymbol, roundingPolicy, minimumChargeMinor, defaultHourlyRateMinor, enabledPaymentMethods, logoUri, darkTheme, pinHash, pinSalt) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(1, "shop", "ج.م", "PER_MINUTE_NEAREST", 0, 3000, null, null, 1, "pin-hash", "pin-salt"),
+        )
+        db.execSQL(
+            "INSERT INTO products (id, name, category, priceMinor, costMinor, stockQty, lowStockThreshold, trackStock, active) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(1, "pepsi", "drinks", 1000, null, 7, 0, 1, 1),
+        )
+        db.execSQL(
+            "INSERT INTO sales (id, createdAtWall, customerName, status, discountMinor, totalMinor, note, voidedAtWall, idempotencyKey, customerId) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(1, T, null, "COMPLETED", 0, 2000, null, null, null, null),
+        )
+        db.execSQL(
+            "INSERT INTO expenses (id, category, amountMinor, note, spentAtWall, operatorId, voidedAtWall) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(1, "RENT", 5000, null, T, null, null),
+        )
+        db.execSQL(
+            "INSERT INTO audit_events (id, atWall, operatorId, action, entityType, entityId, detail) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(1, T, null, "SESSION_FINISHED", "session", 1, "total=2000"),
+        )
+        db.close()
+
+        helper.runMigrationsAndValidate(DB_NAME, 9, true, MIGRATION_8_9).use { migrated ->
+            assertEquals(9, migrated.version)
+            // The shop is exactly as it was: PIN preserved, legacy mode, data intact.
+            assertEquals("pin-hash", migrated.stringValue("SELECT pinHash FROM shop_settings WHERE id = 1"))
+            assertEquals("pin-salt", migrated.stringValue("SELECT pinSalt FROM shop_settings WHERE id = 1"))
+            assertEquals(
+                "LEGACY_PIN",
+                migrated.stringValue("SELECT authenticationMode FROM shop_settings WHERE id = 1"),
+            )
+            assertEquals(7L, migrated.longValue("SELECT stockQty FROM products WHERE id = 1"))
+            assertEquals(2000L, migrated.longValue("SELECT totalMinor FROM sales WHERE id = 1"))
+            assertEquals(5000L, migrated.longValue("SELECT amountMinor FROM expenses WHERE id = 1"))
+            // Old audit entries keep their text and gain a null actor.
+            assertEquals("SESSION_FINISHED", migrated.stringValue("SELECT action FROM audit_events WHERE id = 1"))
+            assertEquals("total=2000", migrated.stringValue("SELECT detail FROM audit_events WHERE id = 1"))
+            assertEquals(T, migrated.longValue("SELECT atWall FROM audit_events WHERE id = 1"))
+            assertNull(migrated.longValue("SELECT actorStaffId FROM audit_events WHERE id = 1"))
+
+            // Three seeded roles with fixed ids, no staff, no sessions.
+            assertEquals(3L, migrated.count("roles"))
+            assertEquals(0L, migrated.count("staff"))
+            assertEquals(0L, migrated.count("staff_sessions"))
+            assertEquals("OWNER", migrated.stringValue("SELECT roleType FROM roles WHERE id = 1"))
+            assertEquals("MANAGER", migrated.stringValue("SELECT roleType FROM roles WHERE id = 2"))
+            assertEquals("CASHIER", migrated.stringValue("SELECT roleType FROM roles WHERE id = 3"))
+
+            // All 27 permission cells, exact matrix: owner 9, manager 6, cashier 0.
+            assertEquals(27L, migrated.count("role_permissions"))
+            assertEquals(
+                9L,
+                migrated.longValue("SELECT COUNT(*) FROM role_permissions WHERE roleId = 1 AND isGranted = 1"),
+            )
+            assertEquals(
+                6L,
+                migrated.longValue("SELECT COUNT(*) FROM role_permissions WHERE roleId = 2 AND isGranted = 1"),
+            )
+            assertEquals(
+                0L,
+                migrated.longValue("SELECT COUNT(*) FROM role_permissions WHERE roleId = 3 AND isGranted = 1"),
+            )
+            for (denied in listOf("BACKUP_EXPORT", "BACKUP_IMPORT", "MANAGE_STAFF")) {
+                assertEquals(
+                    0L,
+                    migrated.longValue(
+                        "SELECT isGranted FROM role_permissions WHERE roleId = 2 AND permissionId = '$denied'",
+                    ),
+                )
+            }
+            for (granted in listOf(
+                "APPLY_DISCOUNT", "VOID_SALE", "RECORD_EXPENSE",
+                "VIEW_REPORTS", "DAY_CLOSING", "MANAGE_PRODUCTS",
+            )) {
+                assertEquals(
+                    1L,
+                    migrated.longValue(
+                        "SELECT isGranted FROM role_permissions WHERE roleId = 2 AND permissionId = '$granted'",
+                    ),
+                )
+            }
+
+            // Indices exist, including the audit actor index.
+            for (index in listOf(
+                "index_roles_roleType",
+                "index_staff_normalizedPhone",
+                "index_staff_roleId",
+                "index_staff_isActive",
+                "index_staff_sessions_staffId",
+                "index_staff_sessions_endedAt",
+                "index_audit_events_actorStaffId",
+            )) {
+                assertTrue(
+                    migrated.stringValue(
+                        "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = '$index'",
+                    ) != null,
+                )
+            }
+            // Composite PK on role_permissions, FKs as declared.
+            assertEquals(1, pkOf(migrated, "role_permissions", "roleId"))
+            assertEquals(2, pkOf(migrated, "role_permissions", "permissionId"))
+            assertEquals("roles|RESTRICT", migrated.foreignKey("staff", "roleId"))
+            assertEquals("roles|CASCADE", migrated.foreignKey("role_permissions", "roleId"))
+            assertEquals("staff|RESTRICT", migrated.foreignKey("staff_sessions", "staffId"))
+
+            // Unique normalized phone and FK enforcement are real.
+            migrated.execSQL("PRAGMA foreign_keys=ON")
+            assertThrows(SQLiteConstraintException::class.java) {
+                migrated.execSQL(
+                    "INSERT INTO staff (name, phone, normalizedPhone, roleId, credentialSalt, credentialHash, createdAt, updatedAt) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>("ghost", "01001234567", "01001234567", 999, ByteArray(0), ByteArray(0), T, T),
+                )
+            }
+            migrated.execSQL(
+                "INSERT INTO staff (id, name, phone, normalizedPhone, roleId, credentialSalt, credentialHash, createdAt, updatedAt) " +
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                arrayOf<Any?>(1, "owner", "01001234567", "01001234567", 1, ByteArray(0), ByteArray(0), T, T),
+            )
+            assertThrows(SQLiteConstraintException::class.java) {
+                migrated.execSQL(
+                    "INSERT INTO staff (name, phone, normalizedPhone, roleId, credentialSalt, credentialHash, createdAt, updatedAt) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>("dupe", "01001234567", "01001234567", 3, ByteArray(0), ByteArray(0), T, T),
+                )
+            }
+            // Defaults: credential version 1, active.
+            assertEquals(1L, migrated.longValue("SELECT credentialVersion FROM staff WHERE id = 1"))
+            assertEquals(1L, migrated.longValue("SELECT isActive FROM staff WHERE id = 1"))
+        }
+    }
+
+    /** 1-based position of [column] in [table]'s primary key, 0 when not part of it. */
+    private fun pkOf(db: SupportSQLiteDatabase, table: String, column: String): Int {
+        db.query("PRAGMA table_info($table)", emptyArray()).use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(1) == column) return c.getInt(5)
+            }
+        }
+        throw AssertionError("no column $column in $table")
+    }
+
     // ---- M-7: no destructive fallback ----------------------------------------------
 
     @Test
@@ -544,7 +710,8 @@ class GameDeskMigrationTest {
         )
         db.close()
 
-        // The v6 builder without MIGRATION_5_6: the open must fail loudly, never wipe.
+        // The current builder without the later migrations: the open must fail
+        // loudly, never wipe.
         val context = ApplicationProvider.getApplicationContext<Context>()
         val withoutMigration = Room.databaseBuilder(context, GameDeskDatabase::class.java, DB_NAME)
             .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
@@ -572,7 +739,13 @@ class GameDeskMigrationTest {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val dir = GameDeskDatabase::class.java.canonicalName
         val files = assets.list(dir)?.sorted().orEmpty()
-        assertEquals(listOf("1.json", "2.json", "3.json", "4.json", "5.json", "6.json", "7.json", "8.json"), files)
+        assertEquals(
+            listOf(
+                "1.json", "2.json", "3.json", "4.json", "5.json",
+                "6.json", "7.json", "8.json", "9.json",
+            ),
+            files,
+        )
 
         val built = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext<Context>(),
@@ -580,9 +753,12 @@ class GameDeskMigrationTest {
         ).allowMainThreadQueries().build()
         val version = built.openHelper.writableDatabase.version
         built.close()
-        assertEquals(8, version)
+        assertEquals(9, version)
 
-        val chain = listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+        val chain = listOf(
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+            MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+        )
         assertEquals(1, chain.first().startVersion)
         assertEquals(version, chain.last().endVersion)
         chain.zipWithNext { a, b -> assertEquals(a.endVersion, b.startVersion) }
@@ -738,7 +914,10 @@ class GameDeskMigrationTest {
     private fun openMigrated(): GameDeskDatabase {
         val context = ApplicationProvider.getApplicationContext<Context>()
         return Room.databaseBuilder(context, GameDeskDatabase::class.java, DB_NAME)
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+            .addMigrations(
+                MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+            )
             .allowMainThreadQueries()
             .build()
     }

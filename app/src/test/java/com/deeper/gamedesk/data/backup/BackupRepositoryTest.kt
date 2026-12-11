@@ -173,7 +173,7 @@ class BackupRepositoryTest {
         // (seedShop advances it to close that day), so anchor the range at 0
         // instead of the start of the current day, or the seeded day's figures
         // would fall outside the window and every total would read 0.
-        val r = reports.report(0, Long.MAX_VALUE)
+        val r = reports.report(0, Long.MAX_VALUE).value()
         return listOf(r.totalSales.minor, r.collected.minor, r.expenses.minor, r.outstanding.minor)
     }
 
@@ -207,7 +207,7 @@ class BackupRepositoryTest {
         seedShop()
         val root = JSONObject(exportText())
         assertEquals("gamedesk", root.getString("app"))
-        assertEquals(4, root.getInt("formatVersion"))
+        assertEquals(5, root.getInt("formatVersion"))
         assertTrue(root.getJSONArray("stations").length() == 1)
         // v3 carries a SHA-256 checksum over the canonical document.
         assertTrue(root.getString("checksum").matches(Regex("[0-9a-f]{64}")))
@@ -330,7 +330,7 @@ class BackupRepositoryTest {
 
         val json = exportText()
         val root = JSONObject(json)
-        assertEquals(4, root.getInt("formatVersion"))
+        assertEquals(5, root.getInt("formatVersion"))
         assertEquals(1, root.getJSONArray("suppliers").length())
         assertEquals(1, root.getJSONArray("supplier_purchases").length())
         assertEquals(1, root.getJSONArray("supplier_purchase_items").length())

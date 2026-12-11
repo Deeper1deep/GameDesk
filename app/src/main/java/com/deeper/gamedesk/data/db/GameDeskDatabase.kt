@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.deeper.gamedesk.data.auth.StaffSeed
 
 /**
  * v7: customers and loyalty.
@@ -66,6 +67,52 @@ val MIGRATION_7_8: Migration = object : Migration(7, 8) {
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_supplier_payments_supplierId` ON `supplier_payments` (`supplierId`)")
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_supplier_payments_purchaseId` ON `supplier_payments` (`purchaseId`)")
+    }
+}
+
+/**
+ * v9: employee accounts and role-based permissions.
+ *
+ * - New `roles` table: the three built-in roles with fixed ids 1/2/3 (owner,
+ *   manager, cashier), seeded below. `roleType` is unique.
+ * - New `staff` table: one row per employee; `normalizedPhone` is unique across
+ *   all staff, `roleId` references roles (RESTRICT). Only a salted PBKDF2
+ *   verifier is stored, never the passcode.
+ * - New `role_permissions` table: the explicit 3x9 grant matrix, seeded below;
+ *   composite primary key, FK to roles (CASCADE).
+ * - New `staff_sessions` table: sign-in history; at most one active row.
+ * - `audit_events.actorStaffId` (nullable, indexed, deliberately no foreign
+ *   key): who performed each action in staff mode. Pre-v9 rows keep NULL —
+ *   history is never rewritten or attributed after the fact.
+ * - `shop_settings.authenticationMode` defaults to 'LEGACY_PIN': an upgrading
+ *   shop keeps the shared PIN exactly as before, PIN hash included, until the
+ *   owner explicitly activates staff accounts.
+ * - Real foreign keys are safe here: these are NEW tables, not ALTERs.
+ */
+val MIGRATION_8_9: Migration = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `roles` (`id` INTEGER NOT NULL, `name` TEXT NOT NULL, `roleType` TEXT NOT NULL, `isSystemRole` INTEGER NOT NULL DEFAULT 1, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_roles_roleType` ON `roles` (`roleType`)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `staff` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `phone` TEXT NOT NULL, `normalizedPhone` TEXT NOT NULL, `roleId` INTEGER NOT NULL, `credentialSalt` BLOB NOT NULL, `credentialHash` BLOB NOT NULL, `credentialVersion` INTEGER NOT NULL DEFAULT 1, `isActive` INTEGER NOT NULL DEFAULT 1, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `lastSignedInAt` INTEGER, `deactivatedAt` INTEGER, FOREIGN KEY(`roleId`) REFERENCES `roles`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        )
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_staff_normalizedPhone` ON `staff` (`normalizedPhone`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_roleId` ON `staff` (`roleId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_isActive` ON `staff` (`isActive`)")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `role_permissions` (`roleId` INTEGER NOT NULL, `permissionId` TEXT NOT NULL, `isGranted` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`roleId`, `permissionId`), FOREIGN KEY(`roleId`) REFERENCES `roles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `staff_sessions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `staffId` INTEGER NOT NULL, `startedAt` INTEGER NOT NULL, `lastActivityAt` INTEGER NOT NULL, `endedAt` INTEGER, `endReason` TEXT, FOREIGN KEY(`staffId`) REFERENCES `staff`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_sessions_staffId` ON `staff_sessions` (`staffId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_sessions_endedAt` ON `staff_sessions` (`endedAt`)")
+        db.execSQL("ALTER TABLE audit_events ADD COLUMN actorStaffId INTEGER")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_audit_events_actorStaffId` ON `audit_events` (`actorStaffId`)")
+        db.execSQL("ALTER TABLE shop_settings ADD COLUMN authenticationMode TEXT NOT NULL DEFAULT 'LEGACY_PIN'")
+        StaffSeed.statements().forEach(db::execSQL)
     }
 }
 
@@ -208,8 +255,12 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
         DailyClosing::class,
         Operator::class,
         AuditEvent::class,
+        StaffRole::class,
+        Staff::class,
+        RolePermission::class,
+        StaffSession::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 abstract class GameDeskDatabase : RoomDatabase() {
@@ -229,14 +280,34 @@ abstract class GameDeskDatabase : RoomDatabase() {
     abstract fun reportDao(): ReportDao
     abstract fun closingDao(): ClosingDao
     abstract fun backupDao(): BackupDao
+    abstract fun staffRoleDao(): StaffRoleDao
+    abstract fun staffDao(): StaffDao
+    abstract fun rolePermissionDao(): RolePermissionDao
+    abstract fun staffSessionDao(): StaffSessionDao
 
     companion object {
         const val FILE_NAME = "gamedesk.db"
 
+        /**
+         * Seeds the built-in roles and permission matrix on a FRESH install,
+         * which never runs MIGRATION_8_9. INSERT OR IGNORE, so it can never
+         * overwrite an edited matrix. Exposed so tests that build the database
+         * directly seed exactly the way production does.
+         */
+        val SEED_CALLBACK: RoomDatabase.Callback = object : RoomDatabase.Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                StaffSeed.statements().forEach(db::execSQL)
+            }
+        }
+
         // No destructive fallback: a schema change must ship with a real migration.
         fun create(context: Context): GameDeskDatabase =
             Room.databaseBuilder(context.applicationContext, GameDeskDatabase::class.java, FILE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                    MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+                )
+                .addCallback(SEED_CALLBACK)
                 .build()
     }
 }
