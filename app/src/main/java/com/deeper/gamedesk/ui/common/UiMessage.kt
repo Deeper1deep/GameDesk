@@ -28,4 +28,5 @@ fun FailReason.messageRes(): Int = when (this) {
     FailReason.INVALID_CREDENTIALS -> R.string.err_sign_in_invalid
     FailReason.INACTIVE_ACCOUNT -> R.string.err_sign_in_inactive
     FailReason.LAST_OWNER -> R.string.err_staff_last_owner
+    FailReason.LAST_OWNER_MANAGE_STAFF -> R.string.err_staff_last_owner_permission
 }

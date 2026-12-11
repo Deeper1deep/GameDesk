@@ -576,7 +576,7 @@ data class AuditEvent(
  * A built-in staff role (owner / manager / cashier), seeded by MIGRATION_8_9 and
  * on fresh installs with fixed ids 1, 2, 3. Named [StaffRole] so it cannot clash
  * with the dormant [Role] enum of the operators scaffold. Built-in roles cannot
- * be renamed or deleted, and there is no role editor: [roleType] ("OWNER",
+ * be renamed or deleted; manager/cashier defaults are editable, owner's are not: [roleType] ("OWNER",
  * "MANAGER", "CASHIER") is the stable identifier business logic uses, [name] is
  * only the Arabic label shown to the owner.
  */
@@ -686,6 +686,32 @@ data class Staff(
 )
 data class RolePermission(
     val roleId: Long,
+    val permissionId: String,
+    @ColumnInfo(defaultValue = "0") val isGranted: Boolean = false,
+)
+
+/**
+ * One per-employee permission override: when a row exists for
+ * ([staffId], [permissionId]) it wins over the role default in
+ * `role_permissions`; clearing the row falls back to the role. No row means
+ * "no override", never an implicit grant. CASCADE so the row can never
+ * outlive its staff member (staff are deactivated, not deleted, but a backup
+ * restore replaces staff wholesale).
+ */
+@Entity(
+    tableName = "staff_permission_overrides",
+    primaryKeys = ["staffId", "permissionId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = Staff::class,
+            parentColumns = ["id"],
+            childColumns = ["staffId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class StaffPermissionOverride(
+    val staffId: Long,
     val permissionId: String,
     @ColumnInfo(defaultValue = "0") val isGranted: Boolean = false,
 )

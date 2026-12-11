@@ -69,6 +69,47 @@ interface RolePermissionDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(rows: List<RolePermission>)
+
+    /** Owner editing a role default (manager/cashier): insert or replace one cell. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(row: RolePermission)
+
+    /** Live matrix for the role-permissions screen and UI permission state. */
+    @Query("SELECT * FROM role_permissions ORDER BY roleId, permissionId")
+    fun observeAll(): Flow<List<RolePermission>>
+}
+
+@Dao
+interface StaffPermissionOverrideDao {
+    /** The override for one cell; null means no override, so the role default decides. */
+    @Query(
+        "SELECT isGranted FROM staff_permission_overrides " +
+            "WHERE staffId = :staffId AND permissionId = :permissionId",
+    )
+    suspend fun isGranted(staffId: Long, permissionId: String): Boolean?
+
+    @Query("SELECT * FROM staff_permission_overrides WHERE staffId = :staffId")
+    suspend fun forStaff(staffId: Long): List<StaffPermissionOverride>
+
+    @Query("SELECT * FROM staff_permission_overrides ORDER BY staffId, permissionId")
+    suspend fun all(): List<StaffPermissionOverride>
+
+    @Query("SELECT * FROM staff_permission_overrides ORDER BY staffId, permissionId")
+    fun observeAll(): Flow<List<StaffPermissionOverride>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(row: StaffPermissionOverride)
+
+    /** Clears one override: that permission falls back to the role default. */
+    @Query(
+        "DELETE FROM staff_permission_overrides " +
+            "WHERE staffId = :staffId AND permissionId = :permissionId",
+    )
+    suspend fun delete(staffId: Long, permissionId: String): Int
+
+    /** Clears every override of one employee (reset to role permissions). */
+    @Query("DELETE FROM staff_permission_overrides WHERE staffId = :staffId")
+    suspend fun deleteForStaff(staffId: Long): Int
 }
 
 @Dao

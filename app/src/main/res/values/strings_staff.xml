@@ -76,4 +76,26 @@
     <string name="err_staff_passcode_short">رمز الدخول يجب أن يتكون من ٦ أرقام على الأقل</string>
     <string name="err_staff_passcode_mismatch">رمزا الدخول غير متطابقين</string>
     <string name="err_staff_last_owner">لا يمكن تعطيل أو تخفيض دور آخر مالك نشط</string>
+
+    <!-- Permission defaults and per-employee overrides -->
+    <string name="staff_permissions_title">صلاحيات الموظف</string>
+    <string name="role_permissions_title">صلاحيات الأدوار</string>
+    <string name="staff_permissions_reset">إعادة تعيين إلى صلاحيات الدور</string>
+    <string name="staff_permission_clear">إلغاء التجاوز</string>
+    <string name="staff_permission_source_override">تجاوز خاص بالموظف</string>
+    <string name="staff_permission_source_role">من صلاحيات الدور</string>
+    <string name="role_permissions_hint">هذه هي الصلاحيات الافتراضية لكل دور. يمكن تجاوزها لموظف معين من صلاحيات الموظف.</string>
+    <string name="msg_permissions_updated">تم تحديث الصلاحيات</string>
+    <string name="err_staff_last_owner_permission">لا يمكن إزالة صلاحية إدارة الموظفين من آخر مالك نشط</string>
+
+    <!-- Permission labels -->
+    <string name="perm_apply_discount">تطبيق خصم</string>
+    <string name="perm_void_sale">إلغاء عملية بيع</string>
+    <string name="perm_record_expense">تسجيل مصروف</string>
+    <string name="perm_view_reports">عرض التقارير</string>
+    <string name="perm_day_closing">إغلاق اليوم</string>
+    <string name="perm_backup_export">تصدير نسخة احتياطية</string>
+    <string name="perm_backup_import">استيراد نسخة احتياطية</string>
+    <string name="perm_manage_staff">إدارة الموظفين</string>
+    <string name="perm_manage_products">إدارة المنتجات والمخزون</string>
 </resources>

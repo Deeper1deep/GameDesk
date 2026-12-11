@@ -80,6 +80,8 @@ val MIGRATION_7_8: Migration = object : Migration(7, 8) {
  *   verifier is stored, never the passcode.
  * - New `role_permissions` table: the explicit 3x9 grant matrix, seeded below;
  *   composite primary key, FK to roles (CASCADE).
+ * - New `staff_permission_overrides` table: per-employee grants/denials that
+ *   win over the role default; clearing a row falls back to the role.
  * - New `staff_sessions` table: sign-in history; at most one active row.
  * - `audit_events.actorStaffId` (nullable, indexed, deliberately no foreign
  *   key): who performed each action in staff mode. Pre-v9 rows keep NULL —
@@ -103,6 +105,9 @@ val MIGRATION_8_9: Migration = object : Migration(8, 9) {
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_staff_isActive` ON `staff` (`isActive`)")
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS `role_permissions` (`roleId` INTEGER NOT NULL, `permissionId` TEXT NOT NULL, `isGranted` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`roleId`, `permissionId`), FOREIGN KEY(`roleId`) REFERENCES `roles`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `staff_permission_overrides` (`staffId` INTEGER NOT NULL, `permissionId` TEXT NOT NULL, `isGranted` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`staffId`, `permissionId`), FOREIGN KEY(`staffId`) REFERENCES `staff`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         )
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS `staff_sessions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `staffId` INTEGER NOT NULL, `startedAt` INTEGER NOT NULL, `lastActivityAt` INTEGER NOT NULL, `endedAt` INTEGER, `endReason` TEXT, FOREIGN KEY(`staffId`) REFERENCES `staff`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )",
@@ -258,6 +263,7 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
         StaffRole::class,
         Staff::class,
         RolePermission::class,
+        StaffPermissionOverride::class,
         StaffSession::class,
     ],
     version = 9,
@@ -283,6 +289,7 @@ abstract class GameDeskDatabase : RoomDatabase() {
     abstract fun staffRoleDao(): StaffRoleDao
     abstract fun staffDao(): StaffDao
     abstract fun rolePermissionDao(): RolePermissionDao
+    abstract fun staffPermissionOverrideDao(): StaffPermissionOverrideDao
     abstract fun staffSessionDao(): StaffSessionDao
 
     companion object {

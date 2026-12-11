@@ -34,6 +34,7 @@ import com.deeper.gamedesk.data.db.SessionItem
 import com.deeper.gamedesk.data.db.SessionPause
 import com.deeper.gamedesk.data.db.ShopSettings
 import com.deeper.gamedesk.data.db.Staff
+import com.deeper.gamedesk.data.db.StaffPermissionOverride
 import com.deeper.gamedesk.data.db.StaffRole
 import com.deeper.gamedesk.data.db.Station
 import com.deeper.gamedesk.data.db.StationStatus
@@ -92,7 +93,9 @@ private const val FORMAT_VERSION = 5
  *   `supplier_purchase_items` and `supplier_payments` sections. The checksum covers
  *   them too, so a v4 file whose supplier records were tampered with is rejected
  *   like any other tampering. v4 predates staff accounts and still imports.
- * - v5 (current): adds the `staff`, `roles` and `rolePermissions` sections,
+ * - v5 (current): adds the `staff`, `roles`, `rolePermissions` and
+ *   `staffPermissionOverrides` sections (a v5 file without the overrides
+ *   section reads as no overrides),
  *   `authenticationMode` in settings, and `actorStaffId` on audit events.
  *   Credential material is NEVER exported — no passcodes, salts or hashes — so
  *   restored staff arrive with no credential and cannot sign in until the owner
@@ -198,6 +201,7 @@ class BackupRepository(
         val staff: List<Staff>,
         val roles: List<StaffRole>,
         val rolePermissions: List<RolePermission>,
+        val staffPermissionOverrides: List<StaffPermissionOverride>,
     )
 
     /**
@@ -233,6 +237,7 @@ class BackupRepository(
                 staff = dao.allStaff(),
                 roles = dao.allRoles(),
                 rolePermissions = dao.allRolePermissions(),
+                staffPermissionOverrides = dao.allStaffPermissionOverrides(),
             )
         }
         val exportedAt = time.wallMillis()
@@ -254,6 +259,9 @@ class BackupRepository(
             "staff" to { jsonArray(snapshot.staff, ::staffJson) },
             "roles" to { jsonArray(snapshot.roles, ::roleJson) },
             "rolePermissions" to { jsonArray(snapshot.rolePermissions, ::rolePermissionJson) },
+            "staffPermissionOverrides" to {
+                jsonArray(snapshot.staffPermissionOverrides, ::staffPermissionOverrideJson)
+            },
             "sessions" to { jsonArray(snapshot.sessions, ::sessionJson) },
             "sessionPauses" to { jsonArray(snapshot.sessionPauses, ::pauseJson) },
             "sessionItems" to { jsonArray(snapshot.sessionItems, ::sessionItemJson) },
@@ -423,6 +431,7 @@ class BackupRepository(
                 dao.deleteProducts()
                 dao.deleteOperators()
                 dao.deleteStaffSessions()
+                dao.deleteStaffPermissionOverrides()
                 dao.deleteRolePermissions()
                 dao.deleteStaff()
                 dao.deleteRoles()
@@ -441,6 +450,9 @@ class BackupRepository(
                 if (parsed.staff.isNotEmpty()) dao.insertStaff(parsed.staff)
                 if (parsed.rolePermissions.isNotEmpty()) {
                     dao.insertRolePermissions(parsed.rolePermissions)
+                }
+                if (parsed.staffPermissionOverrides.isNotEmpty()) {
+                    dao.insertStaffPermissionOverrides(parsed.staffPermissionOverrides)
                 }
                 reseedStaffDefaults(parsed)
                 if (parsed.sessions.isNotEmpty()) dao.insertSessions(parsed.sessions)
@@ -502,6 +514,7 @@ class BackupRepository(
         val staff: List<Staff>,
         val roles: List<StaffRole>,
         val rolePermissions: List<RolePermission>,
+        val staffPermissionOverrides: List<StaffPermissionOverride>,
     )
 
     /**
@@ -612,6 +625,14 @@ class BackupRepository(
             } else {
                 emptyList()
             },
+            // Overrides joined format v5 before it shipped; a v5 file without
+            // the section simply has no overrides.
+            staffPermissionOverrides = if (version >= 5) {
+                root.optJSONArray("staffPermissionOverrides")?.objects()
+                    ?.map(::staffPermissionOverrideFrom) ?: emptyList()
+            } else {
+                emptyList()
+            },
         )
         validate(parsed)
         return parsed
@@ -662,6 +683,10 @@ class BackupRepository(
         val permissionCells = parsed.rolePermissions.map { it.roleId to it.permissionId }
         if (permissionCells.toSet().size != permissionCells.size) {
             throw BadBackup("rolePermissions")
+        }
+        val overrideCells = parsed.staffPermissionOverrides.map { it.staffId to it.permissionId }
+        if (overrideCells.toSet().size != overrideCells.size) {
+            throw BadBackup("staffPermissionOverrides")
         }
 
         fun checkNonNegative(value: Long, key: String) {
@@ -816,6 +841,12 @@ class BackupRepository(
                 throw BadBackup("rolePermissions.permissionId")
             }
         }
+        parsed.staffPermissionOverrides.forEach {
+            if (it.staffId !in staffIds) throw BadBackup("staffPermissionOverrides.staffId")
+            if (AppPermission.entries.none { permission -> permission.name == it.permissionId }) {
+                throw BadBackup("staffPermissionOverrides.permissionId")
+            }
+        }
 
         parsed.sessions.forEach { if (it.stationId !in stationIds) throw BadBackup("sessions.stationId") }
         parsed.sessions.forEach {
@@ -916,6 +947,11 @@ class BackupRepository(
             fields += "staff" to root.get("staff")
             fields += "roles" to root.get("roles")
             fields += "rolePermissions" to root.get("rolePermissions")
+            // Present in every current export and covered by the checksum;
+            // absent in a v5 file written before overrides existed.
+            if (root.has("staffPermissionOverrides")) {
+                fields += "staffPermissionOverrides" to root.get("staffPermissionOverrides")
+            }
         }
         fields += listOf(
             "sessions" to root.get("sessions"),
@@ -1482,6 +1518,17 @@ class BackupRepository(
 
     private fun rolePermissionFrom(o: JSONObject) = RolePermission(
         roleId = o.reqLong("roleId"),
+        permissionId = o.reqString("permissionId"),
+        isGranted = o.reqBool("isGranted"),
+    )
+
+    private fun staffPermissionOverrideJson(p: StaffPermissionOverride) = JSONObject()
+        .put("staffId", p.staffId)
+        .put("permissionId", p.permissionId)
+        .put("isGranted", p.isGranted)
+
+    private fun staffPermissionOverrideFrom(o: JSONObject) = StaffPermissionOverride(
+        staffId = o.reqLong("staffId"),
         permissionId = o.reqString("permissionId"),
         isGranted = o.reqBool("isGranted"),
     )

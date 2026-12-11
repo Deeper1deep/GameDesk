@@ -41,4 +41,7 @@ enum class FailReason {
 
     /** The operation would leave staff mode without an active owner. */
     LAST_OWNER,
+
+    /** The change would leave no active owner holding MANAGE_STAFF. */
+    LAST_OWNER_MANAGE_STAFF,
 }

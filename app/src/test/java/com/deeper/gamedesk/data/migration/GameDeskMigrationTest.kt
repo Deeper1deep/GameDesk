@@ -250,6 +250,7 @@ class GameDeskMigrationTest {
             assertEquals(27L, migrated.count("role_permissions"))
             assertEquals(0L, migrated.count("staff"))
             assertEquals(0L, migrated.count("staff_sessions"))
+            assertEquals(0L, migrated.count("staff_permission_overrides"))
             assertEquals(
                 "LEGACY_PIN",
                 migrated.stringValue("SELECT authenticationMode FROM shop_settings WHERE id = 1"),
@@ -596,10 +597,11 @@ class GameDeskMigrationTest {
             assertEquals(T, migrated.longValue("SELECT atWall FROM audit_events WHERE id = 1"))
             assertNull(migrated.longValue("SELECT actorStaffId FROM audit_events WHERE id = 1"))
 
-            // Three seeded roles with fixed ids, no staff, no sessions.
+            // Three seeded roles with fixed ids, no staff, no sessions, no overrides.
             assertEquals(3L, migrated.count("roles"))
             assertEquals(0L, migrated.count("staff"))
             assertEquals(0L, migrated.count("staff_sessions"))
+            assertEquals(0L, migrated.count("staff_permission_overrides"))
             assertEquals("OWNER", migrated.stringValue("SELECT roleType FROM roles WHERE id = 1"))
             assertEquals("MANAGER", migrated.stringValue("SELECT roleType FROM roles WHERE id = 2"))
             assertEquals("CASHIER", migrated.stringValue("SELECT roleType FROM roles WHERE id = 3"))
@@ -660,6 +662,13 @@ class GameDeskMigrationTest {
             assertEquals("roles|RESTRICT", migrated.foreignKey("staff", "roleId"))
             assertEquals("roles|CASCADE", migrated.foreignKey("role_permissions", "roleId"))
             assertEquals("staff|RESTRICT", migrated.foreignKey("staff_sessions", "staffId"))
+            // Overrides: composite PK, FK to staff CASCADE.
+            assertEquals(1, pkOf(migrated, "staff_permission_overrides", "staffId"))
+            assertEquals(2, pkOf(migrated, "staff_permission_overrides", "permissionId"))
+            assertEquals(
+                "staff|CASCADE",
+                migrated.foreignKey("staff_permission_overrides", "staffId"),
+            )
 
             // Unique normalized phone and FK enforcement are real.
             migrated.execSQL("PRAGMA foreign_keys=ON")
@@ -685,6 +694,23 @@ class GameDeskMigrationTest {
             // Defaults: credential version 1, active.
             assertEquals(1L, migrated.longValue("SELECT credentialVersion FROM staff WHERE id = 1"))
             assertEquals(1L, migrated.longValue("SELECT isActive FROM staff WHERE id = 1"))
+            // An override for a missing staff member is refused by the FK…
+            assertThrows(SQLiteConstraintException::class.java) {
+                migrated.execSQL(
+                    "INSERT INTO staff_permission_overrides (staffId, permissionId, isGranted) " +
+                        "VALUES (?, ?, ?)",
+                    arrayOf<Any?>(999, "APPLY_DISCOUNT", 1),
+                )
+            }
+            // …a real one lands, and deleting the staff row cascades it away.
+            migrated.execSQL(
+                "INSERT INTO staff_permission_overrides (staffId, permissionId, isGranted) " +
+                    "VALUES (?, ?, ?)",
+                arrayOf<Any?>(1, "APPLY_DISCOUNT", 1),
+            )
+            assertEquals(1L, migrated.count("staff_permission_overrides"))
+            migrated.execSQL("DELETE FROM staff WHERE id = 1")
+            assertEquals(0L, migrated.count("staff_permission_overrides"))
         }
     }
 

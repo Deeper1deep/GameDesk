@@ -39,7 +39,7 @@ data class AuthState(
  *
  * Permission decisions read the database at check time (mode, staff row,
  * session row, grant row) rather than trusting a cached snapshot, so
- * deactivating an account or editing the matrix takes effect at once. The
+ * deactivating an account or editing a default/override takes effect at once. The
  * in-memory session itself is process state: a cold start begins signed out
  * and stale session rows are ended with APP_RESTART, never silently resumed.
  */
@@ -48,6 +48,7 @@ class AuthSessionProvider(private val db: GameDeskDatabase) {
     private val staffDao = db.staffDao()
     private val roleDao = db.staffRoleDao()
     private val permissionDao = db.rolePermissionDao()
+    private val overrideDao = db.staffPermissionOverrideDao()
     private val sessionDao = db.staffSessionDao()
 
     private val _state = MutableStateFlow(AuthState())
@@ -83,7 +84,27 @@ class AuthSessionProvider(private val db: GameDeskDatabase) {
         if (!staff.isActive) return false
         val session = sessionDao.get(sessionId) ?: return false
         if (session.endedAt != null || session.staffId != staffId) return false
-        return permissionDao.isGranted(staff.roleId, permission.name) == true
+        return effectiveGrant(staff, permission)
+    }
+
+    /**
+     * THE permission resolver, used by every enforcement point: a per-employee
+     * override row wins, else the role_permissions row, else denied. Read from
+     * the database on every call, so editing a default or an override takes
+     * effect on the very next decision — nothing is cached.
+     */
+    suspend fun effectiveGrant(staff: Staff, permission: AppPermission): Boolean =
+        overrideDao.isGranted(staff.id, permission.name)
+            ?: permissionDao.isGranted(staff.roleId, permission.name)
+            ?: false
+
+    /** Effective permission set for one employee (UI snapshot; checks re-read). */
+    suspend fun effectivePermissions(staff: Staff): Set<AppPermission> {
+        val roleRows = permissionDao.forRole(staff.roleId).associate { it.permissionId to it.isGranted }
+        val overrides = overrideDao.forStaff(staff.id).associate { it.permissionId to it.isGranted }
+        return AppPermission.entries
+            .filter { permission -> overrides[permission.name] ?: roleRows[permission.name] ?: false }
+            .toSet()
     }
 
     /** Attribution for the audit log: the signed-in staff id, or null in legacy mode / signed out. */
@@ -101,7 +122,7 @@ class AuthSessionProvider(private val db: GameDeskDatabase) {
             roleName = role.name,
             sessionId = sessionId,
             signedInAtWall = startedAtWall,
-            permissions = loadPermissions(role.id),
+            permissions = effectivePermissions(staff),
         )
     }
 
@@ -110,18 +131,20 @@ class AuthSessionProvider(private val db: GameDeskDatabase) {
         _state.value = AuthState(mode = _state.value.mode)
     }
 
-    /** Reloads the UI permission snapshot for the signed-in role, e.g. after a role change. */
+    /**
+     * Reloads the UI permission snapshot for the signed-in employee, e.g.
+     * after a role default or an override changed. Decisions never wait for
+     * this: [isAllowed] reads the database at check time.
+     */
     suspend fun refreshPermissions() {
         val current = _state.value
-        val roleId = current.roleId ?: return
-        _state.value = current.copy(permissions = loadPermissions(roleId))
+        val staffId = current.staffId ?: return
+        val staff = staffDao.get(staffId) ?: return
+        _state.value = current.copy(
+            roleId = staff.roleId,
+            permissions = effectivePermissions(staff),
+        )
     }
-
-    private suspend fun loadPermissions(roleId: Long): Set<AppPermission> =
-        permissionDao.forRole(roleId)
-            .filter { it.isGranted }
-            .mapNotNull { row -> AppPermission.entries.firstOrNull { it.name == row.permissionId } }
-            .toSet()
 }
 
 /**

@@ -70,6 +70,8 @@ fun String.auditLabel(): String = when (this) {
     AuditAction.STAFF_SIGNED_OUT -> stringResource(R.string.audit_staff_signed_out)
     AuditAction.STAFF_MODE_ACTIVATED -> stringResource(R.string.audit_staff_mode_activated)
     AuditAction.OWNER_RECOVERED -> stringResource(R.string.audit_owner_recovered)
+    AuditAction.STAFF_PERMISSION_CHANGED -> stringResource(R.string.audit_staff_permission_changed)
+    AuditAction.ROLE_PERMISSION_CHANGED -> stringResource(R.string.audit_role_permission_changed)
     else -> this
 }
 

@@ -76,6 +76,9 @@ interface BackupDao {
     @Query("SELECT * FROM role_permissions")
     suspend fun allRolePermissions(): List<RolePermission>
 
+    @Query("SELECT * FROM staff_permission_overrides")
+    suspend fun allStaffPermissionOverrides(): List<StaffPermissionOverride>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertCustomers(rows: List<Customer>)
 
@@ -139,6 +142,9 @@ interface BackupDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRolePermissions(rows: List<RolePermission>)
 
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertStaffPermissionOverrides(rows: List<StaffPermissionOverride>)
+
     // Delete children before parents so foreign keys never block the wipe.
     @Query("DELETE FROM payments")
     suspend fun deletePayments()
@@ -198,6 +204,9 @@ interface BackupDao {
     // staff rows they reference are replaced wholesale.
     @Query("DELETE FROM staff_sessions")
     suspend fun deleteStaffSessions()
+
+    @Query("DELETE FROM staff_permission_overrides")
+    suspend fun deleteStaffPermissionOverrides()
 
     @Query("DELETE FROM role_permissions")
     suspend fun deleteRolePermissions()

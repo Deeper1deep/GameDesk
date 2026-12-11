@@ -50,6 +50,7 @@ class BackupStaffCompatibilityTest {
         root.remove("staff")
         root.remove("roles")
         root.remove("rolePermissions")
+        root.remove("staffPermissionOverrides")
         root.put("formatVersion", 4)
         root.remove("checksum")
         val v4Fields = listOf(

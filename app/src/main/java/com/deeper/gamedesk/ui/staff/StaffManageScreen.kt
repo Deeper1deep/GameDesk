@@ -30,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deeper.gamedesk.R
+import com.deeper.gamedesk.data.auth.AppPermission
 import com.deeper.gamedesk.data.db.Staff
 import com.deeper.gamedesk.data.db.StaffRole
 import com.deeper.gamedesk.data.repo.StaffDraft
@@ -63,6 +64,28 @@ fun StaffManageScreen(
     var adding by rememberSaveable { mutableStateOf(false) }
     var resetting by remember { mutableStateOf<Staff?>(null) }
     var deactivating by remember { mutableStateOf<Staff?>(null) }
+    // Permission sub-screens (MANAGE_STAFF): per-employee overrides and role defaults.
+    var permissionsFor by remember { mutableStateOf<Staff?>(null) }
+    var editingRoles by rememberSaveable { mutableStateOf(false) }
+    val canManageStaff = state.auth.can(AppPermission.MANAGE_STAFF)
+    if (canManageStaff) {
+        permissionsFor?.let { member ->
+            StaffPermissionsScreen(
+                member = member,
+                onBack = { permissionsFor = null },
+                viewModel = viewModel,
+            )
+            return
+        }
+        if (editingRoles) {
+            RolePermissionsScreen(
+                onBack = { editingRoles = false },
+                viewModel = viewModel,
+            )
+            return
+        }
+    }
+
     val roleName = { roleId: Long -> state.roles.firstOrNull { it.id == roleId }?.name ?: "" }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -96,6 +119,15 @@ fun StaffManageScreen(
                     onClick = { adding = true },
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            if (canManageStaff) {
+                item {
+                    GDButton(
+                        text = stringResource(R.string.role_permissions_title),
+                        onClick = { editingRoles = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
             if (state.loaded && state.staff.isEmpty()) {
                 item {
@@ -141,6 +173,11 @@ fun StaffManageScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                         TextButton(onClick = { editing = member }) {
                             Text(stringResource(R.string.staff_edit))
+                        }
+                        if (canManageStaff) {
+                            TextButton(onClick = { permissionsFor = member }) {
+                                Text(stringResource(R.string.staff_permissions_title))
+                            }
                         }
                         TextButton(onClick = { resetting = member }) {
                             Text(stringResource(R.string.staff_reset_passcode))
