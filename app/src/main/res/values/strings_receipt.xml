@@ -9,6 +9,7 @@
     <string name="receipt_total">الإجمالي</string>
     <string name="receipt_payment_method">طريقة الدفع</string>
     <string name="receipt_customer">العميل</string>
+    <string name="receipt_points">النقاط</string>
     <string name="receipt_play">وقت اللعب</string>
     <string name="receipt_print">طباعة</string>
     <string name="receipt_share_pdf">مشاركة PDF</string>

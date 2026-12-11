@@ -13,6 +13,9 @@ import androidx.room.Query
 @Dao
 interface BackupDao {
 
+    @Query("SELECT * FROM customers")
+    suspend fun allCustomers(): List<Customer>
+
     @Query("SELECT * FROM shop_settings")
     suspend fun allSettings(): List<ShopSettings>
 
@@ -51,6 +54,9 @@ interface BackupDao {
 
     @Query("SELECT * FROM audit_events")
     suspend fun allAuditEvents(): List<AuditEvent>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertCustomers(rows: List<Customer>)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSettings(rows: List<ShopSettings>)
@@ -109,6 +115,9 @@ interface BackupDao {
 
     @Query("DELETE FROM sessions")
     suspend fun deleteSessions()
+
+    @Query("DELETE FROM customers")
+    suspend fun deleteCustomers()
 
     @Query("DELETE FROM expenses")
     suspend fun deleteExpenses()

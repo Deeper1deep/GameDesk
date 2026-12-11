@@ -17,12 +17,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.billing.Money
+import com.deeper.gamedesk.data.db.Customer
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.repo.FinishedSession
 import com.deeper.gamedesk.ui.common.ChoiceRow
@@ -38,20 +40,39 @@ private const val MAX_CUSTOM_MINUTES = 1_440 // one day
  * Starts a session. The duration is either "open" (no limit), one of the quick choices, or a
  * number of minutes typed by the owner. A planned session stops by itself at its planned end
  * and never bills past it unless it is extended.
+ *
+ * The customer can be picked from the existing customers ([customers]) or typed freehand.
+ * Picking a customer fills the name field with their name and links the session to their
+ * record (their payments earn loyalty points); the name stays editable afterwards, and
+ * the link is what the points follow, not the typed name. "بدون زبون" clears the pick
+ * and leaves a walk-in session with no customer record.
  */
 @Composable
 fun StartSessionDialog(
     stationName: String,
-    onConfirm: (customerName: String, plannedMinutes: Int?) -> Unit,
+    customers: List<Customer>,
+    onConfirm: (customerId: Long?, customerName: String, plannedMinutes: Int?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
+    var selectedCustomer by remember { mutableStateOf<Customer?>(null) }
+    var customerSearch by remember { mutableStateOf("") }
     var chosenMinutes by remember { mutableStateOf<Int?>(null) }
     var customText by remember { mutableStateOf("") }
 
     val custom = customText.trim().toIntOrNull()
     val customValid = customText.isBlank() || (custom != null && custom in 1..MAX_CUSTOM_MINUTES)
     val plannedMinutes: Int? = if (customText.isBlank()) chosenMinutes else custom
+    // A plain substring match on name or phone; an empty search shows the first few
+    // customers so the picker is useful without typing.
+    val matches = remember(customers, customerSearch) {
+        val query = customerSearch.trim()
+        customers.filter {
+            query.isBlank() ||
+                it.name.contains(query, ignoreCase = true) ||
+                (it.phone?.contains(query, ignoreCase = true) == true)
+        }.take(8)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -68,6 +89,60 @@ fun StartSessionDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text(stringResource(R.string.customer_pick_title), style = MaterialTheme.typography.labelLarge)
+                OutlinedTextField(
+                    value = customerSearch,
+                    onValueChange = { customerSearch = it },
+                    label = { Text(stringResource(R.string.customer_pick_search_hint)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (selectedCustomer != null) {
+                    TextButton(
+                        onClick = {
+                            selectedCustomer = null
+                            customerSearch = ""
+                        },
+                    ) { Text(stringResource(R.string.customer_pick_none)) }
+                }
+                if (matches.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.customer_pick_empty),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                matches.forEach { customer ->
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(customer.name, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = listOfNotNull(
+                                    customer.phone,
+                                    stringResource(R.string.label_customer_points, customer.points),
+                                ).joinToString(" • "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(
+                            enabled = selectedCustomer?.id != customer.id,
+                            onClick = {
+                                selectedCustomer = customer
+                                name = customer.name
+                            },
+                        ) {
+                            Text(
+                                stringResource(
+                                    if (selectedCustomer?.id == customer.id) {
+                                        R.string.customer_pick_chosen
+                                    } else {
+                                        R.string.customer_pick_choose
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
                 Text(stringResource(R.string.field_duration), style = MaterialTheme.typography.labelLarge)
                 ChoiceRow(
                     options = listOf<Int?>(null, 30, 60, 90, 120),
@@ -102,7 +177,7 @@ fun StartSessionDialog(
         confirmButton = {
             TextButton(
                 enabled = customValid,
-                onClick = { onConfirm(name, plannedMinutes) },
+                onClick = { onConfirm(selectedCustomer?.id, name, plannedMinutes) },
             ) { Text(stringResource(R.string.action_start)) }
         },
         dismissButton = {

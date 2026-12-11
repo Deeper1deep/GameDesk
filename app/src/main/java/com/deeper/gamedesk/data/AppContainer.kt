@@ -8,6 +8,7 @@ import com.deeper.gamedesk.billing.TimeSource
 import com.deeper.gamedesk.data.db.GameDeskDatabase
 import com.deeper.gamedesk.data.backup.BackupRepository
 import com.deeper.gamedesk.data.repo.AuditLogger
+import com.deeper.gamedesk.data.repo.CustomerRepository
 import com.deeper.gamedesk.data.repo.DailyClosingRepository
 import com.deeper.gamedesk.data.repo.ExpenseRepository
 import com.deeper.gamedesk.data.repo.PaymentRepository
@@ -33,6 +34,7 @@ class AppContainer(context: Context) {
 
     val settings = SettingsRepository(database, audit)
     val stations = StationRepository(database, time, audit)
+    val customers = CustomerRepository(database, time, audit)
     val sessions = SessionRepository(database, time, audit)
     val payments = PaymentRepository(database, time, audit)
     val products = ProductRepository(database, audit)

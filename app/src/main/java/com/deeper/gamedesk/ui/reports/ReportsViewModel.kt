@@ -151,6 +151,7 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
                 val stationName = container.stations.get(session.stationId)?.name ?: ""
                 val items = container.sales.observeSessionItems(debt.id).first()
                 val payments = container.payments.paymentsForSession(debt.id)
+                val points = session.customerId?.let { container.customers.get(it)?.points }
                 ReceiptModel.fromSession(
                     session = session,
                     stationName = stationName,
@@ -158,6 +159,7 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
                     payments = payments,
                     playLabel = "$playPrefix ${Formatting.duration(session.accumulatedMillis)}",
                     shopName = shopName,
+                    points = points,
                 )
             }
         } else {
@@ -165,11 +167,13 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
             if (sale == null) {
                 null
             } else {
+                val points = sale.customerId?.let { container.customers.get(it)?.points }
                 ReceiptModel.fromSale(
                     sale = sale,
                     items = container.sales.itemsOf(debt.id),
                     payments = container.payments.paymentsForSale(debt.id),
                     shopName = shopName,
+                    points = points,
                 )
             }
         }

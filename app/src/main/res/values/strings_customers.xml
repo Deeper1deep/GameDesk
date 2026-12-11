@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Customers and loyalty -->
+    <string name="customers_empty">لا يوجد زبائن بعد. اضغط «إضافة زبون» لبدء الاستخدام.</string>
+    <string name="action_add_customer">إضافة زبون</string>
+    <string name="dialog_customer_add">إضافة زبون</string>
+    <string name="dialog_customer_edit">تعديل الزبون</string>
+    <string name="field_customer_phone">رقم الهاتف (اختياري)</string>
+    <string name="field_customer_note">ملاحظة (اختياري)</string>
+    <string name="field_customer_search">ابحث بالاسم أو الهاتف</string>
+    <string name="label_customer_points">النقاط: %1$d</string>
+    <string name="action_archive_customer">أرشفة الزبون</string>
+    <string name="customer_pick_title">اختر الزبون</string>
+    <string name="customer_pick_none">بدون زبون</string>
+    <string name="customer_pick_choose">اختيار</string>
+    <string name="customer_pick_chosen">مختار</string>
+    <string name="customer_pick_search_hint">ابحث بالاسم أو الهاتف</string>
+    <string name="customer_pick_empty">لا يوجد زبون بهذا الاسم أو الهاتف</string>
+</resources>

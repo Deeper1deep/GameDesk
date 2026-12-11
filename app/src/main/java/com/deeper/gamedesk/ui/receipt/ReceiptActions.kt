@@ -44,6 +44,7 @@ fun rememberReceiptLabels(): ReceiptLabels = ReceiptLabels(
     total = stringResource(R.string.receipt_total),
     paymentMethod = stringResource(R.string.receipt_payment_method),
     customer = stringResource(R.string.receipt_customer),
+    points = stringResource(R.string.receipt_points),
 )
 
 /** The CSV column headers from resources. */

@@ -13,6 +13,7 @@ import com.deeper.gamedesk.data.db.MIGRATION_2_3
 import com.deeper.gamedesk.data.db.MIGRATION_3_4
 import com.deeper.gamedesk.data.db.MIGRATION_4_5
 import com.deeper.gamedesk.data.db.MIGRATION_5_6
+import com.deeper.gamedesk.data.db.MIGRATION_6_7
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -27,7 +28,7 @@ import org.robolectric.RobolectricTestRunner
  * Room migration tests, one per supported upgrade path, on real SQLite.
  *
  * The schemas these tests migrate *from* live in `app/schemas/` — the Room
- * export directory, committed with 1.json–6.json. They reach the tests through
+ * export directory, committed with 1.json–7.json. They reach the tests through
  * the debug source set: `app/build.gradle.kts` merges `app/schemas/` into the
  * debug assets, so `MigrationTestHelper` finds them at
  * `<dbClass>/<version>.json` with no "schemas/" prefix. They must NOT live in
@@ -41,8 +42,12 @@ import org.robolectric.RobolectricTestRunner
  * matches the hash in the generated v5 GameDeskDatabase_Impl. 1.json–4.json still
  * carry the v5 hash as a placeholder: their true hashes cannot be recovered without
  * a Room re-export of those entity versions, and they are inert — only the target
- * schema's hash is ever stored in room_master_table and checked on reopen. The
- * fixtures must still match the real old schemas, which is what these tests verify.
+ * schema's hash is ever stored in room_master_table and checked on reopen. 7.json
+ * still carries the v6 hash as a placeholder for the same reason: its true hash
+ * comes from the first Room build of the v7 entities (see IdentityHashProbeTest),
+ * and the v6→v7 and chained tests fail identity verification until 7.json carries
+ * it. The fixtures must still match the real old schemas, which is what these
+ * tests verify.
  *
  * Every test owns its database file (created, migrated, asserted, deleted); no wall
  * clock is used — all timestamps are fixed constants.
@@ -202,22 +207,23 @@ class GameDeskMigrationTest {
         }
     }
 
-    // ---- M-5: v1 -> v6, the full chain --------------------------------------------
+    // ---- M-5: v1 -> v7, the full chain --------------------------------------------
 
     @Test
-    fun v1ToV6_chainedMigrationKeepsEveryRow() {
+    fun v1ToV7_chainedMigrationKeepsEveryRow() {
         val db = helper.createDatabase(DB_NAME, 1)
         seedV1Everywhere(db)
         db.close()
 
         helper.runMigrationsAndValidate(
-            DB_NAME, 6, true,
-            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
+            DB_NAME, 7, true,
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
         ).use { migrated ->
-            // M-6 invariants: row counts unchanged by the chain (the v3->v4 repair rewrites
+            // M-6/M-7 invariants: row counts unchanged by the chain (the v3->v4 repair rewrites
             // values, never rows), and the repair ran: 700 handed on a 500 bill becomes 500.
             assertEquals(1L, migrated.count("shop_settings"))
             assertEquals(1L, migrated.count("stations"))
+            assertEquals(0L, migrated.count("customers"))
             assertEquals(1L, migrated.count("sessions"))
             assertEquals(1L, migrated.count("session_pauses"))
             assertEquals(1L, migrated.count("products"))
@@ -235,6 +241,9 @@ class GameDeskMigrationTest {
             assertEquals(2L, migrated.longValue("SELECT stockTakenQty FROM session_items WHERE id = 1"))
             assertEquals(2L, migrated.longValue("SELECT stockTakenQty FROM sale_items WHERE id = 1"))
             assertNull(migrated.stringValue("SELECT idempotencyKey FROM sales WHERE id = 1"))
+            // Pre-v7 rows are walk-ins: their customerId is NULL, never invented.
+            assertNull(migrated.longValue("SELECT customerId FROM sessions WHERE id = 1"))
+            assertNull(migrated.longValue("SELECT customerId FROM sales WHERE id = 1"))
             // MIGRATION_5_6 rebuilds payments without the DEFAULT 0 that
             // MIGRATION_2_3 had to use for the ADD COLUMN, so the migrated table
             // matches the v6 entities exactly (no default on tipMinor).
@@ -337,6 +346,59 @@ class GameDeskMigrationTest {
         }
     }
 
+    // ---- v6 -> v7 -----------------------------------------------------------------
+
+    @Test
+    fun v6ToV7_customersTableAndCustomerIds() {
+        val db = helper.createDatabase(DB_NAME, 6)
+        seedStation(db)
+        seedSessionV2(db, id = 1, status = "COMPLETED", total = 500)
+        db.execSQL(
+            "INSERT INTO sales (id, createdAtWall, customerName, status, discountMinor, totalMinor, note, voidedAtWall, idempotencyKey) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(1, T, null, "COMPLETED", 0, 2000, null, null, null),
+        )
+        db.close()
+
+        helper.runMigrationsAndValidate(DB_NAME, 7, true, MIGRATION_6_7).use { migrated ->
+            // The customers table is new and empty; pre-v7 sessions and sales are walk-ins.
+            assertEquals(0L, migrated.count("customers"))
+            assertNull(migrated.longValue("SELECT customerId FROM sessions WHERE id = 1"))
+            assertNull(migrated.longValue("SELECT customerId FROM sales WHERE id = 1"))
+            // The new columns are nullable, as the entities declare.
+            val (type, notNull, dflt) = migrated.columnInfo("sessions", "customerId")
+            assertEquals("INTEGER", type)
+            assertEquals(0, notNull)
+            assertNull(dflt)
+            // The new indices exist.
+            assertTrue(
+                migrated.stringValue(
+                    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'index_customers_active'",
+                ) != null,
+            )
+            assertTrue(
+                migrated.stringValue(
+                    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'index_sessions_customerId'",
+                ) != null,
+            )
+            assertTrue(
+                migrated.stringValue(
+                    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'index_sales_customerId'",
+                ) != null,
+            )
+            // A customer can be inserted and linked from a session and a sale.
+            migrated.execSQL(
+                "INSERT INTO customers (id, name, phone, note, points, active, createdAtWall) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                arrayOf<Any?>(1, "أحمد", "0100", null, 12, 1, T),
+            )
+            migrated.execSQL("UPDATE sessions SET customerId = 1 WHERE id = 1")
+            migrated.execSQL("UPDATE sales SET customerId = 1 WHERE id = 1")
+            assertEquals(1L, migrated.longValue("SELECT customerId FROM sessions WHERE id = 1"))
+            assertEquals(1L, migrated.longValue("SELECT customerId FROM sales WHERE id = 1"))
+            assertEquals(12L, migrated.longValue("SELECT points FROM customers WHERE id = 1"))
+        }
+    }
+
     // ---- M-7: no destructive fallback ----------------------------------------------
 
     @Test
@@ -377,7 +439,7 @@ class GameDeskMigrationTest {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val dir = GameDeskDatabase::class.java.canonicalName
         val files = assets.list(dir)?.sorted().orEmpty()
-        assertEquals(listOf("1.json", "2.json", "3.json", "4.json", "5.json", "6.json"), files)
+        assertEquals(listOf("1.json", "2.json", "3.json", "4.json", "5.json", "6.json", "7.json"), files)
 
         val built = Room.inMemoryDatabaseBuilder(
             ApplicationProvider.getApplicationContext<Context>(),
@@ -385,9 +447,9 @@ class GameDeskMigrationTest {
         ).allowMainThreadQueries().build()
         val version = built.openHelper.writableDatabase.version
         built.close()
-        assertEquals(6, version)
+        assertEquals(7, version)
 
-        val chain = listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        val chain = listOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
         assertEquals(1, chain.first().startVersion)
         assertEquals(version, chain.last().endVersion)
         chain.zipWithNext { a, b -> assertEquals(a.endVersion, b.startVersion) }
@@ -543,7 +605,7 @@ class GameDeskMigrationTest {
     private fun openMigrated(): GameDeskDatabase {
         val context = ApplicationProvider.getApplicationContext<Context>()
         return Room.databaseBuilder(context, GameDeskDatabase::class.java, DB_NAME)
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
     }

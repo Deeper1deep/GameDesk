@@ -22,7 +22,8 @@ data class ReceiptLine(val label: String, val quantity: Int, val amount: Money) 
  * One receipt as data, ready to render as text, CSV, or PDF. All money is [Money] (minor
  * units, never Float/Double); the renderers round to whole pounds. [paymentMethod] is the
  * latest non-voided payment, or null when nothing was paid yet. [customerName] is null when
- * the session or sale has no customer name.
+ * the session or sale has no customer name. [points] is the customer's current loyalty
+ * balance, or null when the session or sale has no customer record.
  */
 data class ReceiptModel(
     val shopName: String,
@@ -37,6 +38,7 @@ data class ReceiptModel(
     val total: Money,
     val paymentMethod: PaymentMethod?,
     val customerName: String?,
+    val points: Int? = null,
 ) {
     init {
         require(lines.isNotEmpty()) { "a receipt needs at least one line" }
@@ -61,6 +63,7 @@ data class ReceiptModel(
             payments: List<Payment>,
             playLabel: String,
             shopName: String,
+            points: Int? = null,
         ): ReceiptModel {
             val active = payments.filter { it.voidedAtWall == null }
             val lines = buildList {
@@ -85,6 +88,7 @@ data class ReceiptModel(
                 total = total,
                 paymentMethod = active.maxByOrNull { it.paidAtWall }?.method,
                 customerName = session.customerName,
+                points = points,
             )
         }
 
@@ -94,6 +98,7 @@ data class ReceiptModel(
             items: List<SaleItem>,
             payments: List<Payment>,
             shopName: String,
+            points: Int? = null,
         ): ReceiptModel {
             val active = payments.filter { it.voidedAtWall == null }
             val lines = items.filter { it.quantity > 0 }.map {
@@ -114,6 +119,7 @@ data class ReceiptModel(
                 total = Money(sale.totalMinor),
                 paymentMethod = active.maxByOrNull { it.paidAtWall }?.method,
                 customerName = sale.customerName,
+                points = points,
             )
         }
     }
