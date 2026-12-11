@@ -87,6 +87,8 @@ data class HomeUiState(
     val currencySymbol: String = "",
     /** Payment methods the payment dialog may offer, from settings. */
     val paymentMethods: List<PaymentMethod> = PaymentMethod.entries,
+    /** Cash the drawer started today with, or null when it was not recorded yet. */
+    val openingCashMinor: Long? = null,
     /** Presentation gates; the repositories enforce APPLY_DISCOUNT / VOID_SALE. */
     val canDiscount: Boolean = true,
     val canVoid: Boolean = true,
@@ -121,6 +123,13 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         ) { revenue, collected -> revenue to collected }
     }
 
+    /** Today's opening float, re-read when the business day changes. Null means not recorded. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val todayOpening: Flow<Long?> = today.flatMapLatest { range ->
+        container.dayOpenings.observe(BusinessDay.dateOf(range.from, ZoneId.systemDefault()))
+            .map { it?.openingCashMinor }
+    }
+
     // Open sessions together with the product total of each (session id -> minor units).
     private val openSessions: Flow<Pair<List<Session>, Map<Long, Long>>> = combine(
         container.sessions.observeOpen(),
@@ -137,12 +146,14 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         buildState(stations, open.first, open.second, settings, money.first, money.second)
     }
 
-    val state: StateFlow<HomeUiState> = combine(baseState, container.auth.state) { loaded, auth ->
-        loaded.copy(
-            canDiscount = auth.can(AppPermission.APPLY_DISCOUNT),
-            canVoid = auth.can(AppPermission.VOID_SALE),
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+    val state: StateFlow<HomeUiState> =
+        combine(baseState, container.auth.state, todayOpening) { loaded, auth, opening ->
+            loaded.copy(
+                canDiscount = auth.can(AppPermission.APPLY_DISCOUNT),
+                canVoid = auth.can(AppPermission.VOID_SALE),
+                openingCashMinor = opening,
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
 
     /** The receipt of the session that just finished, shown until dismissed. */
     private val _receipt = MutableStateFlow<ReceiptModel?>(null)
@@ -243,6 +254,14 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         if (outcome is Outcome.Fail) messageChannel.send(UiMessage(outcome.reason.messageRes()))
     }
 
+    /** Records the cash the drawer starts today with. Recording it again replaces today's figure. */
+    fun setOpeningCash(cash: Money, onDone: () -> Unit) = guarded {
+        val date = BusinessDay.dateOf(container.time.wallMillis(), ZoneId.systemDefault())
+        val outcome = container.dayOpenings.setOpeningCash(date, cash)
+        report(outcome)
+        if (outcome is Outcome.Ok) onDone()
+    }
+
     /** [plannedMinutes] null means an open-ended session. [customerId] links the session to a customer record; null is a walk-in. */
     fun startSession(stationId: Long, customerId: Long?, customerName: String, plannedMinutes: Int?) = guarded {
         val plannedMillis = plannedMinutes?.let { it * MILLIS_PER_MINUTE }
@@ -333,3 +352,4 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         const val MILLIS_PER_MINUTE = 60_000L
     }
 }
+
