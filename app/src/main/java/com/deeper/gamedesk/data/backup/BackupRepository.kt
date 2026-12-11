@@ -1,6 +1,7 @@
 package com.deeper.gamedesk.data.backup
 
 import android.util.JsonWriter
+import androidx.annotation.VisibleForTesting
 import androidx.room.withTransaction
 import com.deeper.gamedesk.billing.RoundingPolicy
 import com.deeper.gamedesk.billing.SessionStatus
@@ -567,8 +568,14 @@ class BackupRepository(
      * depend on key order in the file or in org.json's maps; the same logical document
      * always hashes the same way at export and at import. The `checksum` field itself is
      * never part of the digest.
+     *
+     * Visible for testing only: the v2-compatibility test forges a genuine v2 file and
+     * must checksum it exactly the way production does, instead of reimplementing the
+     * canonicalization (which drifted and rejected the file). No production caller
+     * outside this class uses it.
      */
-    private fun computeChecksum(fields: Sequence<Pair<String, Any?>>): String {
+    @VisibleForTesting
+    internal fun computeChecksum(fields: Sequence<Pair<String, Any?>>): String {
         val digest = MessageDigest.getInstance("SHA-256")
         fields.forEach { (name, value) ->
             val canonical = StringBuilder().append(name).append(':')

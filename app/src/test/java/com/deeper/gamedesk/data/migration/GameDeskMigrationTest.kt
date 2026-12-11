@@ -43,10 +43,9 @@ import org.robolectric.RobolectricTestRunner
  * carry the v5 hash as a placeholder: their true hashes cannot be recovered without
  * a Room re-export of those entity versions, and they are inert — only the target
  * schema's hash is ever stored in room_master_table and checked on reopen. 7.json
- * still carries the v6 hash as a placeholder for the same reason: its true hash
- * comes from the first Room build of the v7 entities (see IdentityHashProbeTest),
- * and the v6→v7 and chained tests fail identity verification until 7.json carries
- * it. The fixtures must still match the real old schemas, which is what these
+ * carries the true v7 hash (2907878188790cc169eb82e3bc8efac9, from the first Room
+ * build of the v7 entities — the value the temporary IdentityHashProbeTest printed
+ * before it was deleted). The fixtures must still match the real old schemas, which is what these
  * tests verify.
  *
  * Every test owns its database file (created, migrated, asserted, deleted); no wall

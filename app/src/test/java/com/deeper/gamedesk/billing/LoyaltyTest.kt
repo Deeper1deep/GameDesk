@@ -43,8 +43,8 @@ class LoyaltyTest {
 
     @Test
     fun earned_largeAmountsEarnProportionally() {
-        assertEquals(1234, Loyalty.earned(123_450))
-        assertEquals(1235, Loyalty.earned(123_449))
+        assertEquals(1235, Loyalty.earned(123_450))
+        assertEquals(1234, Loyalty.earned(123_449))
     }
 
     @Test

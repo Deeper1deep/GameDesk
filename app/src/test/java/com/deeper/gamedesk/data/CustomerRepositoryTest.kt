@@ -46,6 +46,11 @@ class CustomerRepositoryTest {
         db.close()
     }
 
+    private fun <T> Outcome<T>.value(): T {
+        assertTrue("expected Ok but was $this", this is Outcome.Ok)
+        return (this as Outcome.Ok).value
+    }
+
     @Test
     fun add_storesTheCustomerAndReturnsItsId() = runBlocking {
         val outcome = repo.add(CustomerDraft("أحمد", "01001234567", "زبون دائم"))
@@ -145,8 +150,8 @@ class CustomerRepositoryTest {
     @Test
     fun addPoints_addsAndReturnsTheNewBalance() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
-        assertEquals(53, repo.addPoints(id, 53))
-        assertEquals(60, repo.addPoints(id, 7))
+        assertEquals(53, repo.addPoints(id, 53).value())
+        assertEquals(60, repo.addPoints(id, 7).value())
         assertEquals(60, repo.get(id)?.points)
     }
 
@@ -162,7 +167,7 @@ class CustomerRepositoryTest {
     fun spend_subtractsAndReturnsTheNewBalance() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
         repo.addPoints(id, 100)
-        assertEquals(70, repo.spend(id, 30))
+        assertEquals(70, repo.spend(id, 30).value())
         assertEquals(70, repo.get(id)?.points)
     }
 
@@ -170,7 +175,7 @@ class CustomerRepositoryTest {
     fun spend_overspendClampsAtZeroAndReturnsZero() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
         repo.addPoints(id, 30)
-        assertEquals(0, repo.spend(id, 100))
+        assertEquals(0, repo.spend(id, 100).value())
         assertEquals(0, repo.get(id)?.points)
     }
 

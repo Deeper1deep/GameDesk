@@ -35,7 +35,6 @@ import com.deeper.gamedesk.testutil.FakeTimeSource
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.security.MessageDigest
 import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -282,13 +281,19 @@ class BackupRepositoryTest {
     fun v2BackupWithoutCustomersStillImports() = runBlocking {
         seedShop()
         // A genuine v2 file: no customers section, no customerId on sessions or
-        // sales, and a checksum over the v2 field list (built by the test-side
-        // canonicalizer below, which mirrors production's exactly).
+        // sales, and a checksum over the v2 field list — computed by production's
+        // own computeChecksum, so the forged file hashes exactly like a real v2
+        // export. The field list is the v2 format contract (no customers section).
         val root = JSONObject(exportText())
         root.remove("customers")
         root.put("formatVersion", 2)
         root.remove("checksum")
-        root.put("checksum", v2Checksum(root))
+        val v2Fields = listOf(
+            "app", "formatVersion", "exportedAtWall", "settings", "stations",
+            "sessions", "sessionPauses", "sessionItems", "products", "sales",
+            "saleItems", "payments", "expenses", "dailyClosings", "operators", "auditEvents",
+        )
+        root.put("checksum", backup.computeChecksum(v2Fields.map { it to root.get(it) }.asSequence()))
 
         val summary = backup.importJson(root.toString()).value()
         assertEquals(1, summary.stations)
@@ -298,31 +303,6 @@ class BackupRepositoryTest {
         assertTrue(db.backupDao().allCustomers().isEmpty())
         assertNull(db.backupDao().allSessions().single().customerId)
         assertNull(db.backupDao().allSales().single().customerId)
-    }
-
-    /**
-     * Canonicalizes one JSON value exactly like BackupRepository.computeChecksum
-     * does, and checksums a document over the v2 field list (no customers
-     * section). Only used to forge a genuine v2 file for the compatibility test.
-     */
-    private fun canonical(value: Any?): String = when (value) {
-        is JSONObject -> value.keys().asSequence().sorted().joinToString(",") { "$it=${canonical(value.get(it))}" }
-        is JSONArray -> (0 until value.length()).joinToString(",") { canonical(value.get(it)) }
-        JSONObject.NULL -> "null"
-        is String -> value
-        is Number, is Boolean -> value.toString()
-        else -> value.toString()
-    }
-
-    private fun v2Checksum(root: JSONObject): String {
-        val fields = listOf(
-            "app", "formatVersion", "exportedAtWall", "settings", "stations",
-            "sessions", "sessionPauses", "sessionItems", "products", "sales",
-            "saleItems", "payments", "expenses", "dailyClosings", "operators", "auditEvents",
-        )
-        val canonicalText = fields.joinToString("\n") { "$it=${canonical(root.get(it))}" }
-        val digest = MessageDigest.getInstance("SHA-256").digest(canonicalText.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
     }
 
     @Test
