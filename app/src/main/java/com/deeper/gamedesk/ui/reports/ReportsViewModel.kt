@@ -12,7 +12,9 @@ import com.deeper.gamedesk.data.db.ShopSettings
 import com.deeper.gamedesk.data.db.StationPerformance
 import com.deeper.gamedesk.data.db.enabledMethods
 import com.deeper.gamedesk.data.repo.PeriodReport
+import com.deeper.gamedesk.receipt.ReceiptModel
 import com.deeper.gamedesk.ui.common.ActionViewModel
+import com.deeper.gamedesk.ui.common.Formatting
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -21,8 +23,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -43,6 +47,8 @@ data class ReportsUiState(
     val closingOfDay: DailyClosing? = null,
     val closings: List<DailyClosing> = emptyList(),
     val currencySymbol: String = "",
+    /** Shop name from settings; blank means the screen should use the app name. */
+    val shopName: String = "",
     /** Payment methods the debt-payment dialog may offer, from settings. */
     val paymentMethods: List<PaymentMethod> = PaymentMethod.entries,
 )
@@ -110,6 +116,7 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
             },
             closings = closings,
             currencySymbol = settings.currencySymbol,
+            shopName = settings.shopName,
             paymentMethods = settings.enabledMethods(),
         )
     }
@@ -124,6 +131,52 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
 
     fun setCustomRange(start: LocalDate, end: LocalDate) {
         selection.update { it.withCustomRange(start, end) }
+    }
+
+    /** The receipt of one debt (a finished session or a sale), shown until dismissed. */
+    private val _receipt = MutableStateFlow<ReceiptModel?>(null)
+    val receipt: StateFlow<ReceiptModel?> = _receipt.asStateFlow()
+
+    /**
+     * Loads the receipt of one debt row. A session debt builds the session receipt (station,
+     * lines, non-voided payments); a sale debt builds the sale receipt. Nothing is shown
+     * when the session or sale is gone.
+     */
+    fun loadDebtReceipt(debt: DebtRow, shopName: String, playPrefix: String) = guarded {
+        _receipt.value = if (debt.kind == KIND_SESSION) {
+            val session = container.sessions.get(debt.id)
+            if (session == null) {
+                null
+            } else {
+                val stationName = container.stations.get(session.stationId)?.name ?: ""
+                val items = container.sales.observeSessionItems(debt.id).first()
+                val payments = container.payments.paymentsForSession(debt.id)
+                ReceiptModel.fromSession(
+                    session = session,
+                    stationName = stationName,
+                    items = items,
+                    payments = payments,
+                    playLabel = "$playPrefix ${Formatting.duration(session.accumulatedMillis)}",
+                    shopName = shopName,
+                )
+            }
+        } else {
+            val sale = container.sales.get(debt.id)
+            if (sale == null) {
+                null
+            } else {
+                ReceiptModel.fromSale(
+                    sale = sale,
+                    items = container.sales.itemsOf(debt.id),
+                    payments = container.payments.paymentsForSale(debt.id),
+                    shopName = shopName,
+                )
+            }
+        }
+    }
+
+    fun dismissReceipt() {
+        _receipt.value = null
     }
 
     /** Collects (part of) an old debt, whether it is a finished session or a sale. */

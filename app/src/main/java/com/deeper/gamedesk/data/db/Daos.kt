@@ -139,6 +139,9 @@ interface PaymentDao {
     @Query("SELECT * FROM payments WHERE saleId = :saleId AND voidedAtWall IS NULL")
     suspend fun activeForSale(saleId: Long): List<Payment>
 
+    @Query("SELECT * FROM payments WHERE sessionId = :sessionId AND voidedAtWall IS NULL")
+    suspend fun activeForSession(sessionId: Long): List<Payment>
+
     @Query(
         "SELECT COALESCE(SUM(amountMinor), 0) FROM payments " +
             "WHERE paidAtWall >= :fromWall AND paidAtWall < :toWall AND voidedAtWall IS NULL",

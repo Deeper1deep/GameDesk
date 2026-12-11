@@ -22,6 +22,8 @@ import com.deeper.gamedesk.data.db.enabledMethods
 import com.deeper.gamedesk.data.db.pricing
 import com.deeper.gamedesk.data.repo.FinishedSession
 import com.deeper.gamedesk.data.repo.Outcome
+import com.deeper.gamedesk.receipt.ReceiptModel
+import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.UiMessage
 import com.deeper.gamedesk.ui.common.messageRes
 import java.time.ZoneId
@@ -29,10 +31,13 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -126,6 +131,10 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     ) { stations, open, settings, money, _ ->
         buildState(stations, open.first, open.second, settings, money.first, money.second)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+    /** The receipt of the session that just finished, shown until dismissed. */
+    private val _receipt = MutableStateFlow<ReceiptModel?>(null)
+    val receipt: StateFlow<ReceiptModel?> = _receipt.asStateFlow()
 
     /** Products that can be sold, for the "add products" picker. */
     val products: StateFlow<List<Product>> = container.products.observeActive()
@@ -272,6 +281,33 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             }
             is Outcome.Fail -> report(outcome)
         }
+    }
+
+    /**
+     * Builds the receipt of a finished session: the session row, its station name, its
+     * product lines, and its non-voided payments. [playPrefix] is the "وقت اللعب" label; the
+     * duration comes from the finished row's accumulated time. Nothing is shown when the
+     * session is gone.
+     */
+    fun loadSessionReceipt(sessionId: Long, shopName: String, playPrefix: String) {
+        viewModelScope.launch {
+            val session = container.sessions.get(sessionId) ?: return@launch
+            val stationName = container.stations.get(session.stationId)?.name ?: ""
+            val items = container.sales.observeSessionItems(sessionId).first()
+            val payments = container.payments.paymentsForSession(sessionId)
+            _receipt.value = ReceiptModel.fromSession(
+                session = session,
+                stationName = stationName,
+                items = items,
+                payments = payments,
+                playLabel = "$playPrefix ${Formatting.duration(session.accumulatedMillis)}",
+                shopName = shopName,
+            )
+        }
+    }
+
+    fun dismissReceipt() {
+        _receipt.value = null
     }
 
     private companion object {

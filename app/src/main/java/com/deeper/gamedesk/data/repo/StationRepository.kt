@@ -35,6 +35,8 @@ class StationRepository(
 
     fun observeActive(): Flow<List<Station>> = dao.observeActive()
 
+    suspend fun get(id: Long): Station? = dao.get(id)
+
     suspend fun add(draft: StationDraft): Outcome<Long> {
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Long>> {

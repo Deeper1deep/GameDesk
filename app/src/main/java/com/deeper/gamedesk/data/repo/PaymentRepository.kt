@@ -21,6 +21,14 @@ class PaymentRepository(
     fun observeCollectedBetween(fromWall: Long, toWall: Long): Flow<Long> =
         payments.observeCollectedBetween(fromWall, toWall)
 
+    /** Non-voided payments of one session, for the receipt: latest one names the method. */
+    suspend fun paymentsForSession(sessionId: Long): List<Payment> =
+        payments.activeForSession(sessionId)
+
+    /** Non-voided payments of one sale, for the receipt. */
+    suspend fun paymentsForSale(saleId: Long): List<Payment> =
+        payments.activeForSale(saleId)
+
     suspend fun settlementOfSession(sessionId: Long): Outcome<Settlement> =
         db.withTransaction<Outcome<Settlement>> {
             val session = sessions.get(sessionId)

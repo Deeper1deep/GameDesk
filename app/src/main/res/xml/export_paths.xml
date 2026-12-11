@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Receipt PDFs and CSV exports live in the app's cache; printers and other apps read
+         them through the receipts FileProvider, read-only. -->
+    <cache-path name="receipts" path="receipts/" />
+    <cache-path name="exports" path="exports/" />
+</paths>

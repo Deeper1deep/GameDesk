@@ -48,6 +48,9 @@ import com.deeper.gamedesk.ui.common.StatTile
 import com.deeper.gamedesk.ui.common.StatusPill
 import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.common.label
+import com.deeper.gamedesk.ui.receipt.ReceiptActionsCard
+import com.deeper.gamedesk.ui.receipt.rememberReceiptCsvHeaders
+import com.deeper.gamedesk.ui.receipt.rememberReceiptLabels
 import com.deeper.gamedesk.ui.session.ExtendSessionDialog
 import com.deeper.gamedesk.ui.session.FinishSessionDialog
 import com.deeper.gamedesk.ui.session.PaymentDialog
@@ -78,6 +81,7 @@ private fun HomeHeader(shopName: String, logoUri: String?) {
 @Composable
 fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val receipt by viewModel.receipt.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -113,6 +117,10 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
     }
 
     val symbol = state.currencySymbol.ifBlank { stringResource(R.string.default_currency_symbol) }
+    val receiptLabels = rememberReceiptLabels()
+    val receiptCsvHeaders = rememberReceiptCsvHeaders()
+    val receiptShopName = state.shopName.ifBlank { stringResource(R.string.app_name) }
+    val receiptPlayPrefix = stringResource(R.string.receipt_play)
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -122,6 +130,18 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
         ) {
             item { HomeHeader(state.shopName, state.logoUri) }
             item { SummarySection(state.summary, symbol) }
+            receipt?.let { model ->
+                item {
+                    ReceiptActionsCard(
+                        model = model,
+                        labels = receiptLabels,
+                        paymentMethodLabel = model.paymentMethod?.label(),
+                        symbol = symbol,
+                        csvHeaders = receiptCsvHeaders,
+                        onDismiss = { viewModel.dismissReceipt() },
+                    )
+                }
+            }
             if (state.cards.isEmpty()) {
                 item {
                     Text(
@@ -206,6 +226,10 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
                 finishForStationId = null
                 viewModel.finish(finishCard.session.id, discount) { finished ->
                     paymentFor = if (finished.total.isPositive) finished else null
+                    // Nothing to pay: the receipt is ready at once.
+                    if (!finished.total.isPositive) {
+                        viewModel.loadSessionReceipt(finished.sessionId, receiptShopName, receiptPlayPrefix)
+                    }
                 }
             },
             onDismiss = { finishForStationId = null },
@@ -218,7 +242,10 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
             symbol = symbol,
             methods = state.paymentMethods,
             onConfirm = { amount, method, reference, key, tip ->
-                viewModel.pay(finished.sessionId, amount, method, reference, key, tip) { paymentFor = null }
+                viewModel.pay(finished.sessionId, amount, method, reference, key, tip) {
+                    paymentFor = null
+                    viewModel.loadSessionReceipt(finished.sessionId, receiptShopName, receiptPlayPrefix)
+                }
             },
             onLater = { paymentFor = null },
         )

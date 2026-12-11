@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Receipt titles, lines and actions -->
+    <string name="receipt_title_session">إيصال جلسة</string>
+    <string name="receipt_title_sale">إيصال بيع</string>
+    <string name="receipt_subtotal">المجموع الفرعي</string>
+    <string name="receipt_discount">الخصم</string>
+    <string name="receipt_tip">البقشيش</string>
+    <string name="receipt_total">الإجمالي</string>
+    <string name="receipt_payment_method">طريقة الدفع</string>
+    <string name="receipt_customer">العميل</string>
+    <string name="receipt_play">وقت اللعب</string>
+    <string name="receipt_print">طباعة</string>
+    <string name="receipt_share_pdf">مشاركة PDF</string>
+    <string name="receipt_export_csv">تصدير CSV</string>
+    <string name="receipt_dismiss">إغلاق</string>
+    <string name="receipt_action_failed">تعذّر تنفيذ الإجراء، حاول مرة أخرى</string>
+    <string name="receipt_show">الإيصال</string>
+
+    <!-- CSV column headers -->
+    <string name="receipt_csv_date">التاريخ</string>
+    <string name="receipt_csv_kind">النوع</string>
+    <string name="receipt_csv_reference">المرجع</string>
+    <string name="receipt_csv_customer">العميل</string>
+    <string name="receipt_csv_subtotal">المجموع الفرعي</string>
+    <string name="receipt_csv_discount">الخصم</string>
+    <string name="receipt_csv_tip">البقشيش</string>
+    <string name="receipt_csv_total">الإجمالي</string>
+    <string name="receipt_csv_payment_method">طريقة الدفع</string>
+</resources>
