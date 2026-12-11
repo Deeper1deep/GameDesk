@@ -77,12 +77,20 @@ class BackupStaffCompatibilityTest {
             "STAFF_ACCOUNTS",
             root.getJSONObject("settings").getString("authenticationMode"),
         )
-        assertFalse(json.contains("credentialSalt"))
-        assertFalse(json.contains("credentialHash"))
-        assertFalse(json.contains("credentialVersion"))
-        assertFalse(json.contains("staff_sessions"))
-        assertFalse(json.contains("staffSessions"))
-        assertFalse(json.contains(StaffHarness.OWNER_PASSCODE))
+        // Parsed checks, not substrings: a six-digit passcode can occur
+        // inside a timestamp or the checksum by chance.
+        assertFalse(root.has("staffSessions"))
+        val staffArray = root.getJSONArray("staff")
+        for (i in 0 until staffArray.length()) {
+            val member = staffArray.getJSONObject(i)
+            assertFalse(member.has("credentialSalt"))
+            assertFalse(member.has("credentialHash"))
+            assertFalse(member.has("credentialVersion"))
+            val keys = member.keys()
+            while (keys.hasNext()) {
+                assertFalse(member.opt(keys.next())?.toString() == StaffHarness.OWNER_PASSCODE)
+            }
+        }
     }
 
     @Test

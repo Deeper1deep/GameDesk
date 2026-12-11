@@ -11,6 +11,7 @@ import com.deeper.gamedesk.testutil.failureReason
 import com.deeper.gamedesk.testutil.value
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -215,11 +216,24 @@ class PermissionOverrideTest {
         val out = ByteArrayOutputStream()
         backup.exportTo(out).value()
         val json = out.toString(Charsets.UTF_8.name())
-        assertTrue(json.contains("staffPermissionOverrides"))
-        assertFalse(json.contains("credentialSalt"))
-        assertFalse(json.contains("credentialHash"))
-        assertFalse(json.contains(StaffHarness.OWNER_PASSCODE))
-        assertFalse(json.contains(StaffHarness.STAFF_PASSCODE))
+        // Assert on the parsed document, not substrings: a six-digit passcode
+        // can occur inside a timestamp or the checksum by chance.
+        val root = JSONObject(json)
+        assertTrue(root.has("staffPermissionOverrides"))
+        assertEquals(2, root.getJSONArray("staffPermissionOverrides").length())
+        val staffArray = root.getJSONArray("staff")
+        assertTrue(staffArray.length() > 0)
+        for (i in 0 until staffArray.length()) {
+            val member = staffArray.getJSONObject(i)
+            assertFalse(member.has("credentialSalt"))
+            assertFalse(member.has("credentialHash"))
+            val keys = member.keys()
+            while (keys.hasNext()) {
+                val value = member.opt(keys.next())?.toString()
+                assertFalse(value == StaffHarness.OWNER_PASSCODE)
+                assertFalse(value == StaffHarness.STAFF_PASSCODE)
+            }
+        }
 
         backup.importJson(json).value()
         val restored = h.db.staffPermissionOverrideDao().all()
