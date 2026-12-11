@@ -45,7 +45,9 @@ fun SupplierDetailsScreen(
     onBack: () -> Unit,
     onNewPurchase: () -> Unit,
     onNewPayment: (purchaseId: Long?) -> Unit,
-    viewModel: SupplierDetailsViewModel = appViewModel { SupplierDetailsViewModel(it, supplierId) },
+    viewModel: SupplierDetailsViewModel = appViewModel(key = "supplier-details-$supplierId") {
+        SupplierDetailsViewModel(it, supplierId)
+    },
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -180,7 +182,7 @@ fun SupplierDetailsScreen(
                         )
                     }
                 } else {
-                    items(state.purchases, key = { it.id }) { purchase ->
+                    items(state.purchases, key = { "purchase-${it.id}" }) { purchase ->
                         PurchaseHistoryItem(
                             purchase = purchase,
                             itemCount = state.itemCounts[purchase.id] ?: 0,
@@ -206,7 +208,7 @@ fun SupplierDetailsScreen(
                         )
                     }
                 } else {
-                    items(state.payments, key = { it.id }) { payment ->
+                    items(state.payments, key = { "payment-${it.id}" }) { payment ->
                         PaymentHistoryItem(
                             payment = payment,
                             linkedPurchaseDate = payment.purchaseId?.let { id ->
@@ -239,3 +241,4 @@ fun SupplierDetailsScreen(
         }
     }
 }
+
