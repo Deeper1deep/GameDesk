@@ -119,7 +119,8 @@ class SessionRepository(
     }
 
     suspend fun pause(sessionId: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
-        syncPolicy.mirrorBlock()?.let { return it }
+        val blocked = syncPolicy.mirrorBlock()
+        if (blocked != null) return@withTransaction blocked
         val session = sessions.get(sessionId)
             ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (session.status != SessionStatus.RUNNING) {
@@ -151,7 +152,8 @@ class SessionRepository(
      * end until an extension moves it (see [extend]).
      */
     suspend fun autoStopIfDue(sessionId: Long): Outcome<Boolean> = db.withTransaction<Outcome<Boolean>> {
-        syncPolicy.mirrorBlock()?.let { return it }
+        val blocked = syncPolicy.mirrorBlock()
+        if (blocked != null) return@withTransaction blocked
         val session = sessions.get(sessionId)
             ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         val planned = session.plannedMillis
@@ -228,7 +230,8 @@ class SessionRepository(
         }
 
     suspend fun resume(sessionId: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
-        syncPolicy.mirrorBlock()?.let { return it }
+        val blocked = syncPolicy.mirrorBlock()
+        if (blocked != null) return@withTransaction blocked
         val session = sessions.get(sessionId)
             ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (session.status != SessionStatus.PAUSED) {

@@ -108,7 +108,8 @@ class StationRepository(
 
     /** Hides the station. Sessions and revenue recorded on it stay untouched. */
     suspend fun archive(id: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
-        syncPolicy.mirrorBlock()?.let { return it }
+        val blocked = syncPolicy.mirrorBlock()
+        if (blocked != null) return@withTransaction blocked
         val station = dao.get(id)
         if (station == null || station.archived) return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (station.activeSessionId != null) return@withTransaction Outcome.Fail(FailReason.STATION_BUSY)

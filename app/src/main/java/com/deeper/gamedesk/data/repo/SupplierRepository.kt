@@ -199,7 +199,8 @@ class SupplierRepository(
 
     /** Hides the supplier. Purchases, items and payments recorded on them stay untouched. */
     suspend fun archive(id: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
-        syncPolicy.mirrorBlock()?.let { return it }
+        val blocked = syncPolicy.mirrorBlock()
+        if (blocked != null) return@withTransaction blocked
         val supplier = suppliers.get(id)
         if (supplier == null || supplier.isArchived) return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         suppliers.update(supplier.copy(isArchived = true, updatedAt = time.wallMillis()))
@@ -214,7 +215,8 @@ class SupplierRepository(
      * so a supplier added by mistake can be removed before it is ever used.
      */
     suspend fun delete(id: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
-        syncPolicy.mirrorBlock()?.let { return it }
+        val blocked = syncPolicy.mirrorBlock()
+        if (blocked != null) return@withTransaction blocked
         val supplier = suppliers.get(id) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (purchases.countForSupplier(id) > 0 || payments.countForSupplier(id) > 0) {
             return@withTransaction Outcome.Fail(FailReason.INVALID_STATE)

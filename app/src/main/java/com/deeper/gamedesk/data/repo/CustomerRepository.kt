@@ -83,7 +83,8 @@ class CustomerRepository(
 
     /** Hides the customer. Sessions, sales and points recorded on them stay untouched. */
     suspend fun archive(id: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
-        syncPolicy.mirrorBlock()?.let { return it }
+        val blocked = syncPolicy.mirrorBlock()
+        if (blocked != null) return@withTransaction blocked
         val customer = dao.get(id)
         if (customer == null || !customer.active) return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         dao.update(customer.copy(active = false))
