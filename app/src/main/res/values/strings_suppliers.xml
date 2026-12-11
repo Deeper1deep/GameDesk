@@ -27,7 +27,7 @@
     <string name="label_purchase_paid">المدفوع: %1$s</string>
     <string name="label_purchase_remaining">المتبقي: %1$s</string>
     <string name="label_payment_linked_purchase">مرتبطة بمشتريات بتاريخ %1$s</string>
-    <string name="label_payment_general">دفعة عامة</string>
+    <string name="label_payment_general_short">دفعة عامة</string>
     <string name="supplier_not_found">المورد غير موجود</string>
 
     <!-- Add / edit supplier dialog -->
@@ -52,11 +52,10 @@
     <string name="field_choose_product">اختر المنتج</string>
     <string name="field_quantity">الكمية</string>
     <string name="field_unit_cost">سعر الوحدة</string>
-    <string name="label_total">الإجمالي</string>
     <string name="label_line_total">الإجمالي: %1$s</string>
     <string name="field_notes">ملاحظات</string>
     <string name="field_paid_now">المدفوع الآن</string>
-    <string name="label_remaining">المتبقي</string>
+    <string name="label_supplier_remaining">المتبقي</string>
     <string name="action_save_purchase">حفظ المشتريات</string>
     <string name="err_purchase_no_items">يرجى إضافة منتج واحد على الأقل</string>
     <string name="err_purchase_quantity">الكمية يجب أن تكون أكبر من صفر</string>
@@ -89,6 +88,5 @@
     <!-- Payment confirmation dialog -->
     <string name="dialog_payment_confirm">تأكيد تسجيل الدفعة</string>
     <string name="dialog_payment_confirm_message">تأكيد تسجيل دفعة بقيمة %1$s للمورد %2$s؟</string>
-    <string name="action_confirm">تأكيد</string>
     <string name="action_back">رجوع</string>
 </resources>

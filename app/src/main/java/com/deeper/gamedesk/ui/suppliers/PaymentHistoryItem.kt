@@ -53,7 +53,7 @@ fun PaymentHistoryItem(
                 text = if (linkedPurchaseDate != null) {
                     stringResource(R.string.label_payment_linked_purchase, Formatting.dateTime(linkedPurchaseDate))
                 } else {
-                    stringResource(R.string.label_payment_general)
+                    stringResource(R.string.label_payment_general_short)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -248,7 +248,7 @@ fun PurchaseEntryScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = stringResource(R.string.label_remaining),
+                            text = stringResource(R.string.label_supplier_remaining),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
