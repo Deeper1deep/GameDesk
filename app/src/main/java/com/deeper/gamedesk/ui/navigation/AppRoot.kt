@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -26,17 +27,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import com.deeper.gamedesk.R
+import com.deeper.gamedesk.ui.customers.CustomersScreen
 import com.deeper.gamedesk.ui.home.HomeScreen
 import com.deeper.gamedesk.ui.reports.ReportsScreen
 import com.deeper.gamedesk.ui.sales.SalesScreen
 import com.deeper.gamedesk.ui.settings.SettingsScreen
 import com.deeper.gamedesk.ui.stations.StationsScreen
 
-/** The five top-level destinations, in the order they appear in the bottom bar. */
+/** The six top-level destinations, in the order they appear in the bottom bar. */
 enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
     HOME(R.string.nav_home, Icons.Rounded.Home),
     STATIONS(R.string.nav_stations, Icons.Rounded.SportsEsports),
     SALES(R.string.nav_sales, Icons.Rounded.ShoppingCart),
+    CUSTOMERS(R.string.nav_customers, Icons.Rounded.People),
     REPORTS(R.string.nav_reports, Icons.Rounded.BarChart),
     SETTINGS(R.string.nav_settings, Icons.Rounded.Settings),
 }
@@ -79,6 +82,7 @@ fun AppRoot() {
                 Tab.HOME -> HomeScreen()
                 Tab.STATIONS -> StationsScreen()
                 Tab.SALES -> SalesScreen()
+                Tab.CUSTOMERS -> CustomersScreen()
                 Tab.REPORTS -> ReportsScreen()
                 Tab.SETTINGS -> SettingsScreen()
             }

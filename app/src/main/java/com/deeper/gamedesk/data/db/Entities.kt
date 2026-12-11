@@ -26,6 +26,21 @@ enum class SaleStatus { COMPLETED, VOIDED }
 
 enum class Role { OWNER, EMPLOYEE }
 
+/** A regular customer of the shop. Points are earned by paying, never bought. */
+@Entity(tableName = "customers", indices = [Index("active")])
+data class Customer(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** Null means no phone was given. */
+    val phone: String? = null,
+    val note: String? = null,
+    /** Loyalty points balance. Never negative; spending clamps at zero (see Loyalty). */
+    val points: Int = 0,
+    /** Archived customers are hidden but keep all their history and points. Never deleted. */
+    val active: Boolean = true,
+    val createdAtWall: Long,
+)
+
 /** The single settings row of this installation (id is always 1). All money is in minor units. */
 @Entity(tableName = "shop_settings")
 data class ShopSettings(
@@ -88,12 +103,23 @@ data class Station(
             onDelete = ForeignKey.RESTRICT,
         ),
     ],
-    indices = [Index("stationId"), Index("status"), Index("endedAtWall")],
+    indices = [Index("stationId"), Index("status"), Index("endedAtWall"), Index("customerId")],
 )
 data class Session(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val stationId: Long,
     val customerName: String? = null,
+    /**
+     * The customer this session belongs to, or null for a walk-in with no customer
+     * record. Deliberately NOT a Room foreign key: the column was added by
+     * MIGRATION_6_7, and SQLite cannot add a foreign key to an existing table
+     * (ALTER TABLE ADD COLUMN). Rebuilding the sessions table in the migration
+     * would break the payments, session items and pauses that reference it.
+     * Integrity is enforced where it can be: start() refuses an unknown or
+     * archived customer, customers are never deleted (only archived), and the
+     * backup validator checks every customerId against the customers in the file.
+     */
+    val customerId: Long? = null,
     val status: SessionStatus,
     // Pricing frozen at start: later edits to the station never touch this session.
     val hourlyRateMinor: Long,
@@ -240,12 +266,14 @@ data class SessionItem(
 
 @Entity(
     tableName = "sales",
-    indices = [Index("createdAtWall"), Index(value = ["idempotencyKey"], unique = true)],
+    indices = [Index("createdAtWall"), Index(value = ["idempotencyKey"], unique = true), Index("customerId")],
 )
 data class Sale(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val createdAtWall: Long,
     val customerName: String? = null,
+    /** See [Session.customerId]: same rule — no foreign key, validated at the edges. */
+    val customerId: Long? = null,
     val status: SaleStatus = SaleStatus.COMPLETED,
     val discountMinor: Long = 0L,
     val totalMinor: Long,

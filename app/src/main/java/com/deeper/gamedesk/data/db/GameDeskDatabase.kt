@@ -7,6 +7,32 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
+/**
+ * v7: customers and loyalty.
+ *
+ * - New `customers` table: id, name, phone, note, points (never negative), active,
+ *   createdAtWall.
+ * - `sessions.customerId` / `sales.customerId` (nullable): the customer the session
+ *   or sale belongs to. Pre-v7 rows keep NULL (a walk-in with no customer record).
+ * - No foreign key on either column: SQLite cannot add one to an existing table
+ *   with ALTER TABLE, and rebuilding sessions/sales would break the payments,
+ *   session items and pauses that reference them. See [Session.customerId].
+ * - Indices on both customerId columns, so looking up a customer's sessions and
+ *   sales does not scan the tables.
+ */
+val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `customers` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `phone` TEXT, `note` TEXT, `points` INTEGER NOT NULL, `active` INTEGER NOT NULL, `createdAtWall` INTEGER NOT NULL)",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_customers_active` ON `customers` (`active`)")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN customerId INTEGER")
+        db.execSQL("ALTER TABLE sales ADD COLUMN customerId INTEGER")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_sessions_customerId` ON `sessions` (`customerId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_sales_customerId` ON `sales` (`customerId`)")
+    }
+}
+
 /** v2: sessions can have a planned duration (countdown) and an automatic stop. */
 val MIGRATION_1_2: Migration = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -130,6 +156,7 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
     entities = [
         ShopSettings::class,
         Station::class,
+        Customer::class,
         Session::class,
         SessionPause::class,
         Product::class,
@@ -142,12 +169,13 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
         Operator::class,
         AuditEvent::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class GameDeskDatabase : RoomDatabase() {
     abstract fun settingsDao(): SettingsDao
     abstract fun stationDao(): StationDao
+    abstract fun customerDao(): CustomerDao
     abstract fun sessionDao(): SessionDao
     abstract fun sessionItemDao(): SessionItemDao
     abstract fun paymentDao(): PaymentDao
@@ -165,7 +193,7 @@ abstract class GameDeskDatabase : RoomDatabase() {
         // No destructive fallback: a schema change must ship with a real migration.
         fun create(context: Context): GameDeskDatabase =
             Room.databaseBuilder(context.applicationContext, GameDeskDatabase::class.java, FILE_NAME)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build()
     }
 }

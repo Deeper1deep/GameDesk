@@ -38,6 +38,7 @@ class SessionRepository(
     private val sessions = db.sessionDao()
     private val items = db.sessionItemDao()
     private val settings = db.settingsDao()
+    private val customers = db.customerDao()
 
     private class StationTaken : RuntimeException()
 
@@ -56,11 +57,15 @@ class SessionRepository(
      * (see [extend]). The station is claimed with a compare-and-set UPDATE inside the
      * same transaction as the insert, so two taps (or two threads) can never open two
      * sessions on one station; the loser is rolled back completely.
+     * [customerId] links the session to a customer record (their payments earn loyalty
+     * points); null means a walk-in with no record. An unknown or archived customer
+     * is refused.
      */
     suspend fun start(
         stationId: Long,
         customerName: String?,
         plannedMillis: Long? = null,
+        customerId: Long? = null,
     ): Outcome<Long> {
         if (plannedMillis != null && plannedMillis <= 0) return Outcome.Fail(FailReason.INVALID_INPUT)
         return try {
@@ -73,12 +78,19 @@ class SessionRepository(
                 if (station.activeSessionId != null) {
                     return@withTransaction Outcome.Fail(FailReason.STATION_BUSY)
                 }
+                if (customerId != null) {
+                    val customer = customers.get(customerId)
+                    if (customer == null || !customer.active) {
+                        return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
+                    }
+                }
                 val defaults = settings.get() ?: ShopSettings()
                 val clock = SessionClock.start(time)
                 val sessionId = sessions.insert(
                     Session(
                         stationId = station.id,
                         customerName = customerName?.trim()?.takeIf { it.isNotEmpty() },
+                        customerId = customerId,
                         status = clock.status,
                         // Prices are copied now and never read from the station again.
                         hourlyRateMinor = station.hourlyRateMinor,

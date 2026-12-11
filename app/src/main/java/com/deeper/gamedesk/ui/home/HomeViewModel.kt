@@ -10,6 +10,7 @@ import com.deeper.gamedesk.billing.PlannedTime
 import com.deeper.gamedesk.billing.SessionClock
 import com.deeper.gamedesk.billing.SessionStatus
 import com.deeper.gamedesk.data.AppContainer
+import com.deeper.gamedesk.data.db.Customer
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.Product
 import com.deeper.gamedesk.data.db.Session
@@ -140,6 +141,10 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     val products: StateFlow<List<Product>> = container.products.observeActive()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** Active customers, for the customer picker in the start-session dialog. */
+    val customers: StateFlow<List<Customer>> = container.customers.observeActive()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     /** Product lines of one session, live. */
     fun itemsOf(sessionId: Long): Flow<List<SessionItem>> = container.sales.observeSessionItems(sessionId)
 
@@ -227,10 +232,10 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
         if (outcome is Outcome.Fail) messageChannel.send(UiMessage(outcome.reason.messageRes()))
     }
 
-    /** [plannedMinutes] null means an open-ended session. */
-    fun startSession(stationId: Long, customerName: String, plannedMinutes: Int?) = guarded {
+    /** [plannedMinutes] null means an open-ended session. [customerId] links the session to a customer record; null is a walk-in. */
+    fun startSession(stationId: Long, customerId: Long?, customerName: String, plannedMinutes: Int?) = guarded {
         val plannedMillis = plannedMinutes?.let { it * MILLIS_PER_MINUTE }
-        report(container.sessions.start(stationId, customerName, plannedMillis))
+        report(container.sessions.start(stationId, customerName, plannedMillis, customerId))
     }
 
     fun pause(sessionId: Long) = guarded { report(container.sessions.pause(sessionId)) }
@@ -286,8 +291,9 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
     /**
      * Builds the receipt of a finished session: the session row, its station name, its
      * product lines, and its non-voided payments. [playPrefix] is the "وقت اللعب" label; the
-     * duration comes from the finished row's accumulated time. Nothing is shown when the
-     * session is gone.
+     * duration comes from the finished row's accumulated time. The receipt also carries
+     * the customer's current points balance when the session belongs to a customer.
+     * Nothing is shown when the session is gone.
      */
     fun loadSessionReceipt(sessionId: Long, shopName: String, playPrefix: String) {
         viewModelScope.launch {
@@ -295,6 +301,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
             val stationName = container.stations.get(session.stationId)?.name ?: ""
             val items = container.sales.observeSessionItems(sessionId).first()
             val payments = container.payments.paymentsForSession(sessionId)
+            val points = session.customerId?.let { container.customers.get(it)?.points }
             _receipt.value = ReceiptModel.fromSession(
                 session = session,
                 stationName = stationName,
@@ -302,6 +309,7 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 payments = payments,
                 playLabel = "$playPrefix ${Formatting.duration(session.accumulatedMillis)}",
                 shopName = shopName,
+                points = points,
             )
         }
     }

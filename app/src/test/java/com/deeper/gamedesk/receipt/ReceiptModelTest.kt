@@ -189,4 +189,29 @@ class ReceiptModelTest {
         assertNull(receipt.customerName)
         assertNull(receipt.paymentMethod)
     }
+
+    @Test
+    fun pointsPassThroughToTheReceiptAndDefaultToNull() {
+        val withPoints = ReceiptModel.fromSession(
+            session = finishedSession(),
+            stationName = "PS5-1",
+            items = sessionItems(),
+            payments = listOf(cashPayment()),
+            playLabel = "وقت اللعب 01:30:00",
+            shopName = "محل الألعاب",
+            points = 82,
+        )
+        assertEquals(82, withPoints.points)
+
+        // No customer, no points: the receipt carries null, not zero.
+        val withoutPoints = ReceiptModel.fromSession(
+            session = finishedSession(customerName = null),
+            stationName = "PS5-1",
+            items = sessionItems(),
+            payments = emptyList(),
+            playLabel = "وقت اللعب 01:30:00",
+            shopName = "محل الألعاب",
+        )
+        assertNull(withoutPoints.points)
+    }
 }

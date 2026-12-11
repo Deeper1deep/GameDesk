@@ -13,6 +13,8 @@ import com.deeper.gamedesk.data.db.Role
 import com.deeper.gamedesk.data.db.StationStatus
 import com.deeper.gamedesk.data.db.StationType
 import com.deeper.gamedesk.data.repo.AuditLogger
+import com.deeper.gamedesk.data.repo.CustomerDraft
+import com.deeper.gamedesk.data.repo.CustomerRepository
 import com.deeper.gamedesk.data.repo.DailyClosingRepository
 import com.deeper.gamedesk.data.repo.ExpenseDraft
 import com.deeper.gamedesk.data.repo.ExpenseRepository
@@ -35,6 +37,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -54,6 +57,7 @@ class BackupRepositoryTest {
     private lateinit var db: GameDeskDatabase
     private lateinit var time: FakeTimeSource
     private lateinit var backup: BackupRepository
+    private lateinit var customers: CustomerRepository
     private lateinit var stations: StationRepository
     private lateinit var sessions: SessionRepository
     private lateinit var payments: PaymentRepository
@@ -72,6 +76,7 @@ class BackupRepositoryTest {
             .build()
         time = FakeTimeSource()
         val audit = AuditLogger(db.auditDao(), time)
+        customers = CustomerRepository(db, time, audit)
         stations = StationRepository(db, time, audit)
         sessions = SessionRepository(db, time, audit)
         payments = PaymentRepository(db, time, audit)
@@ -106,7 +111,7 @@ class BackupRepositoryTest {
         return out.toString(Charsets.UTF_8.name())
     }
 
-    /** A v2 export downgraded to the legacy v1 shape: no checksum, formatVersion 1. */
+    /** A v3 export downgraded to the legacy v1 shape: no checksum, formatVersion 1. */
     private fun JSONObject.asV1(): JSONObject {
         remove("checksum")
         put("formatVersion", 1)
@@ -196,9 +201,9 @@ class BackupRepositoryTest {
         seedShop()
         val root = JSONObject(exportText())
         assertEquals("gamedesk", root.getString("app"))
-        assertEquals(2, root.getInt("formatVersion"))
+        assertEquals(3, root.getInt("formatVersion"))
         assertTrue(root.getJSONArray("stations").length() == 1)
-        // v2 carries a SHA-256 checksum over the canonical document.
+        // v3 carries a SHA-256 checksum over the canonical document.
         assertTrue(root.getString("checksum").matches(Regex("[0-9a-f]{64}")))
     }
 
@@ -238,6 +243,66 @@ class BackupRepositoryTest {
         assertRejected { root ->
             root.getJSONArray("payments").getJSONObject(0).put("amountMinor", 999_999L)
         }
+    }
+
+    @Test
+    fun customersRoundTripKeepsCustomersAndLinks() = runBlocking {
+        val customerId = customers.add(CustomerDraft("أحمد", "01001234567", "زبون دائم")).value()
+        customers.addPoints(customerId, 42).value()
+        val station = stations.add(
+            StationDraft(1, "PS5-1", StationType.PS5, 3_000L, null, null, StationStatus.AVAILABLE),
+        ).value()
+        val session = sessions.start(station, "أحمد", customerId = customerId).value()
+        time.advanceMinutes(60)
+        sessions.finish(session, Money.ZERO).value()
+        val pepsi = products.add(ProductDraft("بيبسي", "مشروبات", 1_000L, null, 20, 0, true)).value()
+        // Neither the session nor the sale is paid here, so the 42 points are exactly
+        // what the export must carry — no earning mixed into the round trip.
+        sales.sell(listOf(SaleLine(pepsi, 1)), null, customerId = customerId).value()
+
+        val json = exportText()
+        val summary = backup.importJson(json).value()
+        assertEquals(1, summary.stations)
+        assertEquals(1, summary.sessions)
+        assertEquals(1, summary.sales)
+
+        val restored = db.backupDao().allCustomers().single()
+        assertEquals(customerId, restored.id)
+        assertEquals("أحمد", restored.name)
+        assertEquals("01001234567", restored.phone)
+        assertEquals("زبون دائم", restored.note)
+        assertEquals(42, restored.points)
+        assertEquals(true, restored.active)
+        assertEquals(customerId, db.backupDao().allSessions().single().customerId)
+        assertEquals(customerId, db.backupDao().allSales().single().customerId)
+    }
+
+    @Test
+    fun v2BackupWithoutCustomersStillImports() = runBlocking {
+        seedShop()
+        // A genuine v2 file: no customers section, no customerId on sessions or
+        // sales, and a checksum over the v2 field list — computed by production's
+        // own computeChecksum, so the forged file hashes exactly like a real v2
+        // export. The field list is the v2 format contract (no customers section).
+        val root = JSONObject(exportText())
+        root.remove("customers")
+        root.put("formatVersion", 2)
+        root.remove("checksum")
+        val v2Fields = listOf(
+            "app", "formatVersion", "exportedAtWall", "settings", "stations",
+            "sessions", "sessionPauses", "sessionItems", "products", "sales",
+            "saleItems", "payments", "expenses", "dailyClosings", "operators", "auditEvents",
+        )
+        root.put("checksum", backup.computeChecksum(v2Fields.map { it to root.get(it) }.asSequence()))
+
+        val summary = backup.importJson(root.toString()).value()
+        assertEquals(1, summary.stations)
+        assertEquals(1, summary.sessions)
+        assertEquals(1, summary.sales)
+        // v2 predates customers: nothing was imported, and the rows read as walk-ins.
+        assertTrue(db.backupDao().allCustomers().isEmpty())
+        assertNull(db.backupDao().allSessions().single().customerId)
+        assertNull(db.backupDao().allSales().single().customerId)
     }
 
     @Test

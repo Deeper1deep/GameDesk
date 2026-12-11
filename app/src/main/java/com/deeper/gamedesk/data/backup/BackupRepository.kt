@@ -1,11 +1,13 @@
 package com.deeper.gamedesk.data.backup
 
 import android.util.JsonWriter
+import androidx.annotation.VisibleForTesting
 import androidx.room.withTransaction
 import com.deeper.gamedesk.billing.RoundingPolicy
 import com.deeper.gamedesk.billing.SessionStatus
 import com.deeper.gamedesk.billing.TimeSource
 import com.deeper.gamedesk.data.db.AuditEvent
+import com.deeper.gamedesk.data.db.Customer
 import com.deeper.gamedesk.data.db.DailyClosing
 import com.deeper.gamedesk.data.db.Expense
 import com.deeper.gamedesk.data.db.ExpenseCategory
@@ -51,7 +53,7 @@ data class BackupSummary(
     val closings: Int,
 )
 
-private const val FORMAT_VERSION = 2
+private const val FORMAT_VERSION = 3
 
 /**
  * Backup format versions.
@@ -60,12 +62,19 @@ private const val FORMAT_VERSION = 2
  *   Still imports: the checksum step is skipped and any PIN material is stripped and ignored,
  *   so the restored shop has no PIN until the owner sets one again. v1 files are never
  *   silently rejected just for being v1.
- * - v2 (current): adds a `checksum` field (SHA-256 over the canonical document, see
+ * - v2: adds a `checksum` field (SHA-256 over the canonical document, see
  *   [computeChecksum]) and exports no PIN material at all. A v2 file whose checksum does
- *   not match is rejected before anything is touched.
+ *   not match is rejected before anything is touched. v2 predates customers: it has no
+ *   `customers` section and no `customerId` on sessions or sales. It still imports —
+ *   the checksum is verified over the v2 field list, and the restored shop simply has
+ *   no customers (every session and sale reads as a walk-in).
+ * - v3 (current): adds the `customers` section and `customerId` on sessions and
+ *   sales. The checksum covers the customers section too, so a v3 file whose
+ *   customers were tampered with is rejected like any other tampering.
  * Any other version is rejected.
  */
-private fun isSupportedFormatVersion(version: Int): Boolean = version == 1 || version == FORMAT_VERSION
+private fun isSupportedFormatVersion(version: Int): Boolean =
+    version == 1 || version == 2 || version == FORMAT_VERSION
 
 private class BadBackup(val key: String) : Exception(key)
 
@@ -137,6 +146,7 @@ class BackupRepository(
     private class Snapshot(
         val settings: ShopSettings?,
         val stations: List<Station>,
+        val customers: List<Customer>,
         val sessions: List<Session>,
         val sessionPauses: List<SessionPause>,
         val sessionItems: List<SessionItem>,
@@ -161,6 +171,7 @@ class BackupRepository(
             Snapshot(
                 settings = dao.allSettings().firstOrNull(),
                 stations = dao.allStations(),
+                customers = dao.allCustomers(),
                 sessions = dao.allSessions(),
                 sessionPauses = dao.allSessionPauses(),
                 sessionItems = dao.allSessionItems(),
@@ -185,6 +196,7 @@ class BackupRepository(
         val sections: List<Pair<String, () -> Any?>> = listOf(
             "settings" to { snapshot.settings?.let(::settingsJson) ?: JSONObject.NULL },
             "stations" to { jsonArray(snapshot.stations, ::stationJson) },
+            "customers" to { jsonArray(snapshot.customers, ::customerJson) },
             "sessions" to { jsonArray(snapshot.sessions, ::sessionJson) },
             "sessionPauses" to { jsonArray(snapshot.sessionPauses, ::pauseJson) },
             "sessionItems" to { jsonArray(snapshot.sessionItems, ::sessionItemJson) },
@@ -302,6 +314,7 @@ class BackupRepository(
                 dao.deleteSaleItems()
                 dao.deleteSales()
                 dao.deleteSessions()
+                dao.deleteCustomers()
                 dao.deleteExpenses()
                 dao.deleteDailyClosings()
                 dao.deleteAuditEvents()
@@ -314,6 +327,7 @@ class BackupRepository(
                 if (parsed.stations.isNotEmpty()) dao.insertStations(parsed.stations)
                 if (parsed.products.isNotEmpty()) dao.insertProducts(parsed.products)
                 if (parsed.operators.isNotEmpty()) dao.insertOperators(parsed.operators)
+                if (parsed.customers.isNotEmpty()) dao.insertCustomers(parsed.customers)
                 if (parsed.sessions.isNotEmpty()) dao.insertSessions(parsed.sessions)
                 if (parsed.sessionPauses.isNotEmpty()) dao.insertSessionPauses(parsed.sessionPauses)
                 if (parsed.sessionItems.isNotEmpty()) dao.insertSessionItems(parsed.sessionItems)
@@ -349,6 +363,7 @@ class BackupRepository(
     private class Parsed(
         val settings: ShopSettings?,
         val stations: List<Station>,
+        val customers: List<Customer>,
         val sessions: List<Session>,
         val sessionPauses: List<SessionPause>,
         val sessionItems: List<SessionItem>,
@@ -367,13 +382,22 @@ class BackupRepository(
         if (root.optString("app") != "gamedesk") throw BadBackup("app")
         val version = root.optInt("formatVersion", -1)
         if (!isSupportedFormatVersion(version)) throw BadBackup("formatVersion")
-        // v1 predates checksums: structurally validated, checksum step skipped. v2 must
-        // carry a checksum that matches the document, or the file was tampered with.
-        if (version == FORMAT_VERSION) verifyChecksum(root)
+        // v1 predates checksums: structurally validated, checksum step skipped. v2 and v3
+        // must carry a checksum that matches the document, or the file was tampered with.
+        // v2 is verified over its own field list (no customers section); v3 over the
+        // full list. A checksum computed over the wrong list would reject every old file.
+        if (version == 2 || version == FORMAT_VERSION) verifyChecksum(root, version)
 
         val parsed = Parsed(
             settings = if (root.isNull("settings")) null else settingsFrom(root.getJSONObject("settings")),
             stations = root.getJSONArray("stations").objects().map(::stationFrom),
+            // v1 and v2 predate customers: their files have no customers section, and
+            // any customers a hand-edited old file carries are ignored, not imported.
+            customers = if (version == FORMAT_VERSION) {
+                root.getJSONArray("customers").objects().map(::customerFrom)
+            } else {
+                emptyList()
+            },
             sessions = root.getJSONArray("sessions").objects().map(::sessionFrom),
             sessionPauses = root.getJSONArray("sessionPauses").objects().map(::pauseFrom),
             sessionItems = root.getJSONArray("sessionItems").objects().map(::sessionItemFrom),
@@ -393,6 +417,7 @@ class BackupRepository(
     /** Every reference must point at a row inside the same file, or the restore would corrupt the ledger. */
     private fun validate(parsed: Parsed) {
         val stationIds = parsed.stations.map { it.id }.toSet()
+        val customerIds = parsed.customers.map { it.id }.toSet()
         val sessionIds = parsed.sessions.map { it.id }.toSet()
         val productIds = parsed.products.map { it.id }.toSet()
         val saleIds = parsed.sales.map { it.id }.toSet()
@@ -403,6 +428,7 @@ class BackupRepository(
         }
 
         if (stationIds.size != parsed.stations.size) throw BadBackup("stations.id")
+        if (customerIds.size != parsed.customers.size) throw BadBackup("customers.id")
         if (sessionIds.size != parsed.sessions.size) throw BadBackup("sessions.id")
         if (productIds.size != parsed.products.size) throw BadBackup("products.id")
         if (saleIds.size != parsed.sales.size) throw BadBackup("sales.id")
@@ -443,6 +469,10 @@ class BackupRepository(
             checkNonNegative(it.discountMinor, "sessions.discountMinor")
             checkNonNegative(it.playChargeMinor, "sessions.playChargeMinor")
             checkNonNegative(it.totalMinor, "sessions.totalMinor")
+        }
+        parsed.customers.forEach {
+            if (it.name.isBlank()) throw BadBackup("customers.name")
+            if (it.points < 0) throw BadBackup("customers.points")
         }
         parsed.sessionPauses.forEach {
             if ((it.resumedAtWall ?: Long.MAX_VALUE) < it.pausedAtWall) throw BadBackup("sessionPauses.resumedAtWall")
@@ -501,6 +531,16 @@ class BackupRepository(
         }
 
         parsed.sessions.forEach { if (it.stationId !in stationIds) throw BadBackup("sessions.stationId") }
+        parsed.sessions.forEach {
+            it.customerId?.let { customer ->
+                if (customer !in customerIds) throw BadBackup("sessions.customerId")
+            }
+        }
+        parsed.sales.forEach {
+            it.customerId?.let { customer ->
+                if (customer !in customerIds) throw BadBackup("sales.customerId")
+            }
+        }
         parsed.sessionPauses.forEach { if (it.sessionId !in sessionIds) throw BadBackup("sessionPauses.sessionId") }
         parsed.sessionItems.forEach {
             if (it.sessionId !in sessionIds) throw BadBackup("sessionItems.sessionId")
@@ -528,8 +568,14 @@ class BackupRepository(
      * depend on key order in the file or in org.json's maps; the same logical document
      * always hashes the same way at export and at import. The `checksum` field itself is
      * never part of the digest.
+     *
+     * Visible for testing only: the v2-compatibility test forges a genuine v2 file and
+     * must checksum it exactly the way production does, instead of reimplementing the
+     * canonicalization (which drifted and rejected the file). No production caller
+     * outside this class uses it.
      */
-    private fun computeChecksum(fields: Sequence<Pair<String, Any?>>): String {
+    @VisibleForTesting
+    internal fun computeChecksum(fields: Sequence<Pair<String, Any?>>): String {
         val digest = MessageDigest.getInstance("SHA-256")
         fields.forEach { (name, value) ->
             val canonical = StringBuilder().append(name).append(':')
@@ -540,32 +586,42 @@ class BackupRepository(
         return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
     }
 
-    /** The document's fields in checksum order, read back from a parsed file. */
-    private fun documentFields(root: JSONObject): List<Pair<String, Any?>> = listOf(
-        "app" to root.get("app"),
-        "formatVersion" to root.get("formatVersion"),
-        "exportedAtWall" to root.get("exportedAtWall"),
-        "settings" to root.get("settings"),
-        "stations" to root.get("stations"),
-        "sessions" to root.get("sessions"),
-        "sessionPauses" to root.get("sessionPauses"),
-        "sessionItems" to root.get("sessionItems"),
-        "products" to root.get("products"),
-        "sales" to root.get("sales"),
-        "saleItems" to root.get("saleItems"),
-        "payments" to root.get("payments"),
-        "expenses" to root.get("expenses"),
-        "dailyClosings" to root.get("dailyClosings"),
-        "operators" to root.get("operators"),
-        "auditEvents" to root.get("auditEvents"),
-    )
+    /**
+     * The document's fields in checksum order, read back from a parsed file. v2 files
+     * were checksummed without a customers section, so their list is the old one;
+     * v3 files include customers (after stations, matching the export order).
+     */
+    private fun documentFields(root: JSONObject, version: Int): List<Pair<String, Any?>> {
+        val fields = mutableListOf(
+            "app" to root.get("app"),
+            "formatVersion" to root.get("formatVersion"),
+            "exportedAtWall" to root.get("exportedAtWall"),
+            "settings" to root.get("settings"),
+            "stations" to root.get("stations"),
+        )
+        if (version == FORMAT_VERSION) fields += "customers" to root.get("customers")
+        fields += listOf(
+            "sessions" to root.get("sessions"),
+            "sessionPauses" to root.get("sessionPauses"),
+            "sessionItems" to root.get("sessionItems"),
+            "products" to root.get("products"),
+            "sales" to root.get("sales"),
+            "saleItems" to root.get("saleItems"),
+            "payments" to root.get("payments"),
+            "expenses" to root.get("expenses"),
+            "dailyClosings" to root.get("dailyClosings"),
+            "operators" to root.get("operators"),
+            "auditEvents" to root.get("auditEvents"),
+        )
+        return fields
+    }
 
-    /** Rejects a v2 file whose checksum is missing, malformed, or does not match its content. */
-    private fun verifyChecksum(root: JSONObject) {
+    /** Rejects a v2/v3 file whose checksum is missing, malformed, or does not match its content. */
+    private fun verifyChecksum(root: JSONObject, version: Int) {
         val expected = root.optString("checksum", "")
         if (!expected.matches(Regex("[0-9a-f]{64}"))) throw BadBackup("checksum")
         root.remove("checksum")
-        val actual = computeChecksum(documentFields(root).asSequence())
+        val actual = computeChecksum(documentFields(root, version).asSequence())
         if (!MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8), actual.toByteArray(Charsets.UTF_8))) {
             throw BadBackup("checksum")
         }
@@ -669,10 +725,30 @@ class BackupRepository(
         createdAtWall = o.reqLong("createdAtWall"),
     )
 
+    private fun customerJson(c: Customer) = JSONObject()
+        .put("id", c.id)
+        .put("name", c.name)
+        .put("phone", c.phone ?: JSONObject.NULL)
+        .put("note", c.note ?: JSONObject.NULL)
+        .put("points", c.points)
+        .put("active", c.active)
+        .put("createdAtWall", c.createdAtWall)
+
+    private fun customerFrom(o: JSONObject) = Customer(
+        id = o.reqLong("id"),
+        name = o.reqString("name"),
+        phone = o.optStringOrNull("phone"),
+        note = o.optStringOrNull("note"),
+        points = o.reqInt("points"),
+        active = o.reqBool("active"),
+        createdAtWall = o.reqLong("createdAtWall"),
+    )
+
     private fun sessionJson(s: Session) = JSONObject()
         .put("id", s.id)
         .put("stationId", s.stationId)
         .put("customerName", s.customerName ?: JSONObject.NULL)
+        .put("customerId", s.customerId?.let { it } ?: JSONObject.NULL)
         .put("status", s.status.name)
         .put("hourlyRateMinor", s.hourlyRateMinor)
         .put("roundingPolicy", s.roundingPolicy.name)
@@ -694,6 +770,8 @@ class BackupRepository(
         id = o.reqLong("id"),
         stationId = o.reqLong("stationId"),
         customerName = o.optStringOrNull("customerName"),
+        // Old files (v1/v2) have no customerId: the session reads as a walk-in.
+        customerId = o.optLongOrNull("customerId"),
         status = o.reqEnum("status"),
         hourlyRateMinor = o.reqLong("hourlyRateMinor"),
         roundingPolicy = o.reqEnum("roundingPolicy"),
@@ -777,6 +855,7 @@ class BackupRepository(
         .put("id", s.id)
         .put("createdAtWall", s.createdAtWall)
         .put("customerName", s.customerName ?: JSONObject.NULL)
+        .put("customerId", s.customerId?.let { it } ?: JSONObject.NULL)
         .put("status", s.status.name)
         .put("discountMinor", s.discountMinor)
         .put("totalMinor", s.totalMinor)
@@ -788,6 +867,8 @@ class BackupRepository(
         id = o.reqLong("id"),
         createdAtWall = o.reqLong("createdAtWall"),
         customerName = o.optStringOrNull("customerName"),
+        // Old files (v1/v2) have no customerId: the sale reads as a walk-in.
+        customerId = o.optLongOrNull("customerId"),
         status = o.reqEnum<SaleStatus>("status"),
         discountMinor = o.reqLong("discountMinor"),
         totalMinor = o.reqLong("totalMinor"),

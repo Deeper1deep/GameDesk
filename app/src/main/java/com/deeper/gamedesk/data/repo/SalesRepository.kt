@@ -1,6 +1,7 @@
 package com.deeper.gamedesk.data.repo
 
 import androidx.room.withTransaction
+import com.deeper.gamedesk.billing.Loyalty
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.billing.SessionStatus
 import com.deeper.gamedesk.billing.Settlement
@@ -44,6 +45,7 @@ class SalesRepository(
     private val sales = db.saleDao()
     private val payments = db.paymentDao()
     private val sessions = db.sessionDao()
+    private val customers = db.customerDao()
 
     /** Thrown inside a transaction to undo everything already written by it. */
     private class Rollback(val reason: FailReason) : RuntimeException()
@@ -155,6 +157,9 @@ class SalesRepository(
      * second one, and a key that belongs to a voided sale is rejected. When no explicit key
      * is given, the payment's key is used (a sale without a payment and without a key cannot
      * be deduplicated). The key is stored on the sale row (v6).
+     * [customerId] links the sale to a customer record (their payment earns loyalty
+     * points); null means a walk-in with no record. An unknown or archived customer
+     * is refused.
      */
     suspend fun sell(
         lines: List<SaleLine>,
@@ -162,6 +167,7 @@ class SalesRepository(
         discount: Money = Money.ZERO,
         payment: SalePaymentInput? = null,
         idempotencyKey: String? = null,
+        customerId: Long? = null,
     ): Outcome<CompletedSale> {
         if (lines.isEmpty() || lines.any { it.quantity !in 1..MAX_QUANTITY } || discount.isNegative) {
             return Outcome.Fail(FailReason.INVALID_INPUT)
@@ -192,6 +198,12 @@ class SalesRepository(
                 if (db.isClosedDay(businessDateOf(time.wallMillis()))) {
                     return@withTransaction Outcome.Fail(FailReason.ALREADY_CLOSED)
                 }
+                if (customerId != null) {
+                    val customer = customers.get(customerId)
+                    if (customer == null || !customer.active) {
+                        return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
+                    }
+                }
 
                 // First look at everything (no writes), so most mistakes fail before any change.
                 val resolved = ArrayList<Pair<Product, Int>>()
@@ -217,6 +229,7 @@ class SalesRepository(
                     Sale(
                         createdAtWall = time.wallMillis(),
                         customerName = customerName?.trim()?.takeIf { it.isNotEmpty() },
+                        customerId = customerId,
                         discountMinor = discount.minor,
                         totalMinor = total.minor,
                         idempotencyKey = saleKey,
@@ -251,7 +264,11 @@ class SalesRepository(
                     // instead of reporting it as paid with no payment row.
                     if (paymentRowId == -1L) throw Rollback(FailReason.INVALID_INPUT)
                     paid = payment.amount
-                    audit.log(AuditAction.PAYMENT_ADDED, "sale", saleId, "amount=${payment.amount.minor}; method=${payment.method}")
+                    // Loyalty: the sale's customer earns one point per whole pound paid.
+                    // A sale payment has no tip, so the whole amount is bill-applied.
+                    val earned = if (customerId != null) Loyalty.earned(payment.amount.minor) else 0
+                    if (earned > 0) customerId?.let { customers.addPoints(it, earned) }
+                    audit.log(AuditAction.PAYMENT_ADDED, "sale", saleId, "amount=${payment.amount.minor}; method=${payment.method}; points=$earned")
                 }
                 if (discount.isPositive) {
                     audit.log(AuditAction.DISCOUNT_APPLIED, "sale", saleId, "discount=${discount.minor}")
@@ -301,7 +318,10 @@ class SalesRepository(
                 ),
             )
             if (rowId == -1L) return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
-            audit.log(AuditAction.PAYMENT_ADDED, "sale", saleId, "amount=${amount.minor}; method=$method")
+            // Loyalty: the sale's customer earns one point per whole pound paid.
+            val earned = if (sale.customerId != null) Loyalty.earned(amount.minor) else 0
+            if (earned > 0) sale.customerId?.let { customers.addPoints(it, earned) }
+            audit.log(AuditAction.PAYMENT_ADDED, "sale", saleId, "amount=${amount.minor}; method=$method; points=$earned")
             Outcome.Ok(settlement.withPayment(amount))
         }
     }
@@ -327,11 +347,15 @@ class SalesRepository(
         activePayments.forEach { payments.update(it.copy(voidedAtWall = now)) }
         sales.itemsOf(saleId).forEach { restock(it.productId, it.stockTakenQty, "sale", saleId) }
         sales.update(sale.copy(status = SaleStatus.VOIDED, voidedAtWall = now))
+        // Loyalty: the points the sale's payments earned come back, clamped at zero
+        // when they were already spent.
+        val revoked = activePayments.sumOf { Loyalty.earned(it.amountMinor - it.tipMinor) }
+        if (revoked > 0) sale.customerId?.let { customers.addPoints(it, -revoked) }
         audit.log(
             AuditAction.SALE_VOIDED,
             "sale",
             saleId,
-            "total=${sale.totalMinor}; refunded=${activePayments.sumOf { it.amountMinor }}",
+            "total=${sale.totalMinor}; refunded=${activePayments.sumOf { it.amountMinor }}; pointsRevoked=$revoked",
         )
         Outcome.Ok(Unit)
     }

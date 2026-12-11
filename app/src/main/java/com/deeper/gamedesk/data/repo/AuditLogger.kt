@@ -29,6 +29,11 @@ object AuditAction {
     const val PIN_CHANGED = "PIN_CHANGED"
     const val BACKUP_EXPORTED = "BACKUP_EXPORTED"
     const val BACKUP_RESTORED = "BACKUP_RESTORED"
+    const val CUSTOMER_ADDED = "CUSTOMER_ADDED"
+    const val CUSTOMER_EDITED = "CUSTOMER_EDITED"
+    const val CUSTOMER_ARCHIVED = "CUSTOMER_ARCHIVED"
+    const val POINTS_ADDED = "POINTS_ADDED"
+    const val POINTS_SPENT = "POINTS_SPENT"
 }
 
 /** Writes the audit log. Call it inside the same transaction as the change it records. */

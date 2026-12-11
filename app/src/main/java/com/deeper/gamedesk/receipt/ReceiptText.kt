@@ -17,6 +17,7 @@ data class ReceiptLabels(
     val total: String,
     val paymentMethod: String,
     val customer: String,
+    val points: String,
 )
 
 /**
@@ -49,5 +50,6 @@ fun receiptText(
     lines += "${labels.total}: ${money(model.total)}"
     if (paymentMethodLabel != null) lines += "${labels.paymentMethod}: $paymentMethodLabel"
     if (!model.customerName.isNullOrBlank()) lines += "${labels.customer}: ${model.customerName}"
+    if (model.points != null) lines += "${labels.points}: ${model.points}"
     return lines
 }

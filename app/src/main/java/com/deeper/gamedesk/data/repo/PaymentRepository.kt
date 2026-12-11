@@ -1,6 +1,7 @@
 package com.deeper.gamedesk.data.repo
 
 import androidx.room.withTransaction
+import com.deeper.gamedesk.billing.Loyalty
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.billing.Settlement
 import com.deeper.gamedesk.billing.TimeSource
@@ -16,6 +17,7 @@ class PaymentRepository(
 ) {
     private val payments = db.paymentDao()
     private val sessions = db.sessionDao()
+    private val customers = db.customerDao()
 
     /** Money collected (by payment date, not sale date) in [fromWall, toWall). */
     fun observeCollectedBetween(fromWall: Long, toWall: Long): Flow<Long> =
@@ -103,11 +105,20 @@ class PaymentRepository(
                 ),
             )
             if (rowId == -1L) return@withTransaction Outcome.Fail(FailReason.INVALID_INPUT)
+            // Loyalty: the session's customer earns one point per whole pound of the
+            // bill-applied part (the tip never earns). A session with no customer
+            // earns nothing. The award is in the same transaction as the payment.
+            val earned = if (appliedMinor > 0) {
+                session.customerId?.let { Loyalty.earned(appliedMinor) } ?: 0
+            } else {
+                0
+            }
+            if (earned > 0) session.customerId?.let { customers.addPoints(it, earned) }
             audit.log(
                 AuditAction.PAYMENT_ADDED,
                 "session",
                 sessionId,
-                "amount=$keptMinor; handed=${amount.minor}; change=${amount.minor - keptMinor}; method=$method; tip=$tipMinor",
+                "amount=$keptMinor; handed=${amount.minor}; change=${amount.minor - keptMinor}; method=$method; tip=$tipMinor; points=$earned",
             )
             if (appliedMinor == 0L) return@withTransaction Outcome.Ok(settlement) // tip only
             Outcome.Ok(settlement.withPayment(Money(appliedMinor)))
@@ -132,12 +143,21 @@ class PaymentRepository(
                 return@withTransaction Outcome.Fail(FailReason.ALREADY_CLOSED)
             }
             payments.update(payment.copy(voidedAtWall = time.wallMillis()))
+            // Loyalty: the points this payment earned come back. The clamp in
+            // addPoints keeps the balance at zero when they were already spent.
+            val customerId = sessions.get(payment.sessionId)?.customerId
+            val revoked = if (customerId != null) {
+                Loyalty.earned(payment.amountMinor - payment.tipMinor)
+            } else {
+                0
+            }
+            if (revoked > 0) customerId?.let { customers.addPoints(it, -revoked) }
             audit.log(
                 AuditAction.PAYMENT_VOIDED,
                 "payment",
                 paymentId,
                 "session=${payment.sessionId}; amount=${payment.amountMinor}; tip=${payment.tipMinor}; " +
-                    "method=${payment.method}",
+                    "method=${payment.method}; pointsRevoked=$revoked",
             )
             Outcome.Ok(Unit)
         }

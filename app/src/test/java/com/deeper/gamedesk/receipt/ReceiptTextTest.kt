@@ -4,6 +4,7 @@ import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.ui.common.Formatting
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReceiptTextTest {
@@ -17,6 +18,7 @@ class ReceiptTextTest {
         total = "الإجمالي",
         paymentMethod = "طريقة الدفع",
         customer = "العميل",
+        points = "النقاط",
     )
 
     private fun sessionReceipt() = ReceiptModel(
@@ -112,5 +114,19 @@ class ReceiptTextTest {
 
         assertEquals("إيصال بيع", lines[0])
         assertEquals("#11", lines[3])
+    }
+
+    @Test
+    fun receiptTextShowsPointsLineWhenPointsArePresent() {
+        val lines = receiptText(sessionReceipt().copy(points = 82), labels, "نقدي", "ج.م")
+
+        assertEquals("النقاط: 82", lines.last())
+    }
+
+    @Test
+    fun receiptTextOmitsPointsLineWhenPointsAreNull() {
+        val lines = receiptText(sessionReceipt(), labels, "نقدي", "ج.م")
+
+        assertTrue(lines.none { it.startsWith("النقاط:") })
     }
 }

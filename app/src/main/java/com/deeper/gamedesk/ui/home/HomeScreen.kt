@@ -83,6 +83,7 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val receipt by viewModel.receipt.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
+    val customers by viewModel.customers.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     LaunchedEffect(viewModel) {
@@ -172,9 +173,10 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
     if (startCard != null) {
         StartSessionDialog(
             stationName = startCard.station.name,
-            onConfirm = { name, plannedMinutes ->
+            customers = customers,
+            onConfirm = { customerId, name, plannedMinutes ->
                 if (plannedMinutes != null) askForNotificationsOnce()
-                viewModel.startSession(startCard.station.id, name, plannedMinutes)
+                viewModel.startSession(startCard.station.id, customerId, name, plannedMinutes)
                 startForStationId = null
             },
             onDismiss = { startForStationId = null },

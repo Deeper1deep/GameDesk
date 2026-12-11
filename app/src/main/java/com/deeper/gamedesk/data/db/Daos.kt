@@ -8,6 +8,41 @@ import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
+interface CustomerDao {
+    @Insert
+    suspend fun insert(customer: Customer): Long
+
+    @Update
+    suspend fun update(customer: Customer)
+
+    @Query("SELECT * FROM customers WHERE id = :id")
+    suspend fun get(id: Long): Customer?
+
+    /** Active customers, for the list and the session-start picker. */
+    @Query("SELECT * FROM customers WHERE active = 1 ORDER BY name")
+    fun observeActive(): Flow<List<Customer>>
+
+    /**
+     * Active customers whose name or phone contains [query]. `instr` is a plain
+     * substring match, so a query containing `%` or `_` cannot widen the search.
+     * An empty query matches every active customer.
+     */
+    @Query(
+        "SELECT * FROM customers WHERE active = 1 AND " +
+            "(instr(name, :query) > 0 OR instr(phone, :query) > 0) ORDER BY name",
+    )
+    fun search(query: String): Flow<List<Customer>>
+
+    /**
+     * Moves the points balance by [delta] (positive to award, negative to revoke or
+     * spend), never below zero. The clamp is in SQL so a revoke cannot drive a
+     * balance negative when the points were already spent. Returns rows affected.
+     */
+    @Query("UPDATE customers SET points = MAX(0, points + :delta) WHERE id = :id")
+    suspend fun addPoints(id: Long, delta: Int): Int
+}
+
+@Dao
 interface SettingsDao {
     @Query("SELECT * FROM shop_settings WHERE id = 1")
     fun observe(): Flow<ShopSettings?>
