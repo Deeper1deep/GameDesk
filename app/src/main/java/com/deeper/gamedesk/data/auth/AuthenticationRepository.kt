@@ -4,6 +4,8 @@ import android.database.sqlite.SQLiteConstraintException
 import androidx.room.withTransaction
 import com.deeper.gamedesk.billing.TimeSource
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
+import com.deeper.gamedesk.data.sync.mirrorBlock
 import com.deeper.gamedesk.data.db.Staff
 import com.deeper.gamedesk.data.db.StaffSession
 import com.deeper.gamedesk.data.repo.AuditAction
@@ -28,6 +30,7 @@ class AuthenticationRepository(
     private val settings: SettingsRepository,
     private val auth: AuthSessionProvider,
     private val pinLockout: PinLockout? = null,
+    private val syncPolicy: SyncRoleProvider? = null,
 ) {
     private val staffDao = db.staffDao()
     private val roleDao = db.staffRoleDao()
@@ -68,6 +71,7 @@ class AuthenticationRepository(
         phone: String,
         passcode: String,
     ): Outcome<Long> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (auth.mode() != AuthenticationMode.LEGACY_PIN) {
             return Outcome.Fail(FailReason.INVALID_STATE)
         }

@@ -240,6 +240,32 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
     }
 }
 
+/**
+ * v10: optional device-to-device synchronization (mirror design).
+ *
+ * - New `sync_state` singleton: this device's identity and role, created by
+ *   the app initialization path when the owner configures sync — the
+ *   migration inserts nothing, so an upgrading shop is unconfigured and
+ *   behaves exactly as before. `last_snapshot_hash` (the one adaptation
+ *   beyond the spec's logical schema) records the divergence hash of the
+ *   last snapshot a mirror applied.
+ * - New `sync_peer`: paired devices; the shared secret is stored only
+ *   AES-GCM-encrypted under an Android Keystore key, never raw.
+ * - CHECK constraints live in this SQL; Room entities cannot declare them,
+ *   and Room's schema comparison does not include them.
+ * - No existing table is touched.
+ */
+val MIGRATION_9_10: Migration = object : Migration(9, 10) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_state` (`id` INTEGER NOT NULL, `device_id` TEXT NOT NULL, `device_label` TEXT NOT NULL, `authority_role` TEXT NOT NULL, `sync_enabled` INTEGER NOT NULL, `generation` INTEGER NOT NULL, `last_successful_sync_at` INTEGER, `last_snapshot_hash` TEXT, `created_at` INTEGER NOT NULL, PRIMARY KEY(`id`), CHECK (`id` = 1), CHECK (`authority_role` IN ('PRIMARY', 'MIRROR')), CHECK (`sync_enabled` IN (0, 1)), CHECK (`generation` >= 0))",
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `sync_peer` (`peer_device_id` TEXT NOT NULL, `peer_label` TEXT NOT NULL, `encrypted_secret` BLOB NOT NULL, `secret_nonce` BLOB NOT NULL, `public_key_fingerprint` TEXT NOT NULL, `paired_at` INTEGER NOT NULL, `last_successful_sync_at` INTEGER, `last_received_generation` INTEGER NOT NULL, `enabled` INTEGER NOT NULL, PRIMARY KEY(`peer_device_id`), CHECK (`last_received_generation` >= 0), CHECK (`enabled` IN (0, 1)))",
+        )
+    }
+}
+
 @Database(
     entities = [
         ShopSettings::class,
@@ -265,8 +291,10 @@ val MIGRATION_3_4: Migration = object : Migration(3, 4) {
         RolePermission::class,
         StaffPermissionOverride::class,
         StaffSession::class,
+        SyncState::class,
+        SyncPeer::class,
     ],
-    version = 9,
+    version = 10,
     exportSchema = true,
 )
 abstract class GameDeskDatabase : RoomDatabase() {
@@ -291,6 +319,8 @@ abstract class GameDeskDatabase : RoomDatabase() {
     abstract fun rolePermissionDao(): RolePermissionDao
     abstract fun staffPermissionOverrideDao(): StaffPermissionOverrideDao
     abstract fun staffSessionDao(): StaffSessionDao
+    abstract fun syncStateDao(): SyncStateDao
+    abstract fun syncPeerDao(): SyncPeerDao
 
     companion object {
         const val FILE_NAME = "gamedesk.db"
@@ -312,7 +342,7 @@ abstract class GameDeskDatabase : RoomDatabase() {
             Room.databaseBuilder(context.applicationContext, GameDeskDatabase::class.java, FILE_NAME)
                 .addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                    MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+                    MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
                 )
                 .addCallback(SEED_CALLBACK)
                 .build()

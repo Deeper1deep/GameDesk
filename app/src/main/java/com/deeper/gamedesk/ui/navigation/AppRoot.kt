@@ -1,8 +1,11 @@
 package com.deeper.gamedesk.ui.navigation
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BarChart
@@ -27,6 +30,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import com.deeper.gamedesk.ui.theme.Spacing
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.data.auth.AppPermission
 import com.deeper.gamedesk.data.auth.AuthState
@@ -50,7 +55,7 @@ enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
 }
 
 @Composable
-fun AppRoot(auth: AuthState = AuthState()) {
+fun AppRoot(auth: AuthState = AuthState(), mirrorNotice: Boolean = false) {
     var selected by rememberSaveable { mutableStateOf(Tab.HOME) }
     // Presentation only — ReportRepository enforces VIEW_REPORTS itself.
     val tabs = Tab.entries.filter { it != Tab.REPORTS || auth.can(AppPermission.VIEW_REPORTS) }
@@ -82,11 +87,25 @@ fun AppRoot(auth: AuthState = AuthState()) {
             }
         },
     ) { padding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
         ) {
+            // Persistent, unobtrusive read-only notice on a mirror device.
+            if (mirrorNotice) {
+                Text(
+                    text = stringResource(R.string.sync_mirror_notice),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .padding(horizontal = Spacing.lg, vertical = Spacing.sm),
+                )
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
             when (effectiveSelected) {
                 Tab.HOME -> HomeScreen()
                 Tab.STATIONS -> StationsScreen()
@@ -95,6 +114,7 @@ fun AppRoot(auth: AuthState = AuthState()) {
                 Tab.SUPPLIERS -> SuppliersScreen()
                 Tab.REPORTS -> ReportsScreen()
                 Tab.SETTINGS -> SettingsScreen()
+                }
             }
         }
     }

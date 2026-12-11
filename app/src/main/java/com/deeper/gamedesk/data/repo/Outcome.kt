@@ -65,4 +65,7 @@ enum class FailReason {
 
     /** An empty backup password was supplied. */
     BACKUP_PASSWORD_EMPTY,
+
+    /** This device is a read-only sync mirror; business writes belong on the primary. */
+    MIRROR_READ_ONLY,
 }

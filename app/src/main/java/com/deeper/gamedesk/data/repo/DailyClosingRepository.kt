@@ -9,6 +9,8 @@ import com.deeper.gamedesk.data.auth.AuthSessionProvider
 import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.DailyClosing
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
+import com.deeper.gamedesk.data.sync.mirrorBlock
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
@@ -35,6 +37,7 @@ class DailyClosingRepository(
     private val audit: AuditLogger,
     private val reports: ReportRepository,
     private val auth: AuthSessionProvider? = null,
+    private val syncPolicy: SyncRoleProvider? = null,
 ) {
     private val dao = db.closingDao()
 
@@ -60,6 +63,7 @@ class DailyClosingRepository(
      * be closed once; use [reopen] to correct one.
      */
     suspend fun close(date: LocalDate, zone: ZoneId, actualCash: Money, note: String?): Outcome<DailyClosing> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.DAY_CLOSING)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (actualCash.isNegative) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<DailyClosing>> {
@@ -105,6 +109,7 @@ class DailyClosingRepository(
      * closed anew. A day that was never closed cannot be reopened.
      */
     suspend fun reopen(date: LocalDate, note: String? = null): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.DAY_CLOSING)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         return db.withTransaction<Outcome<Unit>> {
             val closing = dao.forDate(date.toString())

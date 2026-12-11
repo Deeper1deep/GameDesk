@@ -11,6 +11,8 @@ import com.deeper.gamedesk.data.auth.PhoneNumbers
 import com.deeper.gamedesk.data.auth.SessionEndReason
 import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
+import com.deeper.gamedesk.data.sync.mirrorBlock
 import com.deeper.gamedesk.data.db.RolePermission
 import com.deeper.gamedesk.data.db.Staff
 import com.deeper.gamedesk.data.db.StaffPermissionOverride
@@ -37,6 +39,7 @@ class StaffRepository(
     private val audit: AuditLogger,
     private val credentials: CredentialService,
     private val auth: AuthSessionProvider? = null,
+    private val syncPolicy: SyncRoleProvider? = null,
 ) {
     private val staffDao = db.staffDao()
     private val roleDao = db.staffRoleDao()
@@ -53,6 +56,7 @@ class StaffRepository(
     suspend fun roles(): List<StaffRole> = roleDao.all()
 
     suspend fun create(draft: StaffDraft, passcode: String): Outcome<Long> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_STAFF)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         validateDraft(draft)?.let { return Outcome.Fail(it) }
         validatePasscode(draft, passcode)?.let { return Outcome.Fail(it) }
@@ -90,6 +94,7 @@ class StaffRepository(
 
     /** Edits name, phone and role. Never touches the credential or history. */
     suspend fun update(id: Long, draft: StaffDraft): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_STAFF)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         validateDraft(draft)?.let { return Outcome.Fail(it) }
         val role = roleDao.get(draft.roleId) ?: return Outcome.Fail(FailReason.INVALID_INPUT)
@@ -136,6 +141,7 @@ class StaffRepository(
      * credential) their first usable passcode.
      */
     suspend fun resetPasscode(id: Long, passcode: String): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_STAFF)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         val staff = staffDao.get(id) ?: return Outcome.Fail(FailReason.NOT_FOUND)
         if (!credentials.isValidPasscode(passcode) ||
@@ -165,6 +171,7 @@ class StaffRepository(
      * active owner cannot be deactivated.
      */
     suspend fun deactivate(id: Long): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_STAFF)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         val outcome = db.withTransaction<Outcome<Unit>> {
             val staff = staffDao.get(id) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
@@ -188,6 +195,7 @@ class StaffRepository(
 
     /** Reactivates an account with its identity and history intact. */
     suspend fun reactivate(id: Long): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_STAFF)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         return db.withTransaction<Outcome<Unit>> {
             val staff = staffDao.get(id) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
@@ -220,6 +228,7 @@ class StaffRepository(
         permission: AppPermission,
         granted: Boolean,
     ): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_STAFF)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         val role = roleDao.get(roleId) ?: return Outcome.Fail(FailReason.NOT_FOUND)
         if (role.roleType == BuiltInRoles.OWNER_TYPE) {
@@ -240,6 +249,7 @@ class StaffRepository(
         permission: AppPermission,
         granted: Boolean,
     ): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_STAFF)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         val staff = staffDao.get(staffId) ?: return Outcome.Fail(FailReason.NOT_FOUND)
         return guardedPermissionChange {
@@ -256,6 +266,7 @@ class StaffRepository(
         staffId: Long,
         permission: AppPermission,
     ): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_STAFF)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         val staff = staffDao.get(staffId) ?: return Outcome.Fail(FailReason.NOT_FOUND)
         return guardedPermissionChange {
@@ -269,6 +280,7 @@ class StaffRepository(
 
     /** Clears every override of one employee (إعادة تعيين إلى صلاحيات الدور). */
     suspend fun clearStaffOverrides(staffId: Long): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_STAFF)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         val staff = staffDao.get(staffId) ?: return Outcome.Fail(FailReason.NOT_FOUND)
         return guardedPermissionChange {

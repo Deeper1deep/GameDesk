@@ -36,4 +36,5 @@ fun FailReason.messageRes(): Int = when (this) {
     FailReason.BACKUP_EXPORT_FAILED -> R.string.err_backup_export_failed
     FailReason.BACKUP_IMPORT_FAILED -> R.string.err_backup_import_failed
     FailReason.BACKUP_PASSWORD_EMPTY -> R.string.backup_password_empty
+    FailReason.MIRROR_READ_ONLY -> R.string.err_mirror_read_only
 }

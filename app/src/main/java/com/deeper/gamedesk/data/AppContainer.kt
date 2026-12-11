@@ -24,6 +24,9 @@ import com.deeper.gamedesk.data.repo.SettingsRepository
 import com.deeper.gamedesk.data.repo.StaffRepository
 import com.deeper.gamedesk.data.repo.StationRepository
 import com.deeper.gamedesk.data.repo.SupplierRepository
+import com.deeper.gamedesk.data.sync.KeystoreSecretStore
+import com.deeper.gamedesk.data.sync.SyncManager
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +47,14 @@ class AppContainer(context: Context) {
      * behaves as legacy mode, so this wiring is the enforcement.
      */
     val auth = AuthSessionProvider(database)
+
+    /**
+     * Device role for sync: wired into every mutating repository so a
+     * read-only mirror cannot write business data even if a screen offers
+     * the action. A repository constructed without it (tests only) behaves
+     * as an unconfigured device.
+     */
+    val syncRole = SyncRoleProvider(database)
     private val audit = AuditLogger(database.auditDao(), time, auth)
 
     /** Shared PIN lockout: lock screen, activation and owner recovery share it. */
@@ -53,21 +64,32 @@ class AppContainer(context: Context) {
     )
     private val credentials = CredentialService()
 
-    val settings = SettingsRepository(database, audit, auth)
-    val stations = StationRepository(database, time, audit)
-    val customers = CustomerRepository(database, time, audit)
-    val suppliers = SupplierRepository(database, time, audit)
-    val sessions = SessionRepository(database, time, audit, auth)
-    val payments = PaymentRepository(database, time, audit)
-    val products = ProductRepository(database, audit, auth)
-    val sales = SalesRepository(database, time, audit, auth)
-    val expenses = ExpenseRepository(database, time, audit, auth)
+    val settings = SettingsRepository(database, audit, auth, syncRole)
+    val stations = StationRepository(database, time, audit, syncRole)
+    val customers = CustomerRepository(database, time, audit, syncRole)
+    val suppliers = SupplierRepository(database, time, audit, syncRole)
+    val sessions = SessionRepository(database, time, audit, auth, syncRole)
+    val payments = PaymentRepository(database, time, audit, syncRole)
+    val products = ProductRepository(database, audit, auth, syncRole)
+    val sales = SalesRepository(database, time, audit, auth, syncRole)
+    val expenses = ExpenseRepository(database, time, audit, auth, syncRole)
     val reports = ReportRepository(database, auth)
-    val closings = DailyClosingRepository(database, time, audit, reports, auth)
-    val backup = BackupRepository(database, time, audit, auth)
-    val staff = StaffRepository(database, time, audit, credentials, auth)
+    val closings = DailyClosingRepository(database, time, audit, reports, auth, syncRole)
+    val backup = BackupRepository(database, time, audit, auth, syncRole)
+    val staff = StaffRepository(database, time, audit, credentials, auth, syncRole)
     val authentication = AuthenticationRepository(
-        database, time, audit, credentials, settings, auth, pinLockout,
+        database, time, audit, credentials, settings, auth, pinLockout, syncRole,
+    )
+
+    /** Optional same-Wi-Fi sync: primary hosts snapshots, mirror is read-only. */
+    val sync = SyncManager(
+        context = appContext,
+        db = database,
+        time = time,
+        audit = audit,
+        roleProvider = syncRole,
+        secretStore = KeystoreSecretStore(),
+        scope = appScope,
     )
 
     /** Starts the work that must run while the app process is alive (time-up alarms). */
@@ -77,6 +99,9 @@ class AppContainer(context: Context) {
         // only refreshes the mode. The in-memory state starts signed out
         // either way, so nothing is ever auto-authenticated.
         appScope.launch { authentication.onColdStart() }
+        // An enabled primary hosts its snapshot server while the process
+        // lives; a mirror or unconfigured device starts nothing.
+        appScope.launch { sync.startIfEnabled() }
         SessionNotifications.createChannel(appContext)
         SessionAlarmCoordinator(
             scope = appScope,

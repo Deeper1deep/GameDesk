@@ -744,3 +744,73 @@ data class StaffSession(
     /** LOGOUT, DEACTIVATED, SESSION_REPLACED, RECOVERY or APP_RESTART; null while active. */
     val endReason: String? = null,
 )
+
+/**
+ * Device-to-device sync state (v10): exactly one row (id = 1) once the owner
+ * has configured this device as PRIMARY or MIRROR. No row means sync was
+ * never configured and the device behaves exactly as it did before v10.
+ * The identity is created by the app initialization path (secure random
+ * UUID), never by migration SQL. [lastSnapshotHash] is the divergence hash
+ * of the last snapshot this mirror applied (see SnapshotCodec); it is the
+ * one adaptation beyond the spec's logical schema, needed to detect local
+ * divergence before overwriting a mirror.
+ */
+@Entity(tableName = "sync_state")
+data class SyncState(
+    @PrimaryKey val id: Int = 1,
+    @ColumnInfo(name = "device_id") val deviceId: String,
+    @ColumnInfo(name = "device_label") val deviceLabel: String,
+    /** "PRIMARY" or "MIRROR"; enforced by a CHECK constraint in the migration. */
+    @ColumnInfo(name = "authority_role") val authorityRole: String,
+    @ColumnInfo(name = "sync_enabled") val syncEnabled: Boolean = false,
+    /** Primary: last snapshot generation issued. Mirror: last generation applied. */
+    val generation: Long = 0,
+    @ColumnInfo(name = "last_successful_sync_at") val lastSuccessfulSyncAt: Long? = null,
+    @ColumnInfo(name = "last_snapshot_hash") val lastSnapshotHash: String? = null,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+)
+
+/**
+ * One paired peer device (v10). [encryptedSecret] is the pairing shared
+ * secret encrypted with AES-GCM under an Android Keystore key (see
+ * SecretStore); the raw secret is never stored. Unpairing deletes the row,
+ * which invalidates the trust relationship.
+ */
+@Entity(tableName = "sync_peer")
+data class SyncPeer(
+    @PrimaryKey @ColumnInfo(name = "peer_device_id") val peerDeviceId: String,
+    @ColumnInfo(name = "peer_label") val peerLabel: String,
+    @ColumnInfo(name = "encrypted_secret") val encryptedSecret: ByteArray,
+    @ColumnInfo(name = "secret_nonce") val secretNonce: ByteArray,
+    @ColumnInfo(name = "public_key_fingerprint") val publicKeyFingerprint: String,
+    @ColumnInfo(name = "paired_at") val pairedAt: Long,
+    @ColumnInfo(name = "last_successful_sync_at") val lastSuccessfulSyncAt: Long? = null,
+    @ColumnInfo(name = "last_received_generation") val lastReceivedGeneration: Long = 0,
+    val enabled: Boolean = true,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SyncPeer) return false
+        return peerDeviceId == other.peerDeviceId && peerLabel == other.peerLabel &&
+            encryptedSecret.contentEquals(other.encryptedSecret) &&
+            secretNonce.contentEquals(other.secretNonce) &&
+            publicKeyFingerprint == other.publicKeyFingerprint &&
+            pairedAt == other.pairedAt &&
+            lastSuccessfulSyncAt == other.lastSuccessfulSyncAt &&
+            lastReceivedGeneration == other.lastReceivedGeneration &&
+            enabled == other.enabled
+    }
+
+    override fun hashCode(): Int {
+        var result = peerDeviceId.hashCode()
+        result = 31 * result + peerLabel.hashCode()
+        result = 31 * result + encryptedSecret.contentHashCode()
+        result = 31 * result + secretNonce.contentHashCode()
+        result = 31 * result + publicKeyFingerprint.hashCode()
+        result = 31 * result + pairedAt.hashCode()
+        result = 31 * result + (lastSuccessfulSyncAt?.hashCode() ?: 0)
+        result = 31 * result + lastReceivedGeneration.hashCode()
+        result = 31 * result + enabled.hashCode()
+        return result
+    }
+}

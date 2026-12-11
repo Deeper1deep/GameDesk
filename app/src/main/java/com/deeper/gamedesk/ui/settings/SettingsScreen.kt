@@ -69,6 +69,7 @@ import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.common.auditLabel
 import com.deeper.gamedesk.ui.common.label
 import com.deeper.gamedesk.ui.staff.CurrentUserCard
+import com.deeper.gamedesk.ui.sync.SyncSettingsSection
 import com.deeper.gamedesk.ui.staff.StaffActivationScreen
 import com.deeper.gamedesk.ui.staff.StaffManageScreen
 import com.deeper.gamedesk.ui.staff.StaffManageUiState
@@ -240,6 +241,12 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
                         onExport = { exportChoice = true },
                         onImport = { importLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
                     )
+                }
+            }
+            // Sync configuration is owner territory, like PIN management.
+            if (state.auth.can(AppPermission.MANAGE_STAFF)) {
+                item {
+                    SyncSettingsSection()
                 }
             }
             item {

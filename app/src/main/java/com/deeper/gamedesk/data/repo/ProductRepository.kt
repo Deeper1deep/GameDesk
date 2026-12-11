@@ -5,6 +5,8 @@ import com.deeper.gamedesk.data.auth.AppPermission
 import com.deeper.gamedesk.data.auth.AuthSessionProvider
 import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
+import com.deeper.gamedesk.data.sync.mirrorBlock
 import com.deeper.gamedesk.data.db.Product
 import kotlinx.coroutines.flow.Flow
 
@@ -31,6 +33,7 @@ class ProductRepository(
     private val db: GameDeskDatabase,
     private val audit: AuditLogger,
     private val auth: AuthSessionProvider? = null,
+    private val syncPolicy: SyncRoleProvider? = null,
 ) {
     private val dao = db.productDao()
 
@@ -41,6 +44,7 @@ class ProductRepository(
     fun observeLowStock(): Flow<List<Product>> = dao.observeLowStock()
 
     suspend fun add(draft: ProductDraft): Outcome<Long> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_PRODUCTS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Long>> {
@@ -65,6 +69,7 @@ class ProductRepository(
 
     /** Edits name, category, prices, alert level and stock tracking. Never touches old sales. */
     suspend fun update(id: Long, draft: ProductDraft): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_PRODUCTS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Unit>> {
@@ -96,6 +101,7 @@ class ProductRepository(
 
     /** Hides (or restores) a product. Its history stays; it is never deleted. */
     suspend fun setActive(id: Long, active: Boolean): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_PRODUCTS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         return db.withTransaction<Outcome<Unit>> {
         val product = dao.get(id) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
@@ -109,6 +115,7 @@ class ProductRepository(
      * The quantity can never go below zero. Returns the new quantity.
      */
     suspend fun adjustStock(id: Long, delta: Int, note: String? = null): Outcome<Int> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.MANAGE_PRODUCTS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         return db.withTransaction<Outcome<Int>> {
             val product = dao.get(id) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
