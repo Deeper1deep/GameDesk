@@ -88,7 +88,7 @@ class SnapshotCodecTest {
             listOf(
                 Session(
                     id = 1, stationId = 1, customerName = "أحمد", customerId = 1,
-                    status = SessionStatus.FINISHED, hourlyRateMinor = 5000,
+                    status = SessionStatus.COMPLETED, hourlyRateMinor = 5000,
                     roundingPolicy = RoundingPolicy.PER_MINUTE_NEAREST,
                     minimumChargeMinor = 0, startedAtWall = t,
                     accumulatedMillis = 3_600_000, endedAtWall = t + 3_600_000,
