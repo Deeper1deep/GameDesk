@@ -107,7 +107,7 @@ fun AppRoot(auth: AuthState = AuthState(), mirrorNotice: Boolean = false) {
             }
             Box(modifier = Modifier.fillMaxSize()) {
             when (effectiveSelected) {
-                Tab.HOME -> HomeScreen(onOpenStations = { selected = Tab.STATIONS })
+                Tab.HOME -> HomeScreen()
                 Tab.STATIONS -> StationsScreen()
                 Tab.SALES -> SalesScreen()
                 Tab.CUSTOMERS -> CustomersScreen()
