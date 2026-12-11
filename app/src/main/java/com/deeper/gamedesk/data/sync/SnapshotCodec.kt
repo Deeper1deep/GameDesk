@@ -6,6 +6,7 @@ import com.deeper.gamedesk.billing.SessionStatus
 import com.deeper.gamedesk.data.db.AuditEvent
 import com.deeper.gamedesk.data.db.Customer
 import com.deeper.gamedesk.data.db.DailyClosing
+import com.deeper.gamedesk.data.db.DayOpening
 import com.deeper.gamedesk.data.db.Expense
 import com.deeper.gamedesk.data.db.ExpenseCategory
 import com.deeper.gamedesk.data.db.GameDeskDatabase
@@ -55,7 +56,7 @@ object SnapshotCodec {
         "stations", "products", "customers", "suppliers", "supplier_purchases",
         "supplier_purchase_items", "supplier_payments", "sessions", "session_pauses",
         "session_items", "sales", "sale_items", "payments", "expenses",
-        "daily_closings", "audit_events", "operators", "staff",
+        "daily_closings", "day_openings", "audit_events", "operators", "staff",
     )
 
     val EXCLUDED = listOf(
@@ -83,6 +84,7 @@ object SnapshotCodec {
         val auditEvents: List<AuditEvent>,
         val operators: List<Operator>,
         val staff: List<Staff>,
+        val dayOpenings: List<DayOpening>,
     )
 
     enum class GenerationDecision { APPLY, NO_OP, REJECT_OLDER, INTEGRITY_CONFLICT }
@@ -143,6 +145,10 @@ object SnapshotCodec {
             .put(
                 "daily_closings",
                 JSONArray(dao.allDailyClosings().sortedBy { it.id }.map(::dailyClosingJson)),
+            )
+            .put(
+                "day_openings",
+                JSONArray(dao.allDayOpenings().sortedBy { it.businessDate }.map(::dayOpeningJson)),
             )
             .put(
                 "audit_events",
@@ -225,6 +231,7 @@ object SnapshotCodec {
         val payments = section("payments").objects().map(::parsePayment)
         val expenses = section("expenses").objects().map(::parseExpense)
         val dailyClosings = section("daily_closings").objects().map(::parseDailyClosing)
+        val dayOpenings = section("day_openings").objects().map(::parseDayOpening)
         val auditEvents = section("audit_events").objects().map(::parseAuditEvent)
         val operators = section("operators").objects().map(::parseOperator)
         val staff = section("staff").objects().map(::parseStaff)
@@ -293,7 +300,7 @@ object SnapshotCodec {
             stations, products, customers, suppliers, supplierPurchases,
             supplierPurchaseItems, supplierPayments, sessions, sessionPauses,
             sessionItems, sales, saleItems, payments, expenses, dailyClosings,
-            auditEvents, operators, staff,
+            auditEvents, operators, staff, dayOpenings,
         )
     }
 
@@ -335,6 +342,7 @@ object SnapshotCodec {
             dao.deleteSuppliers()
             dao.deleteExpenses()
             dao.deleteDailyClosings()
+            dao.deleteDayOpenings()
             dao.deleteAuditEvents()
             dao.deleteStations()
             dao.deleteProducts()
@@ -365,6 +373,7 @@ object SnapshotCodec {
             if (data.payments.isNotEmpty()) dao.insertPayments(data.payments)
             if (data.expenses.isNotEmpty()) dao.insertExpenses(data.expenses)
             if (data.dailyClosings.isNotEmpty()) dao.insertDailyClosings(data.dailyClosings)
+            if (data.dayOpenings.isNotEmpty()) dao.insertDayOpenings(data.dayOpenings)
             if (data.operators.isNotEmpty()) dao.insertOperators(data.operators)
             if (data.staff.isNotEmpty()) dao.insertStaff(data.staff)
             if (data.auditEvents.isNotEmpty()) dao.insertAuditEvents(data.auditEvents)
@@ -496,6 +505,11 @@ object SnapshotCodec {
         .put("spentAtWall", e.spentAtWall).putNullable("operatorId", e.operatorId)
         .putNullable("voidedAtWall", e.voidedAtWall)
 
+    private fun dayOpeningJson(o: DayOpening) = JSONObject()
+        .put("businessDate", o.businessDate)
+        .put("openingCashMinor", o.openingCashMinor)
+        .put("recordedAtWall", o.recordedAtWall)
+
     private fun dailyClosingJson(c: DailyClosing) = JSONObject()
         .put("id", c.id).put("businessDate", c.businessDate)
         .put("closedAtWall", c.closedAtWall)
@@ -510,6 +524,7 @@ object SnapshotCodec {
         .put("expectedCashMinor", c.expectedCashMinor)
         .put("actualCashMinor", c.actualCashMinor)
         .put("differenceMinor", c.differenceMinor)
+        .put("openingCashMinor", c.openingCashMinor)
         .putNullable("note", c.note).putNullable("operatorId", c.operatorId)
 
     private fun auditEventJson(e: AuditEvent) = JSONObject()
@@ -708,6 +723,12 @@ object SnapshotCodec {
         voidedAtWall = o.optLongOrNull("voidedAtWall"),
     )
 
+    private fun parseDayOpening(o: JSONObject) = DayOpening(
+        businessDate = o.reqString("businessDate"),
+        openingCashMinor = o.reqLong("openingCashMinor"),
+        recordedAtWall = o.reqLong("recordedAtWall"),
+    )
+
     private fun parseDailyClosing(o: JSONObject) = DailyClosing(
         id = o.reqLong("id"), businessDate = o.reqString("businessDate"),
         closedAtWall = o.reqLong("closedAtWall"),
@@ -723,6 +744,7 @@ object SnapshotCodec {
         actualCashMinor = o.reqLong("actualCashMinor"),
         differenceMinor = o.reqLong("differenceMinor"),
         note = o.optStringOrNull("note"), operatorId = o.optLongOrNull("operatorId"),
+        openingCashMinor = o.optLongOrNull("openingCashMinor") ?: 0L,
     )
 
     private fun parseAuditEvent(o: JSONObject) = AuditEvent(
@@ -765,3 +787,4 @@ object SnapshotCodec {
         )
     }
 }
+
