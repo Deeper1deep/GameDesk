@@ -530,8 +530,6 @@ data class DailyClosing(
     val collectedMinor: Long,
     val collectedCashMinor: Long,
     val expensesMinor: Long,
-    /** The float this closing used, kept on the record so it explains its own expected cash. 0 before v11. */
-    val openingCashMinor: Long = 0,
     val outstandingMinor: Long,
     val sessionsCount: Int,
     val expectedCashMinor: Long,
@@ -539,6 +537,8 @@ data class DailyClosing(
     val differenceMinor: Long,
     val note: String? = null,
     val operatorId: Long? = null,
+    /** The float this closing used, kept on the record so it explains its own expected cash. 0 before v11. */
+    val openingCashMinor: Long = 0,
 )
 
 /**
