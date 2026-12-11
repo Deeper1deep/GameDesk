@@ -10,7 +10,7 @@ import com.deeper.gamedesk.data.repo.CustomerRepository
 import com.deeper.gamedesk.data.repo.Outcome
 import com.deeper.gamedesk.testutil.FakeTimeSource
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -47,7 +47,7 @@ class CustomerRepositoryTest {
     }
 
     @Test
-    fun add_storesTheCustomerAndReturnsItsId() = runTest {
+    fun add_storesTheCustomerAndReturnsItsId() = runBlocking {
         val outcome = repo.add(CustomerDraft("أحمد", "01001234567", "زبون دائم"))
         assertTrue(outcome is Outcome.Ok)
         val id = (outcome as Outcome.Ok).value
@@ -61,7 +61,7 @@ class CustomerRepositoryTest {
     }
 
     @Test
-    fun add_blankPhoneAndNoteBecomeNull() = runTest {
+    fun add_blankPhoneAndNoteBecomeNull() = runBlocking {
         val outcome = repo.add(CustomerDraft("سارة", "  ", ""))
         val id = (outcome as Outcome.Ok).value
         val customer = repo.get(id)
@@ -70,14 +70,14 @@ class CustomerRepositoryTest {
     }
 
     @Test
-    fun add_blankNameIsRefused() = runTest {
+    fun add_blankNameIsRefused() = runBlocking {
         val outcome = repo.add(CustomerDraft("  ", null, null))
         assertTrue(outcome is Outcome.Fail)
         assertTrue(db.customerDao().observeActive().first().isEmpty())
     }
 
     @Test
-    fun edit_updatesNamePhoneAndNote() = runTest {
+    fun edit_updatesNamePhoneAndNote() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
         val outcome = repo.update(id, CustomerDraft("أحمد محمد", "0111", "ملاحظة جديدة"))
         assertTrue(outcome is Outcome.Ok)
@@ -88,19 +88,19 @@ class CustomerRepositoryTest {
     }
 
     @Test
-    fun edit_missingCustomerIsRefused() = runTest {
+    fun edit_missingCustomerIsRefused() = runBlocking {
         assertTrue(repo.update(999, CustomerDraft("x", null, null)) is Outcome.Fail)
     }
 
     @Test
-    fun edit_archivedCustomerIsRefused() = runTest {
+    fun edit_archivedCustomerIsRefused() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
         repo.archive(id)
         assertTrue(repo.update(id, CustomerDraft("أحمد 2", null, null)) is Outcome.Fail)
     }
 
     @Test
-    fun archive_hidesFromTheActiveListButKeepsTheRow() = runTest {
+    fun archive_hidesFromTheActiveListButKeepsTheRow() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
         (repo.add(CustomerDraft("سارة", null, null)) as Outcome.Ok)
         assertTrue(repo.archive(id) is Outcome.Ok)
@@ -111,7 +111,7 @@ class CustomerRepositoryTest {
     }
 
     @Test
-    fun archive_missingOrAlreadyArchivedIsRefused() = runTest {
+    fun archive_missingOrAlreadyArchivedIsRefused() = runBlocking {
         assertTrue(repo.archive(999) is Outcome.Fail)
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
         repo.archive(id)
@@ -119,7 +119,7 @@ class CustomerRepositoryTest {
     }
 
     @Test
-    fun search_matchesByNameOrPhone() = runTest {
+    fun search_matchesByNameOrPhone() = runBlocking {
         (repo.add(CustomerDraft("أحمد محمد", "01001234567", null)) as Outcome.Ok)
         (repo.add(CustomerDraft("سارة علي", "01119876543", null)) as Outcome.Ok)
         assertEquals(listOf("أحمد محمد"), repo.search("أحمد").first().map { it.name })
@@ -129,21 +129,21 @@ class CustomerRepositoryTest {
     }
 
     @Test
-    fun search_emptyQueryListsEveryActiveCustomer() = runTest {
+    fun search_emptyQueryListsEveryActiveCustomer() = runBlocking {
         (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok)
         (repo.add(CustomerDraft("سارة", null, null)) as Outcome.Ok)
         assertEquals(listOf("أحمد", "سارة"), repo.search("").first().map { it.name })
     }
 
     @Test
-    fun search_neverReturnsArchivedCustomers() = runTest {
+    fun search_neverReturnsArchivedCustomers() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", "0100", null)) as Outcome.Ok).value
         repo.archive(id)
         assertTrue(repo.search("أحمد").first().isEmpty())
     }
 
     @Test
-    fun addPoints_addsAndReturnsTheNewBalance() = runTest {
+    fun addPoints_addsAndReturnsTheNewBalance() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
         assertEquals(53, repo.addPoints(id, 53))
         assertEquals(60, repo.addPoints(id, 7))
@@ -151,7 +151,7 @@ class CustomerRepositoryTest {
     }
 
     @Test
-    fun addPoints_nonPositiveAmountIsRefused() = runTest {
+    fun addPoints_nonPositiveAmountIsRefused() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
         assertTrue(repo.addPoints(id, 0) is Outcome.Fail)
         assertTrue(repo.addPoints(id, -5) is Outcome.Fail)
@@ -159,7 +159,7 @@ class CustomerRepositoryTest {
     }
 
     @Test
-    fun spend_subtractsAndReturnsTheNewBalance() = runTest {
+    fun spend_subtractsAndReturnsTheNewBalance() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
         repo.addPoints(id, 100)
         assertEquals(70, repo.spend(id, 30))
@@ -167,7 +167,7 @@ class CustomerRepositoryTest {
     }
 
     @Test
-    fun spend_overspendClampsAtZeroAndReturnsZero() = runTest {
+    fun spend_overspendClampsAtZeroAndReturnsZero() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
         repo.addPoints(id, 30)
         assertEquals(0, repo.spend(id, 100))
@@ -175,7 +175,7 @@ class CustomerRepositoryTest {
     }
 
     @Test
-    fun spend_nonPositiveAmountIsRefused() = runTest {
+    fun spend_nonPositiveAmountIsRefused() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
         repo.addPoints(id, 50)
         assertTrue(repo.spend(id, 0) is Outcome.Fail)
@@ -183,13 +183,13 @@ class CustomerRepositoryTest {
     }
 
     @Test
-    fun pointsOperations_missingCustomerAreRefused() = runTest {
+    fun pointsOperations_missingCustomerAreRefused() = runBlocking {
         assertTrue(repo.addPoints(999, 10) is Outcome.Fail)
         assertTrue(repo.spend(999, 10) is Outcome.Fail)
     }
 
     @Test
-    fun writesAreAudited() = runTest {
+    fun writesAreAudited() = runBlocking {
         val id = (repo.add(CustomerDraft("أحمد", null, null)) as Outcome.Ok).value
         repo.update(id, CustomerDraft("أحمد محمد", null, null))
         repo.addPoints(id, 10)
