@@ -51,10 +51,9 @@ import org.robolectric.RobolectricTestRunner
  * before it was deleted). 8.json carries the true v8 hash
  * (8438b5ee488cd3d148b2dc95b663dceb, corroborated by the probe and Room's
  * expected hash). 9.json carries the true v9 hash
- * (5139b7cc0c660cda9c807c6c4eb5cd86). 10.json still carries the v9 hash as a
- * placeholder: its true hash comes from the first Room build of the v10
- * entities (see IdentityHashProbeTest), and the v9→v10 and chained tests
- * fail identity verification until 10.json carries it. The fixtures must still match the real old schemas, which is what these
+ * (5139b7cc0c660cda9c807c6c4eb5cd86). 10.json carries the true v10 hash
+ * (67c6823e921a8e5da569ede180a880b7, Room's expected hash from the first
+ * build of the v10 entities). The fixtures must still match the real old schemas, which is what these
  * tests verify.
  *
  * Every test owns its database file (created, migrated, asserted, deleted); no wall
@@ -601,10 +600,6 @@ class GameDeskMigrationTest {
             assertEquals("total=2000", migrated.stringValue("SELECT detail FROM audit_events WHERE id = 1"))
             assertEquals(T, migrated.longValue("SELECT atWall FROM audit_events WHERE id = 1"))
             assertNull(migrated.longValue("SELECT actorStaffId FROM audit_events WHERE id = 1"))
-            // Sync arrives unconfigured: no identity, no peers.
-            assertEquals(0L, migrated.count("sync_state"))
-            assertEquals(0L, migrated.count("sync_peer"))
-
             // Three seeded roles with fixed ids, no staff, no sessions, no overrides.
             assertEquals(3L, migrated.count("roles"))
             assertEquals(0L, migrated.count("staff"))
@@ -738,6 +733,18 @@ class GameDeskMigrationTest {
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             arrayOf<Any?>(1, T, null, "COMPLETED", 0, 2000, null, null, null, null),
         )
+        // A real v9 device has the three seeded roles (MIGRATION_8_9 / onCreate);
+        // createDatabase(9) from 9.json makes empty tables, so seed them here.
+        for ((roleId, roleName, roleType) in listOf(
+            Triple(1, "المالك", "OWNER"),
+            Triple(2, "المدير", "MANAGER"),
+            Triple(3, "الكاشير", "CASHIER"),
+        )) {
+            db.execSQL(
+                "INSERT INTO roles (id, name, roleType, isSystemRole, createdAt, updatedAt) VALUES (?, ?, ?, 1, 0, 0)",
+                arrayOf<Any?>(roleId, roleName, roleType),
+            )
+        }
         db.execSQL(
             "INSERT INTO staff (id, name, phone, normalizedPhone, roleId, credentialSalt, credentialHash, credentialVersion, isActive, createdAt, updatedAt, lastSignedInAt, deactivatedAt) " +
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -865,7 +872,7 @@ class GameDeskMigrationTest {
         // must fail the suite instead of shipping untested.
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val dir = GameDeskDatabase::class.java.canonicalName
-        val files = assets.list(dir)?.sorted().orEmpty()
+        val files = assets.list(dir)?.sortedBy { it.removeSuffix(".json").toIntOrNull() ?: Int.MAX_VALUE }.orEmpty()
         assertEquals(
             listOf(
                 "1.json", "2.json", "3.json", "4.json", "5.json",

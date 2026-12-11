@@ -103,6 +103,31 @@ class SyncLoopbackTest {
     }
 
     @Test
+    fun firstSyncOverExistingMirrorDataNeedsConfirmation(): Unit = runBlocking {
+        configureBoth()
+        primary.db.backupDao().insertProducts(
+            listOf(Product(1, "pepsi", "drinks", 1000, 600, 5, 1, true, true)),
+        )
+        // Mirror already holds business data before its first sync: that is
+        // not silently overwritten — explicit confirmation is required.
+        mirror.db.backupDao().insertProducts(
+            listOf(Product(9, "local-only", "drinks", 500, 300, 3, 1, true, true)),
+        )
+        pair()
+        val error = assertThrows(SyncException::class.java) {
+            runBlocking { mirror.sync.syncNow("127.0.0.1", awaitServerPort()) }
+        }
+        assertEquals(SyncError.DIVERGED, error.error)
+        assertEquals(1, mirror.db.backupDao().allProducts().size)
+        assertEquals(9L, mirror.db.backupDao().allProducts().single().id)
+
+        mirror.sync.syncNow("127.0.0.1", awaitServerPort(), overwriteConfirmed = true)
+        assertEquals(1, mirror.db.backupDao().allProducts().size)
+        assertEquals(1L, mirror.db.backupDao().allProducts().single().id)
+        assertEquals(5, mirror.db.backupDao().allProducts().single().stockQty)
+    }
+
+    @Test
     fun pairingRejectedWhenOwnerDoesNotConfirm(): Unit = runBlocking {
         configureBoth()
         val port = awaitServerPort()
@@ -143,9 +168,7 @@ class SyncLoopbackTest {
         val error = assertThrows(SyncException::class.java) {
             runBlocking { mirror.sync.syncNow("127.0.0.1", awaitServerPort()) }
         }
-        assertTrue(
-            error.error == SyncError.UNREACHABLE || error.error == SyncError.IDENTITY,
-        )
+        assertEquals(SyncError.UNAUTHORIZED, error.error)
     }
 
     @Test
@@ -183,6 +206,12 @@ class SyncLoopbackTest {
         assertTrue(!text.contains("sync_state"))
         assertTrue(!text.contains("sync_peer"))
         assertTrue(!text.contains("encrypted_secret"))
+        assertTrue(!text.contains(identityBefore))
+        val peerId = mirror.db.syncPeerDao().all().single().peerDeviceId
+        assertTrue(!text.contains(peerId))
+        val root = org.json.JSONObject(text)
+        assertTrue(!root.has("sync_state"))
+        assertTrue(!root.has("sync_peer"))
         // Restore (as an unconfigured-policy repository, e.g. after returning
         // to primary) must not clone or wipe device identity/trust.
         backup.importJson(text).value()

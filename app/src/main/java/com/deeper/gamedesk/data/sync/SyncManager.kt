@@ -192,7 +192,7 @@ class SyncManager(
 
     suspend fun unpair(peerDeviceId: String) {
         peerDao.delete(peerDeviceId)
-        audit.log(AuditAction.SYNC_UNPAIRED, "sync_peer", null, "peer=$peerDeviceId")
+        audit.log(AuditAction.SYNC_UNPAIRED, "sync", null, null)
     }
 
     // ---- server lifecycle ------------------------------------------------------
@@ -316,6 +316,22 @@ class SyncManager(
                 throw cancelled
             } catch (sync: SyncException) {
                 _status.value = _status.value.copy(phase = SyncPhase.ERROR, error = sync.error)
+                // Tell the peer why (typed error only, no data), so an
+                // unpaired/unknown device reports UNAUTHORIZED on its side
+                // instead of looking merely unreachable.
+                runCatching {
+                    val state = stateDao.get()
+                    val error = SyncEnvelope(
+                        SyncMessageType.SYNC_ERROR,
+                        state?.deviceId ?: SyncFrame.ZERO_UUID,
+                        SyncFrame.ZERO_UUID,
+                        UUID.randomUUID().toString(),
+                        payload = JSONObject().put("error", sync.error.name),
+                    )
+                    withContext(Dispatchers.IO) {
+                        FrameCodec.writeFrame(client.getOutputStream(), plaintextFrame(error))
+                    }
+                }
             } catch (io: IOException) {
                 // Peer vanished mid-transfer; previous data is untouched.
             } finally {
@@ -449,7 +465,7 @@ class SyncManager(
                 withContext(Dispatchers.IO) {
                     FrameCodec.writeFrame(socket.getOutputStream(), channel.seal(accepted))
                 }
-                audit.log(AuditAction.SYNC_PAIRED, "sync_peer", null, "peer=$mirrorId")
+                audit.log(AuditAction.SYNC_PAIRED, "sync", null, null)
                 endPairingSession()
                 _status.value = _status.value.copy(
                     phase = SyncPhase.SUCCESS, pairingCode = null, peerLabel = mirrorLabel,
@@ -552,13 +568,15 @@ class SyncManager(
      * material is discarded either way.
      */
     suspend fun pairWith(host: String, port: Int) {
-        val state = stateDao.get()
-            ?: throw SyncException(SyncError.UNAUTHORIZED, "configure mirror first")
-        if (state.authorityRole != DeviceRole.MIRROR.name) {
-            throw SyncException(SyncError.UNAUTHORIZED, "only a mirror pairs this way")
-        }
+        // Mutex first: an overlapping operation reports BUSY, not whatever
+        // authorization check it would have failed next.
         if (!connectionMutex.tryLock()) throw SyncException(SyncError.BUSY)
         try {
+            val state = stateDao.get()
+                ?: throw SyncException(SyncError.UNAUTHORIZED, "configure mirror first")
+            if (state.authorityRole != DeviceRole.MIRROR.name) {
+                throw SyncException(SyncError.UNAUTHORIZED, "only a mirror pairs this way")
+            }
             withContext(Dispatchers.IO) {
                 Socket().use { socket ->
                     socket.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MILLIS)
@@ -659,7 +677,7 @@ class SyncManager(
                 } finally {
                     secret.fill(0)
                 }
-                audit.log(AuditAction.SYNC_PAIRED, "sync_peer", null, "peer=$primaryId")
+                audit.log(AuditAction.SYNC_PAIRED, "sync", null, null)
                 _status.value = _status.value.copy(
                     phase = SyncPhase.SUCCESS, pairingCode = null, peerLabel = primaryLabel,
                 )
@@ -684,17 +702,26 @@ class SyncManager(
      * partially; the previous dataset survives any failure.
      */
     suspend fun syncNow(host: String, port: Int, overwriteConfirmed: Boolean = false) {
-        val state = stateDao.get()
-            ?: throw SyncException(SyncError.UNAUTHORIZED, "configure mirror first")
-        if (state.authorityRole != DeviceRole.MIRROR.name || !state.syncEnabled) {
-            throw SyncException(SyncError.UNAUTHORIZED, "not an enabled mirror")
-        }
-        val peer = peerDao.all().firstOrNull { it.enabled }
-            ?: throw SyncException(SyncError.UNAUTHORIZED, "no paired primary")
-        if (!overwriteConfirmed && hasDiverged(state)) {
-            throw SyncException(SyncError.DIVERGED, "local data diverged")
-        }
+        // Mutex first: an overlapping operation reports BUSY, not whatever
+        // authorization/divergence check it would have failed next.
         if (!connectionMutex.tryLock()) throw SyncException(SyncError.BUSY)
+        val state: SyncState
+        val peer: SyncPeer
+        try {
+            state = stateDao.get()
+                ?: throw SyncException(SyncError.UNAUTHORIZED, "configure mirror first")
+            if (state.authorityRole != DeviceRole.MIRROR.name || !state.syncEnabled) {
+                throw SyncException(SyncError.UNAUTHORIZED, "not an enabled mirror")
+            }
+            peer = peerDao.all().firstOrNull { it.enabled }
+                ?: throw SyncException(SyncError.UNAUTHORIZED, "no paired primary")
+            if (!overwriteConfirmed && hasDiverged(state)) {
+                throw SyncException(SyncError.DIVERGED, "local data diverged")
+            }
+        } catch (failure: Throwable) {
+            connectionMutex.unlock()
+            throw failure
+        }
         try {
             _status.value = _status.value.copy(phase = SyncPhase.CONNECTING, error = null)
             withContext(Dispatchers.IO) {
@@ -741,7 +768,11 @@ class SyncManager(
                 SyncEnvelope.parse(replyFrame.payload).payload.optString("error")
             }.getOrNull()
             throw SyncException(
-                if (error == SyncError.BUSY.name) SyncError.BUSY else SyncError.IDENTITY,
+                when (error) {
+                    SyncError.BUSY.name -> SyncError.BUSY
+                    SyncError.UNAUTHORIZED.name -> SyncError.UNAUTHORIZED
+                    else -> SyncError.IDENTITY
+                },
                 "primary refused sync",
             )
         }
@@ -840,8 +871,8 @@ class SyncManager(
             peerDeviceId = peer.peerDeviceId,
         )
         audit.log(
-            AuditAction.SYNC_COMPLETED, "sync_peer", null,
-            "peer=${peer.peerDeviceId} generation=${snapshot.generation}",
+            AuditAction.SYNC_COMPLETED, "sync", null,
+            "generation=${snapshot.generation}",
         )
         roleProvider.refresh()
     }

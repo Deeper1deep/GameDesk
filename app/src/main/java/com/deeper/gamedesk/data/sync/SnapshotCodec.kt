@@ -178,10 +178,18 @@ object SnapshotCodec {
     suspend fun currentDivergenceHash(db: GameDeskDatabase): String =
         divergenceHash(readTables(db))
 
-    /** True when every allowlisted table is empty (a fresh mirror). */
+    /**
+     * True when every allowlisted business table is empty (a fresh mirror).
+     * audit_events is excluded, exactly as in [divergenceHash]: pairing
+     * appends a SYNC_PAIRED operational event before the first sync, and
+     * that must not make an uninitialised mirror look diverged. Any real
+     * pre-existing business row still counts, so first sync over existing
+     * data still requires explicit overwrite confirmation.
+     */
     suspend fun isEmpty(db: GameDeskDatabase): Boolean {
         val tables = readTables(db)
-        return ALLOWLIST.all { (tables.optJSONArray(it)?.length() ?: 0) == 0 }
+        return ALLOWLIST.filter { it != "audit_events" }
+            .all { (tables.optJSONArray(it)?.length() ?: 0) == 0 }
     }
 
     // ---- validation + parsing (mirror side) ---------------------------------
