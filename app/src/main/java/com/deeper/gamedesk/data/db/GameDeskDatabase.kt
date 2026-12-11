@@ -266,6 +266,25 @@ val MIGRATION_9_10: Migration = object : Migration(9, 10) {
     }
 }
 
+/**
+ * v11: the cash the drawer starts the day with.
+ *
+ * - New `day_openings` table: one row per business date, the float entered when the day is
+ *   opened. A day with no row is a day whose float was never recorded.
+ * - `daily_closings.openingCashMinor` (NOT NULL DEFAULT 0): the float a closing used, kept on
+ *   the record so an old closing still explains its own expected cash. Pre-v11 closings keep
+ *   0 and therefore read exactly as they did before floats existed.
+ * - No existing value is rewritten by this migration.
+ */
+val MIGRATION_10_11: Migration = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `day_openings` (`businessDate` TEXT NOT NULL, `openingCashMinor` INTEGER NOT NULL, `recordedAtWall` INTEGER NOT NULL, PRIMARY KEY(`businessDate`))",
+        )
+        db.execSQL("ALTER TABLE daily_closings ADD COLUMN openingCashMinor INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
 @Database(
     entities = [
         ShopSettings::class,
@@ -284,6 +303,7 @@ val MIGRATION_9_10: Migration = object : Migration(9, 10) {
         Payment::class,
         Expense::class,
         DailyClosing::class,
+        DayOpening::class,
         Operator::class,
         AuditEvent::class,
         StaffRole::class,
@@ -294,7 +314,7 @@ val MIGRATION_9_10: Migration = object : Migration(9, 10) {
         SyncState::class,
         SyncPeer::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 abstract class GameDeskDatabase : RoomDatabase() {
@@ -313,6 +333,7 @@ abstract class GameDeskDatabase : RoomDatabase() {
     abstract fun expenseDao(): ExpenseDao
     abstract fun reportDao(): ReportDao
     abstract fun closingDao(): ClosingDao
+    abstract fun dayOpeningDao(): DayOpeningDao
     abstract fun backupDao(): BackupDao
     abstract fun staffRoleDao(): StaffRoleDao
     abstract fun staffDao(): StaffDao
@@ -343,8 +364,10 @@ abstract class GameDeskDatabase : RoomDatabase() {
                 .addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
                     MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
+                    MIGRATION_10_11,
                 )
                 .addCallback(SEED_CALLBACK)
                 .build()
     }
 }
+
