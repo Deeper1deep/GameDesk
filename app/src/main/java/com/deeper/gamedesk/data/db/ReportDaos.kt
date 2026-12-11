@@ -3,6 +3,7 @@ package com.deeper.gamedesk.data.db
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
@@ -148,4 +149,17 @@ interface ClosingDao {
 
     @Query("SELECT * FROM daily_closings ORDER BY businessDate DESC")
     fun observeAll(): Flow<List<DailyClosing>>
+}
+
+@Dao
+interface DayOpeningDao {
+    /** One float per day: recording it again replaces the figure for that same day. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(opening: DayOpening)
+
+    @Query("SELECT * FROM day_openings WHERE businessDate = :date")
+    suspend fun forDate(date: String): DayOpening?
+
+    @Query("SELECT * FROM day_openings WHERE businessDate = :date")
+    fun observe(date: String): Flow<DayOpening?>
 }
