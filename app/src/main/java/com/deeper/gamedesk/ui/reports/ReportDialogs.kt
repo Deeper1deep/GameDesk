@@ -202,7 +202,7 @@ fun DayClosingDialog(
     // The float recorded for the day, or the one being entered here when the morning was missed.
     val recordedOpening = openingCashMinor?.let { Money(it) }
     val enteredOpening = CurrencyUtils.parseToMinor(openingText)
-    val opening = recordedOpening ?: enteredOpening ?: Money.ZERO
+    val opening = recordedOpening ?: enteredOpening?.let { Money(it) } ?: Money.ZERO
     val expected = report.expectedCash + opening
 
     AlertDialog(
@@ -281,7 +281,11 @@ fun DayClosingDialog(
                 enabled = actual != null,
                 onClick = {
                     actual?.let {
-                        onConfirm(it, note, if (recordedOpening == null) enteredOpening else null)
+                        onConfirm(
+                            it,
+                            note,
+                            if (recordedOpening == null) enteredOpening?.let { o -> Money(o) } else null,
+                        )
                     }
                 },
             ) { Text(stringResource(R.string.closing_confirm)) }
