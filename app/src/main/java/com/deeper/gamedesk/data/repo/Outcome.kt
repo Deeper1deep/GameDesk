@@ -20,4 +20,28 @@ enum class FailReason {
     ALREADY_CLOSED,
     INVALID_BACKUP,
     WRONG_PIN,
+
+    /** The signed-in staff member's role does not grant the attempted operation. */
+    UNAUTHORIZED,
+
+    /** A staff phone number is already registered to another account. */
+    DUPLICATE_PHONE,
+
+    /** A staff phone number is not a plausible Egyptian mobile number. */
+    INVALID_PHONE,
+
+    /** A staff passcode is not at least six digits (or equals the phone number). */
+    INVALID_PASSCODE,
+
+    /** Sign-in failed; deliberately does not say whether the phone exists. */
+    INVALID_CREDENTIALS,
+
+    /** Sign-in was refused because the account is deactivated. */
+    INACTIVE_ACCOUNT,
+
+    /** The operation would leave staff mode without an active owner. */
+    LAST_OWNER,
+
+    /** The change would leave no active owner holding MANAGE_STAFF. */
+    LAST_OWNER_MANAGE_STAFF,
 }

@@ -3,6 +3,7 @@ package com.deeper.gamedesk.ui.settings
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
+import com.deeper.gamedesk.data.auth.PinLockout
 import com.deeper.gamedesk.testutil.FakeTimeSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

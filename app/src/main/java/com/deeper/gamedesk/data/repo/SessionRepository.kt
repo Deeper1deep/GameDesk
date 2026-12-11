@@ -9,6 +9,9 @@ import com.deeper.gamedesk.billing.SessionClock
 import com.deeper.gamedesk.billing.SessionClockState
 import com.deeper.gamedesk.billing.SessionStatus
 import com.deeper.gamedesk.billing.TimeSource
+import com.deeper.gamedesk.data.auth.AppPermission
+import com.deeper.gamedesk.data.auth.AuthSessionProvider
+import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.GameDeskDatabase
 import com.deeper.gamedesk.data.db.Session
 import com.deeper.gamedesk.data.db.SessionPause
@@ -33,6 +36,7 @@ class SessionRepository(
     private val db: GameDeskDatabase,
     private val time: TimeSource,
     private val audit: AuditLogger,
+    private val auth: AuthSessionProvider? = null,
 ) {
     private val stations = db.stationDao()
     private val sessions = db.sessionDao()
@@ -237,8 +241,13 @@ class SessionRepository(
      * extending it. Only a recorded extension moves the planned end (see [extend]). A
      * session ending on a day that is already closed is refused: reopen the day first.
      */
-    suspend fun finish(sessionId: Long, discount: Money = Money.ZERO): Outcome<FinishedSession> =
-        db.withTransaction<Outcome<FinishedSession>> {
+    suspend fun finish(sessionId: Long, discount: Money = Money.ZERO): Outcome<FinishedSession> {
+        // A discount is a sensitive operation; finishing without one is ordinary
+        // work every role may do. Checked here, at the boundary, not only in UI.
+        if (discount.isPositive && !auth.allowed(AppPermission.APPLY_DISCOUNT)) {
+            return Outcome.Fail(FailReason.UNAUTHORIZED)
+        }
+        return db.withTransaction<Outcome<FinishedSession>> {
             val session = sessions.get(sessionId)
                 ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
             if (session.status == SessionStatus.COMPLETED) {
@@ -314,6 +323,7 @@ class SessionRepository(
                 ),
             )
         }
+    }
 
     /**
      * Reads the session's timer state, tolerating a stored row whose timer columns

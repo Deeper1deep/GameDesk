@@ -136,8 +136,10 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                     item {
                         ClosingSection(
                             closing = state.closingOfDay,
-                            // A day can only be closed once it is over.
-                            canClose = selection.anchor < state.today,
+                            // A day can only be closed once it is over, and only
+                            // with DAY_CLOSING (repository enforces it too).
+                            canClose = selection.anchor < state.today && state.canCloseDay,
+                            canReopen = state.canCloseDay,
                             symbol = symbol,
                             onClose = { showClosing = true },
                             onReopen = { showReopen = true },
@@ -484,6 +486,7 @@ private fun BreakdownCard(report: PeriodReport, symbol: String) {
 private fun ClosingSection(
     closing: DailyClosing?,
     canClose: Boolean,
+    canReopen: Boolean,
     symbol: String,
     onClose: () -> Unit,
     onReopen: () -> Unit,
@@ -532,6 +535,8 @@ private fun ClosingSection(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        TextButton(onClick = onReopen) { Text(stringResource(R.string.action_reopen_day)) }
+        if (canReopen) {
+            TextButton(onClick = onReopen) { Text(stringResource(R.string.action_reopen_day)) }
+        }
     }
 }

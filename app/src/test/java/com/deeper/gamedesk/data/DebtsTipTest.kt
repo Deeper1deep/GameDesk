@@ -85,7 +85,7 @@ class DebtsTipTest {
         val settlement = payments.settlementOfSession(session).value()
         assertEquals(0L, settlement.remaining.minor) // fully paid: 30 + 15 applied
 
-        val debts = reports.debts()
+        val debts = reports.debts().value()
         assertTrue(debts.isEmpty()) // nothing owed: the tip never counted as bill payment
     }
 
@@ -105,7 +105,7 @@ class DebtsTipTest {
         payments.voidSessionPayment(db.paymentDao().findByKey("pay-1")!!.id).value()
 
         assertEquals(1_500L, db.paymentDao().paidForSession(session)) // only the tipped payment is left
-        val debts = reports.debts()
+        val debts = reports.debts().value()
         assertEquals(1, debts.size)
         assertEquals(4_500L, debts.single().totalMinor)
         assertEquals(1_500L, debts.single().paidMinor) // 20.00 handed - 5.00 tip, not 20.00

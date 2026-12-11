@@ -36,7 +36,8 @@ fun SessionItemsDialog(
     products: List<Product>,
     items: List<SessionItem>,
     onAdd: (productId: Long) -> Unit,
-    onRemove: (itemId: Long) -> Unit,
+    /** Null hides the remove action (no VOID_SALE); the repository enforces it too. */
+    onRemove: ((itemId: Long) -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     val active = items.filter { it.voidedAtWall == null }
@@ -71,8 +72,10 @@ fun SessionItemsDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = { onRemove(lines.last().id) }) {
-                            Text(stringResource(R.string.action_remove_item), color = GameDeskTokens.colors.danger)
+                        if (onRemove != null) {
+                            TextButton(onClick = { onRemove(lines.last().id) }) {
+                                Text(stringResource(R.string.action_remove_item), color = GameDeskTokens.colors.danger)
+                            }
                         }
                     }
                 }

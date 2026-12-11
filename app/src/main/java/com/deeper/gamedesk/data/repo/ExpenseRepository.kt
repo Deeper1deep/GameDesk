@@ -2,6 +2,9 @@ package com.deeper.gamedesk.data.repo
 
 import androidx.room.withTransaction
 import com.deeper.gamedesk.billing.TimeSource
+import com.deeper.gamedesk.data.auth.AppPermission
+import com.deeper.gamedesk.data.auth.AuthSessionProvider
+import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.Expense
 import com.deeper.gamedesk.data.db.ExpenseCategory
 import com.deeper.gamedesk.data.db.GameDeskDatabase
@@ -18,6 +21,7 @@ class ExpenseRepository(
     private val db: GameDeskDatabase,
     private val time: TimeSource,
     private val audit: AuditLogger,
+    private val auth: AuthSessionProvider? = null,
 ) {
     private val dao = db.expenseDao()
 
@@ -31,6 +35,7 @@ class ExpenseRepository(
      * money that has not been spent yet cannot be recorded.
      */
     suspend fun add(draft: ExpenseDraft, spentAtWall: Long? = null): Outcome<Long> {
+        if (!auth.allowed(AppPermission.RECORD_EXPENSE)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (draft.amountMinor <= 0) return Outcome.Fail(FailReason.INVALID_INPUT)
         val spentAt = spentAtWall ?: time.wallMillis()
         if (spentAt > time.wallMillis()) return Outcome.Fail(FailReason.INVALID_INPUT)
@@ -52,6 +57,7 @@ class ExpenseRepository(
     }
 
     suspend fun update(id: Long, draft: ExpenseDraft): Outcome<Unit> {
+        if (!auth.allowed(AppPermission.RECORD_EXPENSE)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (draft.amountMinor <= 0) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Unit>> {
             val old = dao.get(id) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
@@ -76,7 +82,9 @@ class ExpenseRepository(
         }
     }
 
-    suspend fun void(id: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
+    suspend fun void(id: Long): Outcome<Unit> {
+        if (!auth.allowed(AppPermission.RECORD_EXPENSE)) return Outcome.Fail(FailReason.UNAUTHORIZED)
+        return db.withTransaction<Outcome<Unit>> {
         val old = dao.get(id) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (old.voidedAtWall != null) return@withTransaction Outcome.Fail(FailReason.INVALID_STATE)
         if (db.isClosedDay(businessDateOf(old.spentAtWall))) {
@@ -84,6 +92,7 @@ class ExpenseRepository(
         }
         dao.update(old.copy(voidedAtWall = time.wallMillis()))
         audit.log(AuditAction.EXPENSE_VOIDED, "expense", id, "category=${old.category}; amount=${old.amountMinor}")
-        Outcome.Ok(Unit)
+            Outcome.Ok(Unit)
+        }
     }
 }

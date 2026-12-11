@@ -286,6 +286,7 @@ fun FinishSessionDialog(
     symbol: String,
     onConfirm: (discount: Money) -> Unit,
     onDismiss: () -> Unit,
+    canDiscount: Boolean = true,
 ) {
     var discountText by remember { mutableStateOf("") }
     val discount = if (discountText.isBlank()) Money.ZERO else Money.parseWholeMajor(discountText)
@@ -305,7 +306,7 @@ fun FinishSessionDialog(
                 if (items.isPositive) {
                     SummaryLine(stringResource(R.string.label_items_total), Formatting.moneyWithSymbol(items, symbol))
                 }
-                OutlinedTextField(
+                if (canDiscount) OutlinedTextField(
                     value = discountText,
                     onValueChange = { discountText = it },
                     label = { Text(stringResource(R.string.field_discount)) },

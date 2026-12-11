@@ -137,14 +137,16 @@ fun ExpensesScreen(viewModel: ExpensesViewModel = appViewModel { ExpensesViewMod
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                         )
-                        TextButton(onClick = { editing = ExpenseEdit.Existing(expense) }) {
-                            Text(stringResource(R.string.action_edit))
+                        if (state.canRecord) {
+                            TextButton(onClick = { editing = ExpenseEdit.Existing(expense) }) {
+                                Text(stringResource(R.string.action_edit))
+                            }
                         }
                     }
                 }
             }
         }
-        ExtendedFloatingActionButton(
+        if (state.canRecord) ExtendedFloatingActionButton(
             onClick = { editing = ExpenseEdit.New },
             modifier = Modifier
                 .align(Alignment.BottomEnd)

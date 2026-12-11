@@ -83,6 +83,17 @@
     <string name="audit_supplier_deleted">حذف مورد</string>
     <string name="audit_supplier_purchase_recorded">تسجيل مشتريات من مورد</string>
     <string name="audit_supplier_payment_recorded">تسجيل دفعة لمورد</string>
+    <string name="audit_staff_created">إضافة موظف</string>
+    <string name="audit_staff_updated">تعديل بيانات موظف</string>
+    <string name="audit_staff_deactivated">تعطيل حساب موظف</string>
+    <string name="audit_staff_reactivated">تفعيل حساب موظف</string>
+    <string name="audit_staff_credential_reset">إعادة تعيين رمز دخول موظف</string>
+    <string name="audit_staff_signed_in">تسجيل دخول موظف</string>
+    <string name="audit_staff_signed_out">تسجيل خروج موظف</string>
+    <string name="audit_staff_mode_activated">تفعيل حسابات الموظفين</string>
+    <string name="audit_owner_recovered">استعادة حساب المالك</string>
+    <string name="audit_staff_permission_changed">تغيير صلاحيات موظف</string>
+    <string name="audit_role_permission_changed">تغيير صلاحيات دور</string>
     <!-- In-app update check -->
     <string name="settings_section_update">تحديث البرنامج</string>
     <string name="settings_version_current">الإصدار الحالي %1$s</string>

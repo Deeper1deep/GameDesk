@@ -214,7 +214,11 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
             products = products,
             items = sessionItems,
             onAdd = { productId -> viewModel.addItem(itemsSession.id, productId) },
-            onRemove = { itemId -> viewModel.voidItem(itemId) },
+            onRemove = if (state.canVoid) {
+                { itemId: Long -> viewModel.voidItem(itemId) }
+            } else {
+                null
+            },
             onDismiss = { itemsForStationId = null },
         )
     }
@@ -224,6 +228,7 @@ fun HomeScreen(viewModel: HomeViewModel = appViewModel { HomeViewModel(it) }) {
         FinishSessionDialog(
             card = finishCard,
             symbol = symbol,
+            canDiscount = state.canDiscount,
             onConfirm = { discount: Money ->
                 finishForStationId = null
                 viewModel.finish(finishCard.session.id, discount) { finished ->

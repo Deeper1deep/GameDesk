@@ -6,6 +6,14 @@ import androidx.room.withTransaction
 import com.deeper.gamedesk.billing.RoundingPolicy
 import com.deeper.gamedesk.billing.SessionStatus
 import com.deeper.gamedesk.billing.TimeSource
+import com.deeper.gamedesk.data.auth.AppPermission
+import com.deeper.gamedesk.data.auth.AuthSessionProvider
+import com.deeper.gamedesk.data.auth.AuthenticationMode
+import com.deeper.gamedesk.data.auth.BuiltInRoles
+import com.deeper.gamedesk.data.auth.CredentialService
+import com.deeper.gamedesk.data.auth.PermissionMatrix
+import com.deeper.gamedesk.data.auth.PhoneNumbers
+import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.AuditEvent
 import com.deeper.gamedesk.data.db.Customer
 import com.deeper.gamedesk.data.db.DailyClosing
@@ -17,6 +25,7 @@ import com.deeper.gamedesk.data.db.Payment
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.Product
 import com.deeper.gamedesk.data.db.Role
+import com.deeper.gamedesk.data.db.RolePermission
 import com.deeper.gamedesk.data.db.Sale
 import com.deeper.gamedesk.data.db.SaleItem
 import com.deeper.gamedesk.data.db.SaleStatus
@@ -24,6 +33,9 @@ import com.deeper.gamedesk.data.db.Session
 import com.deeper.gamedesk.data.db.SessionItem
 import com.deeper.gamedesk.data.db.SessionPause
 import com.deeper.gamedesk.data.db.ShopSettings
+import com.deeper.gamedesk.data.db.Staff
+import com.deeper.gamedesk.data.db.StaffPermissionOverride
+import com.deeper.gamedesk.data.db.StaffRole
 import com.deeper.gamedesk.data.db.Station
 import com.deeper.gamedesk.data.db.StationStatus
 import com.deeper.gamedesk.data.db.StationType
@@ -57,7 +69,7 @@ data class BackupSummary(
     val closings: Int,
 )
 
-private const val FORMAT_VERSION = 4
+private const val FORMAT_VERSION = 5
 
 /**
  * Backup format versions.
@@ -77,14 +89,27 @@ private const val FORMAT_VERSION = 4
  *   customers were tampered with is rejected like any other tampering. v3 predates
  *   suppliers: it has no supplier sections, and still imports — the restored shop
  *   simply has no suppliers.
- * - v4 (current): adds the `suppliers`, `supplier_purchases`,
+ * - v4: adds the `suppliers`, `supplier_purchases`,
  *   `supplier_purchase_items` and `supplier_payments` sections. The checksum covers
  *   them too, so a v4 file whose supplier records were tampered with is rejected
- *   like any other tampering.
+ *   like any other tampering. v4 predates staff accounts and still imports.
+ * - v5 (current): adds the `staff`, `roles`, `rolePermissions` and
+ *   `staffPermissionOverrides` sections (a v5 file without the overrides
+ *   section reads as no overrides),
+ *   `authenticationMode` in settings, and `actorStaffId` on audit events.
+ *   Credential material is NEVER exported — no passcodes, salts or hashes — so
+ *   restored staff arrive with no credential and cannot sign in until the owner
+ *   resets their passcode (or recovers the owner account with the shared PIN).
+ *   Sessions are never exported. A restore never changes the device's
+ *   authentication mode: importing a staff-mode backup does not activate staff
+ *   mode, and importing a legacy backup does not revert it. In staff mode the
+ *   device PIN is preserved across the restore (it is the recovery route) and
+ *   a backup with no active owner account is rejected, so an import can never
+ *   strand the shop without a way in.
  * Any other version is rejected.
  */
 private fun isSupportedFormatVersion(version: Int): Boolean =
-    version == 1 || version == 2 || version == 3 || version == FORMAT_VERSION
+    version == 1 || version == 2 || version == 3 || version == 4 || version == FORMAT_VERSION
 
 private class BadBackup(val key: String) : Exception(key)
 
@@ -143,6 +168,7 @@ class BackupRepository(
     private val db: GameDeskDatabase,
     private val time: TimeSource,
     private val audit: AuditLogger,
+    private val auth: AuthSessionProvider? = null,
 ) {
     private val dao = db.backupDao()
 
@@ -172,6 +198,10 @@ class BackupRepository(
         val dailyClosings: List<DailyClosing>,
         val operators: List<Operator>,
         val auditEvents: List<AuditEvent>,
+        val staff: List<Staff>,
+        val roles: List<StaffRole>,
+        val rolePermissions: List<RolePermission>,
+        val staffPermissionOverrides: List<StaffPermissionOverride>,
     )
 
     /**
@@ -180,7 +210,10 @@ class BackupRepository(
      * dropped, so peak memory is bounded by the largest single table (plus the DAO lists the
      * snapshot itself holds), not by the whole database. The caller owns [out] and closes it.
      */
-    suspend fun exportTo(out: OutputStream) {
+    suspend fun exportTo(out: OutputStream): Outcome<Unit> {
+        if (!auth.allowed(AppPermission.BACKUP_EXPORT)) {
+            return Outcome.Fail(FailReason.UNAUTHORIZED)
+        }
         val snapshot = db.withTransaction {
             Snapshot(
                 settings = dao.allSettings().firstOrNull(),
@@ -201,6 +234,10 @@ class BackupRepository(
                 dailyClosings = dao.allDailyClosings(),
                 operators = dao.allOperators(),
                 auditEvents = dao.allAuditEvents(),
+                staff = dao.allStaff(),
+                roles = dao.allRoles(),
+                rolePermissions = dao.allRolePermissions(),
+                staffPermissionOverrides = dao.allStaffPermissionOverrides(),
             )
         }
         val exportedAt = time.wallMillis()
@@ -219,6 +256,12 @@ class BackupRepository(
             "supplier_purchases" to { jsonArray(snapshot.supplierPurchases, ::supplierPurchaseJson) },
             "supplier_purchase_items" to { jsonArray(snapshot.supplierPurchaseItems, ::supplierPurchaseItemJson) },
             "supplier_payments" to { jsonArray(snapshot.supplierPayments, ::supplierPaymentJson) },
+            "staff" to { jsonArray(snapshot.staff, ::staffJson) },
+            "roles" to { jsonArray(snapshot.roles, ::roleJson) },
+            "rolePermissions" to { jsonArray(snapshot.rolePermissions, ::rolePermissionJson) },
+            "staffPermissionOverrides" to {
+                jsonArray(snapshot.staffPermissionOverrides, ::staffPermissionOverrideJson)
+            },
             "sessions" to { jsonArray(snapshot.sessions, ::sessionJson) },
             "sessionPauses" to { jsonArray(snapshot.sessionPauses, ::pauseJson) },
             "sessionItems" to { jsonArray(snapshot.sessionItems, ::sessionItemJson) },
@@ -247,6 +290,7 @@ class BackupRepository(
         }
         writer.endObject()
         writer.flush()
+        return Outcome.Ok(Unit)
     }
 
     /**
@@ -294,6 +338,9 @@ class BackupRepository(
      * the whole file is ever loaded into memory. The caller owns [input] and closes it.
      */
     suspend fun importStream(input: InputStream): Outcome<BackupSummary> {
+        if (!auth.allowed(AppPermission.BACKUP_IMPORT)) {
+            return Outcome.Fail(FailReason.UNAUTHORIZED)
+        }
         val bytes = ByteArrayOutputStream()
         val chunk = ByteArray(READ_CHUNK_BYTES)
         var total = 0
@@ -318,6 +365,9 @@ class BackupRepository(
      * enforces the limit while reading instead of after the text is already in memory.
      */
     suspend fun importJson(text: String): Outcome<BackupSummary> {
+        if (!auth.allowed(AppPermission.BACKUP_IMPORT)) {
+            return Outcome.Fail(FailReason.UNAUTHORIZED)
+        }
         if (text.length > MAX_BACKUP_BYTES) return Outcome.Fail(FailReason.INVALID_BACKUP)
         val parsed = try {
             parse(text)
@@ -327,6 +377,39 @@ class BackupRepository(
             return Outcome.Fail(FailReason.INVALID_BACKUP)
         } catch (bad: NumberFormatException) {
             return Outcome.Fail(FailReason.INVALID_BACKUP)
+        }
+        // The device's authentication state is not part of the backup: the mode
+        // never changes on restore, and in staff mode the shared PIN (the owner
+        // recovery route) is preserved, because restored staff have no
+        // credentials until the owner resets them. A staff-mode device also
+        // refuses a backup with no active owner — importing it would strand
+        // the shop with nobody able to sign in or recover.
+        val deviceSettings = dao.allSettings().firstOrNull()
+        val deviceMode = AuthenticationMode.fromStored(deviceSettings?.authenticationMode)
+        if (deviceMode == AuthenticationMode.STAFF_ACCOUNTS) {
+            val ownerRoleIds = parsed.roles
+                .filter { it.roleType == BuiltInRoles.OWNER_TYPE }
+                .map { it.id }
+                .toSet()
+            val hasActiveOwner = parsed.staff.any { it.isActive && it.roleId in ownerRoleIds }
+            if (!hasActiveOwner) return Outcome.Fail(FailReason.INVALID_BACKUP)
+        }
+        val restoredSettings = when {
+            parsed.settings != null -> parsed.settings.copy(
+                authenticationMode = deviceMode.name,
+                pinHash = if (deviceMode == AuthenticationMode.STAFF_ACCOUNTS) {
+                    deviceSettings?.pinHash
+                } else {
+                    null
+                },
+                pinSalt = if (deviceMode == AuthenticationMode.STAFF_ACCOUNTS) {
+                    deviceSettings?.pinSalt
+                } else {
+                    null
+                },
+            )
+            deviceMode == AuthenticationMode.STAFF_ACCOUNTS -> deviceSettings
+            else -> null
         }
         return try {
             db.withTransaction {
@@ -347,9 +430,14 @@ class BackupRepository(
                 dao.deleteStations()
                 dao.deleteProducts()
                 dao.deleteOperators()
+                dao.deleteStaffSessions()
+                dao.deleteStaffPermissionOverrides()
+                dao.deleteRolePermissions()
+                dao.deleteStaff()
+                dao.deleteRoles()
                 dao.deleteSettings()
 
-                parsed.settings?.let { dao.insertSettings(listOf(it)) }
+                restoredSettings?.let { dao.insertSettings(listOf(it)) }
                 if (parsed.stations.isNotEmpty()) dao.insertStations(parsed.stations)
                 if (parsed.products.isNotEmpty()) dao.insertProducts(parsed.products)
                 if (parsed.operators.isNotEmpty()) dao.insertOperators(parsed.operators)
@@ -358,6 +446,15 @@ class BackupRepository(
                 if (parsed.supplierPurchases.isNotEmpty()) dao.insertSupplierPurchases(parsed.supplierPurchases)
                 if (parsed.supplierPurchaseItems.isNotEmpty()) dao.insertSupplierPurchaseItems(parsed.supplierPurchaseItems)
                 if (parsed.supplierPayments.isNotEmpty()) dao.insertSupplierPayments(parsed.supplierPayments)
+                if (parsed.roles.isNotEmpty()) dao.insertRoles(parsed.roles)
+                if (parsed.staff.isNotEmpty()) dao.insertStaff(parsed.staff)
+                if (parsed.rolePermissions.isNotEmpty()) {
+                    dao.insertRolePermissions(parsed.rolePermissions)
+                }
+                if (parsed.staffPermissionOverrides.isNotEmpty()) {
+                    dao.insertStaffPermissionOverrides(parsed.staffPermissionOverrides)
+                }
+                reseedStaffDefaults(parsed)
                 if (parsed.sessions.isNotEmpty()) dao.insertSessions(parsed.sessions)
                 if (parsed.sessionPauses.isNotEmpty()) dao.insertSessionPauses(parsed.sessionPauses)
                 if (parsed.sessionItems.isNotEmpty()) dao.insertSessionItems(parsed.sessionItems)
@@ -371,6 +468,11 @@ class BackupRepository(
                 // trace of itself, and a successful one always records that it happened.
                 audit.log(AuditAction.BACKUP_RESTORED, "settings", null, "sessions=${parsed.sessions.size}")
             }
+            // The staff rows were replaced wholesale: any in-memory session now
+            // points at a different (credential-less) account, so it ends here.
+            // The owner signs in again after recovering/resetting credentials.
+            if (deviceMode == AuthenticationMode.STAFF_ACCOUNTS) auth?.clearSession()
+            auth?.refreshMode()
             Outcome.Ok(
                 BackupSummary(
                     stations = parsed.stations.size,
@@ -409,7 +511,46 @@ class BackupRepository(
         val dailyClosings: List<DailyClosing>,
         val operators: List<Operator>,
         val auditEvents: List<AuditEvent>,
+        val staff: List<Staff>,
+        val roles: List<StaffRole>,
+        val rolePermissions: List<RolePermission>,
+        val staffPermissionOverrides: List<StaffPermissionOverride>,
     )
+
+    /**
+     * After a restore, guarantees the built-in roles exist (a pre-v5 backup has
+     * none, and activation needs them) without overwriting anything the file
+     * carried. The permission matrix is only re-seeded when the file brought
+     * none at all, so an edited matrix — including deliberately missing rows,
+     * which mean denied — survives the restore exactly.
+     */
+    private suspend fun reseedStaffDefaults(parsed: Parsed) {
+        db.staffRoleDao().insertIgnore(
+            BuiltInRoles.ALL.map { seed ->
+                StaffRole(
+                    id = seed.id,
+                    name = seed.name,
+                    roleType = seed.roleType,
+                    isSystemRole = true,
+                    createdAt = 0,
+                    updatedAt = 0,
+                )
+            },
+        )
+        if (parsed.rolePermissions.isEmpty()) {
+            db.rolePermissionDao().insertIgnore(
+                BuiltInRoles.ALL.flatMap { role ->
+                    AppPermission.entries.map { permission ->
+                        RolePermission(
+                            roleId = role.id,
+                            permissionId = permission.name,
+                            isGranted = PermissionMatrix.isGrantedByDefault(role.id, permission),
+                        )
+                    }
+                },
+            )
+        }
+    }
 
     private fun parse(text: String): Parsed {
         val root = JSONObject(text)
@@ -435,22 +576,22 @@ class BackupRepository(
             },
             // v1–v3 predate suppliers: their files have no supplier sections, and any
             // supplier rows a hand-edited old file carries are ignored, not imported.
-            suppliers = if (version == FORMAT_VERSION) {
+            suppliers = if (version >= 4) {
                 root.getJSONArray("suppliers").objects().map(::supplierFrom)
             } else {
                 emptyList()
             },
-            supplierPurchases = if (version == FORMAT_VERSION) {
+            supplierPurchases = if (version >= 4) {
                 root.getJSONArray("supplier_purchases").objects().map(::supplierPurchaseFrom)
             } else {
                 emptyList()
             },
-            supplierPurchaseItems = if (version == FORMAT_VERSION) {
+            supplierPurchaseItems = if (version >= 4) {
                 root.getJSONArray("supplier_purchase_items").objects().map(::supplierPurchaseItemFrom)
             } else {
                 emptyList()
             },
-            supplierPayments = if (version == FORMAT_VERSION) {
+            supplierPayments = if (version >= 4) {
                 root.getJSONArray("supplier_payments").objects().map(::supplierPaymentFrom)
             } else {
                 emptyList()
@@ -465,7 +606,33 @@ class BackupRepository(
             expenses = root.getJSONArray("expenses").objects().map(::expenseFrom),
             dailyClosings = root.getJSONArray("dailyClosings").objects().map(::closingFrom),
             operators = root.getJSONArray("operators").objects().map(::operatorFrom),
-            auditEvents = root.getJSONArray("auditEvents").objects().map(::auditFrom),
+            // actorStaffId exists only in v5 files; older files read as actorless.
+            auditEvents = root.getJSONArray("auditEvents").objects()
+                .map { auditFrom(it, withActor = version >= 5) },
+            // v1–v4 predate staff accounts: no staff sections, ignored if present.
+            staff = if (version >= 5) {
+                root.getJSONArray("staff").objects().map(::staffFrom)
+            } else {
+                emptyList()
+            },
+            roles = if (version >= 5) {
+                root.getJSONArray("roles").objects().map(::roleFrom)
+            } else {
+                emptyList()
+            },
+            rolePermissions = if (version >= 5) {
+                root.getJSONArray("rolePermissions").objects().map(::rolePermissionFrom)
+            } else {
+                emptyList()
+            },
+            // Overrides joined format v5 before it shipped; a v5 file without
+            // the section simply has no overrides.
+            staffPermissionOverrides = if (version >= 5) {
+                root.optJSONArray("staffPermissionOverrides")?.objects()
+                    ?.map(::staffPermissionOverrideFrom) ?: emptyList()
+            } else {
+                emptyList()
+            },
         )
         validate(parsed)
         return parsed
@@ -481,6 +648,8 @@ class BackupRepository(
         val productIds = parsed.products.map { it.id }.toSet()
         val saleIds = parsed.sales.map { it.id }.toSet()
         val operatorIds = parsed.operators.map { it.id }.toSet()
+        val staffIds = parsed.staff.map { it.id }.toSet()
+        val roleIds = parsed.roles.map { it.id }.toSet()
 
         fun <T> checkUnique(rows: List<T>, id: (T) -> Long, key: String) {
             if (rows.map(id).toSet().size != rows.size) throw BadBackup(key)
@@ -503,6 +672,22 @@ class BackupRepository(
         checkUnique(parsed.dailyClosings, { it.id }, "dailyClosings.id")
         checkUnique(parsed.operators, { it.id }, "operators.id")
         checkUnique(parsed.auditEvents, { it.id }, "auditEvents.id")
+        checkUnique(parsed.staff, { it.id }, "staff.id")
+        checkUnique(parsed.roles, { it.id }, "roles.id")
+        if (parsed.roles.map { it.roleType }.toSet().size != parsed.roles.size) {
+            throw BadBackup("roles.roleType")
+        }
+        if (parsed.staff.map { it.normalizedPhone }.toSet().size != parsed.staff.size) {
+            throw BadBackup("staff.normalizedPhone")
+        }
+        val permissionCells = parsed.rolePermissions.map { it.roleId to it.permissionId }
+        if (permissionCells.toSet().size != permissionCells.size) {
+            throw BadBackup("rolePermissions")
+        }
+        val overrideCells = parsed.staffPermissionOverrides.map { it.staffId to it.permissionId }
+        if (overrideCells.toSet().size != overrideCells.size) {
+            throw BadBackup("staffPermissionOverrides")
+        }
 
         fun checkNonNegative(value: Long, key: String) {
             if (value < 0) throw BadBackup(key)
@@ -626,8 +811,41 @@ class BackupRepository(
         }
         parsed.auditEvents.forEach {
             it.operatorId?.let { operator -> if (operator !in operatorIds) throw BadBackup("auditEvents.operatorId") }
+            it.actorStaffId?.let { actor -> if (actor !in staffIds) throw BadBackup("auditEvents.actorStaffId") }
             if (it.action.isBlank()) throw BadBackup("auditEvents.action")
             if (it.entityType.isBlank()) throw BadBackup("auditEvents.entityType")
+        }
+        parsed.roles.forEach {
+            if (it.name.isBlank()) throw BadBackup("roles.name")
+            if (it.roleType !in setOf(
+                    BuiltInRoles.OWNER_TYPE, BuiltInRoles.MANAGER_TYPE,
+                    BuiltInRoles.CASHIER_TYPE, "CUSTOM",
+                )
+            ) {
+                throw BadBackup("roles.roleType")
+            }
+        }
+        parsed.staff.forEach {
+            if (it.name.isBlank()) throw BadBackup("staff.name")
+            if (it.roleId !in roleIds) throw BadBackup("staff.roleId")
+            // The stored normalized form must be the normalization of the phone,
+            // and a plausible Egyptian mobile, or sign-in could never match it.
+            if (!PhoneNumbers.isValid(it.phone)) throw BadBackup("staff.phone")
+            if (it.normalizedPhone != PhoneNumbers.normalize(it.phone)) {
+                throw BadBackup("staff.normalizedPhone")
+            }
+        }
+        parsed.rolePermissions.forEach {
+            if (it.roleId !in roleIds) throw BadBackup("rolePermissions.roleId")
+            if (AppPermission.entries.none { permission -> permission.name == it.permissionId }) {
+                throw BadBackup("rolePermissions.permissionId")
+            }
+        }
+        parsed.staffPermissionOverrides.forEach {
+            if (it.staffId !in staffIds) throw BadBackup("staffPermissionOverrides.staffId")
+            if (AppPermission.entries.none { permission -> permission.name == it.permissionId }) {
+                throw BadBackup("staffPermissionOverrides.permissionId")
+            }
         }
 
         parsed.sessions.forEach { if (it.stationId !in stationIds) throw BadBackup("sessions.stationId") }
@@ -719,11 +937,21 @@ class BackupRepository(
             "stations" to root.get("stations"),
         )
         if (version >= 3) fields += "customers" to root.get("customers")
-        if (version == FORMAT_VERSION) {
+        if (version >= 4) {
             fields += "suppliers" to root.get("suppliers")
             fields += "supplier_purchases" to root.get("supplier_purchases")
             fields += "supplier_purchase_items" to root.get("supplier_purchase_items")
             fields += "supplier_payments" to root.get("supplier_payments")
+        }
+        if (version >= 5) {
+            fields += "staff" to root.get("staff")
+            fields += "roles" to root.get("roles")
+            fields += "rolePermissions" to root.get("rolePermissions")
+            // Present in every current export and covered by the checksum;
+            // absent in a v5 file written before overrides existed.
+            if (root.has("staffPermissionOverrides")) {
+                fields += "staffPermissionOverrides" to root.get("staffPermissionOverrides")
+            }
         }
         fields += listOf(
             "sessions" to root.get("sessions"),
@@ -801,6 +1029,9 @@ class BackupRepository(
         .put("enabledPaymentMethods", s.enabledPaymentMethods ?: JSONObject.NULL)
         .put("logoUri", s.logoUri ?: JSONObject.NULL)
         .put("darkTheme", s.darkTheme)
+        // Informational only: a restore preserves the DEVICE's mode, never
+        // imports one (see importJson). Covered by the checksum like the rest.
+        .put("authenticationMode", s.authenticationMode)
 
     private fun settingsFrom(o: JSONObject) = ShopSettings(
         shopName = o.reqString("shopName"),
@@ -811,6 +1042,8 @@ class BackupRepository(
         enabledPaymentMethods = o.optStringOrNull("enabledPaymentMethods"),
         logoUri = o.optStringOrNull("logoUri"),
         darkTheme = o.reqBool("darkTheme"),
+        authenticationMode = o.optStringOrNull("authenticationMode")
+            ?: AuthenticationMode.LEGACY_PIN.name,
         // Any pinHash/pinSalt a v1 file still carries is stripped and ignored on purpose:
         // PIN material from an old backup must never be re-imported into this device.
         pinHash = null,
@@ -1211,8 +1444,9 @@ class BackupRepository(
         .put("entityType", a.entityType)
         .put("entityId", a.entityId?.let { it } ?: JSONObject.NULL)
         .put("detail", a.detail ?: JSONObject.NULL)
+        .put("actorStaffId", a.actorStaffId?.let { it } ?: JSONObject.NULL)
 
-    private fun auditFrom(o: JSONObject) = AuditEvent(
+    private fun auditFrom(o: JSONObject, withActor: Boolean) = AuditEvent(
         id = o.reqLong("id"),
         atWall = o.reqLong("atWall"),
         operatorId = o.optLongOrNull("operatorId"),
@@ -1220,5 +1454,82 @@ class BackupRepository(
         entityType = o.reqString("entityType"),
         entityId = o.optLongOrNull("entityId"),
         detail = o.optStringOrNull("detail"),
+        // Pre-v5 files have no actor attribution; any value a hand-edited old
+        // file carries is ignored rather than trusted.
+        actorStaffId = if (withActor) o.optLongOrNull("actorStaffId") else null,
+    )
+
+    /**
+     * Staff identity and role only. Credential material (salt, hash, passcode)
+     * is never exported, so a backup file can never be used to sign in as an
+     * employee or to brute-force passcodes offline.
+     */
+    private fun staffJson(s: Staff) = JSONObject()
+        .put("id", s.id)
+        .put("name", s.name)
+        .put("phone", s.phone)
+        .put("normalizedPhone", s.normalizedPhone)
+        .put("roleId", s.roleId)
+        .put("isActive", s.isActive)
+        .put("createdAt", s.createdAt)
+        .put("updatedAt", s.updatedAt)
+        .put("lastSignedInAt", s.lastSignedInAt?.let { it } ?: JSONObject.NULL)
+        .put("deactivatedAt", s.deactivatedAt?.let { it } ?: JSONObject.NULL)
+
+    private fun staffFrom(o: JSONObject) = Staff(
+        id = o.reqLong("id"),
+        name = o.reqString("name"),
+        phone = o.reqString("phone"),
+        normalizedPhone = o.reqString("normalizedPhone"),
+        roleId = o.reqLong("roleId"),
+        // No credential: the owner must reset the passcode (or recover the
+        // owner account with the shared PIN) before this account can sign in.
+        credentialSalt = ByteArray(0),
+        credentialHash = ByteArray(0),
+        credentialVersion = CredentialService.NO_CREDENTIAL_VERSION,
+        isActive = o.reqBool("isActive"),
+        createdAt = o.reqLong("createdAt"),
+        updatedAt = o.reqLong("updatedAt"),
+        lastSignedInAt = o.optLongOrNull("lastSignedInAt"),
+        deactivatedAt = o.optLongOrNull("deactivatedAt"),
+    )
+
+    private fun roleJson(r: StaffRole) = JSONObject()
+        .put("id", r.id)
+        .put("name", r.name)
+        .put("roleType", r.roleType)
+        .put("isSystemRole", r.isSystemRole)
+        .put("createdAt", r.createdAt)
+        .put("updatedAt", r.updatedAt)
+
+    private fun roleFrom(o: JSONObject) = StaffRole(
+        id = o.reqLong("id"),
+        name = o.reqString("name"),
+        roleType = o.reqString("roleType"),
+        isSystemRole = o.reqBool("isSystemRole"),
+        createdAt = o.reqLong("createdAt"),
+        updatedAt = o.reqLong("updatedAt"),
+    )
+
+    private fun rolePermissionJson(p: RolePermission) = JSONObject()
+        .put("roleId", p.roleId)
+        .put("permissionId", p.permissionId)
+        .put("isGranted", p.isGranted)
+
+    private fun rolePermissionFrom(o: JSONObject) = RolePermission(
+        roleId = o.reqLong("roleId"),
+        permissionId = o.reqString("permissionId"),
+        isGranted = o.reqBool("isGranted"),
+    )
+
+    private fun staffPermissionOverrideJson(p: StaffPermissionOverride) = JSONObject()
+        .put("staffId", p.staffId)
+        .put("permissionId", p.permissionId)
+        .put("isGranted", p.isGranted)
+
+    private fun staffPermissionOverrideFrom(o: JSONObject) = StaffPermissionOverride(
+        staffId = o.reqLong("staffId"),
+        permissionId = o.reqString("permissionId"),
+        isGranted = o.reqBool("isGranted"),
     )
 }

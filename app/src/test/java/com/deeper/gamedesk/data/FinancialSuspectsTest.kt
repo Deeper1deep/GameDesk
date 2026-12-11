@@ -140,10 +140,10 @@ class FinancialSuspectsTest {
         val settlement = payments.settlementOfSession(session).value()
         assertEquals(0L, settlement.paid.minor) // the tip never pays the bill
         assertEquals(0L, settlement.remaining.minor)
-        val report = reports.report(0L, Long.MAX_VALUE)
+        val report = reports.report(0L, Long.MAX_VALUE).value()
         assertEquals(500L, report.tips.minor)
         assertEquals(500L, report.collected.minor)
-        assertTrue(reports.debts().isEmpty())
+        assertTrue(reports.debts().value().isEmpty())
     }
 
     // ---- S3: a stand-alone sale overpayment cannot be left as a tip ------------------------
@@ -185,7 +185,7 @@ class FinancialSuspectsTest {
     fun anExpenseBackdatedIntoAnOpenPastDayIsStillAccepted() = runBlocking {
         val yesterday = BusinessDay.startOf(today.minusDays(1), zone) + 12 * 3_600_000L
         expenses.add(ExpenseDraft(ExpenseCategory.ELECTRICITY, 1_000L, null), yesterday).value()
-        val report = reports.report(BusinessDay.startOf(today.minusDays(1), zone), BusinessDay.endExclusiveOf(today.minusDays(1), zone))
+        val report = reports.report(BusinessDay.startOf(today.minusDays(1), zone), BusinessDay.endExclusiveOf(today.minusDays(1), zone)).value()
         assertEquals(1_000L, report.expenses.minor)
     }
 
@@ -206,13 +206,13 @@ class FinancialSuspectsTest {
         time.advanceMinutes(90) // ends 00:30 on day two
         sessions.finish(session).value()
 
-        val dayOneReport = reports.report(BusinessDay.startOf(dayOne, zone), BusinessDay.endExclusiveOf(dayOne, zone))
+        val dayOneReport = reports.report(BusinessDay.startOf(dayOne, zone), BusinessDay.endExclusiveOf(dayOne, zone)).value()
         assertEquals(0, dayOneReport.sessionsCount)
         assertEquals(0L, dayOneReport.totalSales.minor)
-        assertEquals(listOf("بيبسي"), reports.topProducts(BusinessDay.startOf(dayOne, zone), BusinessDay.endExclusiveOf(dayOne, zone)).map { it.name })
+        assertEquals(listOf("بيبسي"), reports.topProducts(BusinessDay.startOf(dayOne, zone), BusinessDay.endExclusiveOf(dayOne, zone)).value().map { it.name })
 
         val dayTwo = dayOne.plusDays(1)
-        val dayTwoReport = reports.report(BusinessDay.startOf(dayTwo, zone), BusinessDay.endExclusiveOf(dayTwo, zone))
+        val dayTwoReport = reports.report(BusinessDay.startOf(dayTwo, zone), BusinessDay.endExclusiveOf(dayTwo, zone)).value()
         assertEquals(1, dayTwoReport.sessionsCount)
         assertEquals(5_500L, dayTwoReport.totalSales.minor) // 45 play + 10 items
     }
@@ -231,7 +231,7 @@ class FinancialSuspectsTest {
         val closedDay = today
         time.advanceMinutes(24 * 60)
 
-        val preview = closings.preview(closedDay, zone)
+        val preview = closings.preview(closedDay, zone).value()
         assertEquals(Money(3_000), preview.expectedCash)
         // A backdated expense lands after the preview, while the day is still open.
         expenses.add(

@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import com.deeper.gamedesk.billing.BusinessDay
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.data.AppContainer
+import com.deeper.gamedesk.data.auth.AppPermission
 import com.deeper.gamedesk.data.db.DailyClosing
 import com.deeper.gamedesk.data.db.DebtRow
 import com.deeper.gamedesk.data.db.PaymentMethod
@@ -11,6 +12,7 @@ import com.deeper.gamedesk.data.db.ProductSold
 import com.deeper.gamedesk.data.db.ShopSettings
 import com.deeper.gamedesk.data.db.StationPerformance
 import com.deeper.gamedesk.data.db.enabledMethods
+import com.deeper.gamedesk.data.repo.Outcome
 import com.deeper.gamedesk.data.repo.PeriodReport
 import com.deeper.gamedesk.receipt.ReceiptModel
 import com.deeper.gamedesk.ui.common.ActionViewModel
@@ -51,6 +53,8 @@ data class ReportsUiState(
     val shopName: String = "",
     /** Payment methods the debt-payment dialog may offer, from settings. */
     val paymentMethods: List<PaymentMethod> = PaymentMethod.entries,
+    /** Presentation gate for the closing actions; the repository enforces DAY_CLOSING. */
+    val canCloseDay: Boolean = true,
 )
 
 class ReportsViewModel(private val container: AppContainer) : ActionViewModel() {
@@ -82,7 +86,7 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
     )
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val state: StateFlow<ReportsUiState> = combine(
+    private val baseState: Flow<ReportsUiState> = combine(
         selection,
         reload,
         // The report is read with queries, so it is re-read whenever the data it reads
@@ -93,7 +97,10 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
         container.closings.observeAll(),
     ) { sel, _, _, settings, closings -> Triple(sel, settings, closings) }
         .mapLatest { (sel, settings, closings) -> load(sel, settings, closings) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReportsUiState())
+
+    val state: StateFlow<ReportsUiState> = combine(baseState, container.auth.state) { loaded, auth ->
+        loaded.copy(canCloseDay = auth.can(AppPermission.DAY_CLOSING))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReportsUiState())
 
     private suspend fun load(
         sel: PeriodSelection,
@@ -105,10 +112,14 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
             loaded = true,
             selection = sel,
             today = today(),
-            report = container.reports.report(from, to),
-            stations = container.reports.stationPerformance(from, to),
-            topProducts = container.reports.topProducts(from, to),
-            debts = container.reports.debts(),
+            // Without VIEW_REPORTS the tab is hidden and these reads refuse;
+            // the empty state is only a fallback, never fabricated figures.
+            report = (container.reports.report(from, to) as? Outcome.Ok)?.value,
+            stations = (container.reports.stationPerformance(from, to) as? Outcome.Ok)?.value
+                ?: emptyList(),
+            topProducts = (container.reports.topProducts(from, to) as? Outcome.Ok)?.value
+                ?: emptyList(),
+            debts = (container.reports.debts() as? Outcome.Ok)?.value ?: emptyList(),
             closingOfDay = if (sel.mode == PeriodMode.DAY) {
                 closings.firstOrNull { it.businessDate == sel.anchor.toString() }
             } else {

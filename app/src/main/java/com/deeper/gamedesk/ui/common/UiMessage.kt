@@ -21,4 +21,12 @@ fun FailReason.messageRes(): Int = when (this) {
     FailReason.ALREADY_CLOSED -> R.string.err_already_closed
     FailReason.INVALID_BACKUP -> R.string.err_invalid_backup
     FailReason.WRONG_PIN -> R.string.err_wrong_pin
+    FailReason.UNAUTHORIZED -> R.string.err_unauthorized
+    FailReason.DUPLICATE_PHONE -> R.string.err_staff_phone_used
+    FailReason.INVALID_PHONE -> R.string.err_staff_phone_invalid
+    FailReason.INVALID_PASSCODE -> R.string.err_staff_passcode_short
+    FailReason.INVALID_CREDENTIALS -> R.string.err_sign_in_invalid
+    FailReason.INACTIVE_ACCOUNT -> R.string.err_sign_in_inactive
+    FailReason.LAST_OWNER -> R.string.err_staff_last_owner
+    FailReason.LAST_OWNER_MANAGE_STAFF -> R.string.err_staff_last_owner_permission
 }

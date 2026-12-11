@@ -186,6 +186,15 @@ data class ShopSettings(
     val darkTheme: Boolean = true,
     val pinHash: String? = null,
     val pinSalt: String? = null,
+    /**
+     * Which authentication system gates the app: "LEGACY_PIN" (the shared PIN, the
+     * default every existing shop keeps after upgrading) or "STAFF_ACCOUNTS"
+     * (individual employee sign-in). Stored by name, like the enums. It flips only
+     * through the explicit owner activation flow and never silently reverts; a
+     * backup restore preserves the device's mode instead of importing one.
+     */
+    @ColumnInfo(defaultValue = "'LEGACY_PIN'")
+    val authenticationMode: String = "LEGACY_PIN",
 )
 
 /** The payment methods offered to the cashier, in their fixed display order. Never empty. */
@@ -540,7 +549,10 @@ data class Operator(
     val active: Boolean = true,
 )
 
-@Entity(tableName = "audit_events", indices = [Index("atWall"), Index("action")])
+@Entity(
+    tableName = "audit_events",
+    indices = [Index("atWall"), Index("action"), Index("actorStaffId")],
+)
 data class AuditEvent(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val atWall: Long,
@@ -549,4 +561,186 @@ data class AuditEvent(
     val entityType: String,
     val entityId: Long? = null,
     val detail: String? = null,
+    /**
+     * The staff member who performed the action, in STAFF_ACCOUNTS mode; null in
+     * LEGACY_PIN mode and on every pre-v9 entry. Deliberately NOT a foreign key:
+     * history must survive whatever happens to the staff table (a backup restore
+     * replaces staff wholesale), and a dangling id displays as a neutral fallback
+     * instead of breaking the log. Filled by AuditLogger from the trusted session
+     * provider, never accepted from a UI form.
+     */
+    val actorStaffId: Long? = null,
+)
+
+/**
+ * A built-in staff role (owner / manager / cashier), seeded by MIGRATION_8_9 and
+ * on fresh installs with fixed ids 1, 2, 3. Named [StaffRole] so it cannot clash
+ * with the dormant [Role] enum of the operators scaffold. Built-in roles cannot
+ * be renamed or deleted; manager/cashier defaults are editable, owner's are not: [roleType] ("OWNER",
+ * "MANAGER", "CASHIER") is the stable identifier business logic uses, [name] is
+ * only the Arabic label shown to the owner.
+ */
+@Entity(tableName = "roles", indices = [Index(value = ["roleType"], unique = true)])
+data class StaffRole(
+    @PrimaryKey val id: Long,
+    val name: String,
+    val roleType: String,
+    @ColumnInfo(defaultValue = "1") val isSystemRole: Boolean = true,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+/**
+ * One employee account. The phone number is the sign-in identifier (not a
+ * secret); [normalizedPhone] is its canonical form and is unique across ALL
+ * staff, active or not, so a deactivated account's number can never be quietly
+ * reused by a different person and historical attribution stays unambiguous.
+ * The passcode itself is never stored: [credentialSalt] + [credentialHash] are
+ * a salted PBKDF2 verifier (see CredentialService). [credentialVersion] 1 is
+ * that format; 0 with empty salt/hash means NO credential is set — the state
+ * staff restored from a backup arrive in, since credential material is never
+ * exported — and sign-in rejects it until the owner resets the passcode.
+ * Staff are deactivated, never physically deleted, so their history and audit
+ * attribution survive.
+ */
+@Entity(
+    tableName = "staff",
+    foreignKeys = [
+        ForeignKey(
+            entity = StaffRole::class,
+            parentColumns = ["id"],
+            childColumns = ["roleId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+    ],
+    indices = [
+        Index(value = ["normalizedPhone"], unique = true),
+        Index("roleId"),
+        Index("isActive"),
+    ],
+)
+data class Staff(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    /** As the owner typed it, for display. Sign-in matches on [normalizedPhone]. */
+    val phone: String,
+    val normalizedPhone: String,
+    val roleId: Long,
+    val credentialSalt: ByteArray,
+    val credentialHash: ByteArray,
+    @ColumnInfo(defaultValue = "1") val credentialVersion: Int = 1,
+    @ColumnInfo(defaultValue = "1") val isActive: Boolean = true,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val lastSignedInAt: Long? = null,
+    val deactivatedAt: Long? = null,
+) {
+    // ByteArray fields need content equality, or two reads of the same row differ.
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is Staff) return false
+        return id == other.id && name == other.name && phone == other.phone &&
+            normalizedPhone == other.normalizedPhone && roleId == other.roleId &&
+            credentialSalt.contentEquals(other.credentialSalt) &&
+            credentialHash.contentEquals(other.credentialHash) &&
+            credentialVersion == other.credentialVersion && isActive == other.isActive &&
+            createdAt == other.createdAt && updatedAt == other.updatedAt &&
+            lastSignedInAt == other.lastSignedInAt && deactivatedAt == other.deactivatedAt
+    }
+
+    override fun hashCode(): Int {
+        var result = id.hashCode()
+        result = 31 * result + name.hashCode()
+        result = 31 * result + phone.hashCode()
+        result = 31 * result + normalizedPhone.hashCode()
+        result = 31 * result + roleId.hashCode()
+        result = 31 * result + credentialSalt.contentHashCode()
+        result = 31 * result + credentialHash.contentHashCode()
+        result = 31 * result + credentialVersion
+        result = 31 * result + isActive.hashCode()
+        result = 31 * result + createdAt.hashCode()
+        result = 31 * result + updatedAt.hashCode()
+        result = 31 * result + (lastSignedInAt?.hashCode() ?: 0)
+        result = 31 * result + (deactivatedAt?.hashCode() ?: 0)
+        return result
+    }
+}
+
+/**
+ * One cell of the role-permission matrix: whether [roleId] is granted the
+ * permission named [permissionId] (an AppPermission enum name). Every role has
+ * an explicit row for every permission — seeded, and easy to edit in the
+ * database — so a missing row is never ambiguous: it means denied.
+ */
+@Entity(
+    tableName = "role_permissions",
+    primaryKeys = ["roleId", "permissionId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = StaffRole::class,
+            parentColumns = ["id"],
+            childColumns = ["roleId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class RolePermission(
+    val roleId: Long,
+    val permissionId: String,
+    @ColumnInfo(defaultValue = "0") val isGranted: Boolean = false,
+)
+
+/**
+ * One per-employee permission override: when a row exists for
+ * ([staffId], [permissionId]) it wins over the role default in
+ * `role_permissions`; clearing the row falls back to the role. No row means
+ * "no override", never an implicit grant. CASCADE so the row can never
+ * outlive its staff member (staff are deactivated, not deleted, but a backup
+ * restore replaces staff wholesale).
+ */
+@Entity(
+    tableName = "staff_permission_overrides",
+    primaryKeys = ["staffId", "permissionId"],
+    foreignKeys = [
+        ForeignKey(
+            entity = Staff::class,
+            parentColumns = ["id"],
+            childColumns = ["staffId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class StaffPermissionOverride(
+    val staffId: Long,
+    val permissionId: String,
+    @ColumnInfo(defaultValue = "0") val isGranted: Boolean = false,
+)
+
+/**
+ * One employee sign-in session on this device. Only one may be active
+ * ([endedAt] null) at a time; starting a new one ends the previous in the same
+ * transaction. A row is history, not proof of authentication: after the
+ * process dies the owner signs in again and the stale row is ended with
+ * endReason APP_RESTART. Never contains credential material.
+ */
+@Entity(
+    tableName = "staff_sessions",
+    foreignKeys = [
+        ForeignKey(
+            entity = Staff::class,
+            parentColumns = ["id"],
+            childColumns = ["staffId"],
+            onDelete = ForeignKey.RESTRICT,
+        ),
+    ],
+    indices = [Index("staffId"), Index("endedAt")],
+)
+data class StaffSession(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val staffId: Long,
+    val startedAt: Long,
+    val lastActivityAt: Long,
+    val endedAt: Long? = null,
+    /** LOGOUT, DEACTIVATED, SESSION_REPLACED, RECOVERY or APP_RESTART; null while active. */
+    val endReason: String? = null,
 )

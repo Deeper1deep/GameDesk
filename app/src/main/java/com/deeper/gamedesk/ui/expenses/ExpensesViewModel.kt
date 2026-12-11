@@ -3,6 +3,7 @@ package com.deeper.gamedesk.ui.expenses
 import androidx.lifecycle.viewModelScope
 import com.deeper.gamedesk.billing.BusinessDay
 import com.deeper.gamedesk.data.AppContainer
+import com.deeper.gamedesk.data.auth.AppPermission
 import com.deeper.gamedesk.data.db.Expense
 import com.deeper.gamedesk.data.repo.ExpenseDraft
 import com.deeper.gamedesk.ui.common.ActionViewModel
@@ -23,6 +24,8 @@ data class ExpensesUiState(
     val expenses: List<Expense> = emptyList(),
     val totalMinor: Long = 0L,
     val currencySymbol: String = "",
+    /** Presentation gate; ExpenseRepository enforces RECORD_EXPENSE. */
+    val canRecord: Boolean = true,
 )
 
 /** Today's expenses. Older days are read in the reports. */
@@ -43,7 +46,7 @@ class ExpensesViewModel(private val container: AppContainer) : ActionViewModel()
     }.distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val state: StateFlow<ExpensesUiState> = today.flatMapLatest { range ->
+    private val baseState: Flow<ExpensesUiState> = today.flatMapLatest { range ->
         combine(
             container.expenses.observeBetween(range.from, range.to),
             container.expenses.observeTotalBetween(range.from, range.to),
@@ -51,7 +54,12 @@ class ExpensesViewModel(private val container: AppContainer) : ActionViewModel()
         ) { expenses, total, settings ->
             ExpensesUiState(expenses, total, settings.currencySymbol)
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExpensesUiState())
+    }
+
+    val state: StateFlow<ExpensesUiState> =
+        combine(baseState, container.auth.state) { loaded, auth ->
+            loaded.copy(canRecord = auth.can(AppPermission.RECORD_EXPENSE))
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExpensesUiState())
 
     fun add(draft: ExpenseDraft, onSaved: () -> Unit) = guarded {
         handle(container.expenses.add(draft), onSaved)

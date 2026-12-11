@@ -1,10 +1,13 @@
-package com.deeper.gamedesk.ui.settings
+package com.deeper.gamedesk.data.auth
 
 import android.content.SharedPreferences
 import com.deeper.gamedesk.billing.TimeSource
 
 /**
- * Brute-force throttle for the lock screen (C1).
+ * Brute-force throttle for the shared PIN (C1), shared by the lock screen,
+ * staff-mode activation and owner recovery: all three verify the same PIN, so
+ * they share one counter and one lockout — guessing through a different door
+ * buys no fresh attempts.
  *
  * Policy: 5 consecutive wrong PINs lock the app for 15 minutes. The counter and the
  * lockout deadline live in SharedPreferences, not in memory, so killing the app (or

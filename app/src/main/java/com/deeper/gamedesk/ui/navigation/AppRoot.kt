@@ -28,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import com.deeper.gamedesk.R
+import com.deeper.gamedesk.data.auth.AppPermission
+import com.deeper.gamedesk.data.auth.AuthState
 import com.deeper.gamedesk.ui.customers.CustomersScreen
 import com.deeper.gamedesk.ui.home.HomeScreen
 import com.deeper.gamedesk.ui.reports.ReportsScreen
@@ -48,8 +50,12 @@ enum class Tab(@StringRes val label: Int, val icon: ImageVector) {
 }
 
 @Composable
-fun AppRoot() {
+fun AppRoot(auth: AuthState = AuthState()) {
     var selected by rememberSaveable { mutableStateOf(Tab.HOME) }
+    // Presentation only — ReportRepository enforces VIEW_REPORTS itself.
+    val tabs = Tab.entries.filter { it != Tab.REPORTS || auth.can(AppPermission.VIEW_REPORTS) }
+    // If the selected tab just became hidden (sign-in as a cashier), fall back home.
+    val effectiveSelected = if (selected in tabs) selected else Tab.HOME
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -58,9 +64,9 @@ fun AppRoot() {
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
-                Tab.entries.forEach { tab ->
+                tabs.forEach { tab ->
                     NavigationBarItem(
-                        selected = tab == selected,
+                        selected = tab == effectiveSelected,
                         onClick = { selected = tab },
                         icon = { Icon(imageVector = tab.icon, contentDescription = null) },
                         label = { Text(text = stringResource(tab.label)) },
@@ -81,7 +87,7 @@ fun AppRoot() {
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            when (selected) {
+            when (effectiveSelected) {
                 Tab.HOME -> HomeScreen()
                 Tab.STATIONS -> StationsScreen()
                 Tab.SALES -> SalesScreen()
