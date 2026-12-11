@@ -311,7 +311,7 @@ class BackupRepositoryTest {
         JSONObject.NULL -> "null"
         is String -> value
         is Number, is Boolean -> value.toString()
-        else -> JSONObject.valueToString(value)
+        else -> value.toString()
     }
 
     private fun v2Checksum(root: JSONObject): String {
