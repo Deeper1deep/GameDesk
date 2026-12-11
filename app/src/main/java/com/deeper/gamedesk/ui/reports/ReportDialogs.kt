@@ -29,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.deeper.gamedesk.R
+import com.deeper.gamedesk.billing.CurrencyUtils
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.data.db.DebtRow
 import com.deeper.gamedesk.data.db.PaymentMethod
@@ -188,15 +189,21 @@ fun DayClosingDialog(
     date: LocalDate,
     report: PeriodReport,
     symbol: String,
-    onConfirm: (actualCash: Money, note: String) -> Unit,
+    openingCashMinor: Long?,
+    onConfirm: (actualCash: Money, note: String, openingCash: Money?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val tokens = GameDeskTokens.colors
     var actualText by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var openingText by remember { mutableStateOf("") }
 
     val actual = Money.parseWholeMajor(actualText)
-    val expected = report.expectedCash
+    // The float recorded for the day, or the one being entered here when the morning was missed.
+    val recordedOpening = openingCashMinor?.let { Money(it) }
+    val enteredOpening = CurrencyUtils.parseToMinor(openingText)
+    val opening = recordedOpening ?: enteredOpening ?: Money.ZERO
+    val expected = report.expectedCash + opening
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -210,6 +217,27 @@ fun DayClosingDialog(
                 Line(stringResource(R.string.report_collected), Formatting.moneyWithSymbol(report.collected, symbol))
                 Line(stringResource(R.string.report_expenses), Formatting.moneyWithSymbol(report.expenses, symbol))
                 Line(stringResource(R.string.report_outstanding), Formatting.moneyWithSymbol(report.outstanding, symbol))
+                if (recordedOpening != null) {
+                    Line(
+                        label = stringResource(R.string.closing_opening_cash),
+                        value = Formatting.moneyWithSymbol(recordedOpening, symbol),
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = openingText,
+                        onValueChange = { openingText = it },
+                        label = { Text(stringResource(R.string.closing_opening_optional)) },
+                        isError = openingText.isNotBlank() && enteredOpening == null,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = stringResource(R.string.closing_opening_missing),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.warning,
+                    )
+                }
                 Line(
                     label = stringResource(R.string.closing_expected_cash),
                     value = Formatting.moneyWithSymbol(expected, symbol),
@@ -251,7 +279,11 @@ fun DayClosingDialog(
         confirmButton = {
             TextButton(
                 enabled = actual != null,
-                onClick = { actual?.let { onConfirm(it, note) } },
+                onClick = {
+                    actual?.let {
+                        onConfirm(it, note, if (recordedOpening == null) enteredOpening else null)
+                    }
+                },
             ) { Text(stringResource(R.string.closing_confirm)) }
         },
         dismissButton = {
@@ -259,3 +291,4 @@ fun DayClosingDialog(
         },
     )
 }
+
