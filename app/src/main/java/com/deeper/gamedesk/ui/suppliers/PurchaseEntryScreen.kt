@@ -53,7 +53,9 @@ fun PurchaseEntryScreen(
     supplierId: Long,
     onBack: () -> Unit,
     onSaved: () -> Unit,
-    viewModel: PurchaseEntryViewModel = appViewModel { PurchaseEntryViewModel(it, supplierId) },
+    viewModel: PurchaseEntryViewModel = appViewModel(key = "supplier-purchase-$supplierId") {
+        PurchaseEntryViewModel(it, supplierId)
+    },
 ) {
     val supplier by viewModel.supplier.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
@@ -286,3 +288,4 @@ fun PurchaseEntryScreen(
         )
     }
 }
+

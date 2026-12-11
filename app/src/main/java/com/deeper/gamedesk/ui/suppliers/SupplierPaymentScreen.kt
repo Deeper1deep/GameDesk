@@ -53,7 +53,10 @@ fun SupplierPaymentScreen(
     purchaseId: Long?,
     onBack: () -> Unit,
     onSaved: () -> Unit,
-    viewModel: SupplierPaymentViewModel = appViewModel { SupplierPaymentViewModel(it, supplierId, purchaseId) },
+    viewModel: SupplierPaymentViewModel =
+        appViewModel(key = "supplier-payment-$supplierId-${purchaseId ?: "general"}") {
+            SupplierPaymentViewModel(it, supplierId, purchaseId)
+        },
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val amountText by viewModel.amountText.collectAsStateWithLifecycle()
@@ -271,3 +274,4 @@ fun SupplierPaymentScreen(
         )
     }
 }
+
