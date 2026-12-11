@@ -44,7 +44,7 @@ class SyncCryptoTest {
         )
         assertArrayEquals(
             hex(
-                "8da4e775a563c18f715f802a063c5a31b8a1f95c5ee1879ec3454e5f3c738d" +
+                "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d" +
                     "2d9d201395faa4b61a96c8",
             ),
             okm,
