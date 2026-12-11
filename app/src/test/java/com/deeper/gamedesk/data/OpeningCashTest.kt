@@ -59,7 +59,8 @@ class OpeningCashTest {
         db.close()
     }
 
-    private val today: LocalDate get() = BusinessDay.dateOf(time.wallMillis(), zone)
+    /** The day the fake clock starts on. Captured before a test moves the clock. */
+    private fun dayNow(): LocalDate = BusinessDay.dateOf(time.wallMillis(), zone)
 
     private fun noonOf(date: LocalDate): Long = BusinessDay.startOf(date, zone) + 12 * 3_600_000L
 
@@ -70,11 +71,13 @@ class OpeningCashTest {
 
     @Test
     fun closingAddsTheFloatToTheExpectedCash() = runBlocking {
-        time.wall = noonOf(today.minusDays(1))
-        openings.setOpeningCash(today.minusDays(1), Money(50_000L)).value()
+        val today = dayNow()
+        val day = today.minusDays(1)
+        time.wall = noonOf(day)
+        openings.setOpeningCash(day, Money(50_000L)).value()
         time.wall = noonOf(today)
 
-        val closing = closings.close(today.minusDays(1), zone, Money(48_000L), null).value()
+        val closing = closings.close(day, zone, Money(48_000L), null).value()
 
         assertEquals(50_000L, closing.openingCashMinor)
         assertEquals(50_000L, closing.expectedCashMinor)
@@ -84,6 +87,7 @@ class OpeningCashTest {
 
     @Test
     fun expectedCashIsOpeningPlusCashMinusExpenses() = runBlocking {
+        val today = dayNow()
         val day = today.minusDays(1)
         time.wall = noonOf(day)
         openings.setOpeningCash(day, Money(50_000L)).value()
@@ -100,6 +104,7 @@ class OpeningCashTest {
 
     @Test
     fun aDayWithNoFloatBehavesExactlyAsBefore() = runBlocking {
+        val today = dayNow()
         time.wall = noonOf(today)
 
         val closing = closings.close(today.minusDays(1), zone, Money(12_000L), null).value()
@@ -111,6 +116,7 @@ class OpeningCashTest {
 
     @Test
     fun yesterdaysFloatNeverCountsForAnotherDay() = runBlocking {
+        val today = dayNow()
         val yesterday = today.minusDays(1)
         val dayBefore = today.minusDays(2)
         time.wall = noonOf(yesterday)
@@ -128,7 +134,7 @@ class OpeningCashTest {
 
     @Test
     fun theFloatCanBeCorrectedAndNeverGoesNegative() = runBlocking {
-        val day = today.minusDays(1)
+        val day = dayNow().minusDays(1)
         time.wall = noonOf(day)
         openings.setOpeningCash(day, Money(50_000L)).value()
         openings.setOpeningCash(day, Money(60_000L)).value()
