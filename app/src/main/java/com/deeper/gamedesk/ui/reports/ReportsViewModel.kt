@@ -47,6 +47,8 @@ data class ReportsUiState(
     val debts: List<DebtRow> = emptyList(),
     /** The closing of the selected day, when a single day is selected and it is closed. */
     val closingOfDay: DailyClosing? = null,
+    /** The float recorded for the selected day, or null when it was not recorded. */
+    val openingCashMinor: Long? = null,
     val closings: List<DailyClosing> = emptyList(),
     val currencySymbol: String = "",
     /** Shop name from settings; blank means the screen should use the app name. */
@@ -122,6 +124,11 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
             debts = (container.reports.debts() as? Outcome.Ok)?.value ?: emptyList(),
             closingOfDay = if (sel.mode == PeriodMode.DAY) {
                 closings.firstOrNull { it.businessDate == sel.anchor.toString() }
+            } else {
+                null
+            },
+            openingCashMinor = if (sel.mode == PeriodMode.DAY) {
+                container.dayOpenings.get(sel.anchor)?.openingCashMinor
             } else {
                 null
             },
@@ -215,8 +222,25 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
     }
 
     /** Closes the selected day with the cash the owner counted in the drawer. */
-    fun closeDay(actualCash: Money, note: String, onDone: () -> Unit) = guarded {
+    /**
+     * Closes the selected day with the cash the owner counted in the drawer. When
+     * [openingCash] is given it is recorded as that day's float first, so a shop that forgot the
+     * morning can still enter it at closing time instead of losing the closing.
+     */
+    fun closeDay(
+        actualCash: Money,
+        note: String,
+        openingCash: Money?,
+        onDone: () -> Unit,
+    ) = guarded {
         val date = selection.value.anchor
+        if (openingCash != null) {
+            val saved = container.dayOpenings.setOpeningCash(date, openingCash)
+            if (saved is Outcome.Fail) {
+                handle(saved) { }
+                return@guarded
+            }
+        }
         handle(container.closings.close(date, zone(), actualCash, note.ifBlank { null })) {
             reload.update { it + 1 }
             onDone()
@@ -235,3 +259,4 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
         const val KIND_SESSION = "SESSION"
     }
 }
+
