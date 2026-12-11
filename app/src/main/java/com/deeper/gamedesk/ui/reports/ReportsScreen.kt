@@ -47,6 +47,9 @@ import com.deeper.gamedesk.ui.common.StatTile
 import com.deeper.gamedesk.ui.common.StatusPill
 import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.common.label
+import com.deeper.gamedesk.ui.receipt.ReceiptActionsCard
+import com.deeper.gamedesk.ui.receipt.rememberReceiptCsvHeaders
+import com.deeper.gamedesk.ui.receipt.rememberReceiptLabels
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
 import com.deeper.gamedesk.ui.theme.Spacing
 import java.time.Instant
@@ -72,6 +75,7 @@ private fun dateText(epochMillis: Long): String =
 @Composable
 fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(it) }) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val receipt by viewModel.receipt.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     LaunchedEffect(viewModel) {
@@ -84,6 +88,10 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
     var showReopen by remember { mutableStateOf(false) }
 
     val symbol = state.currencySymbol.ifBlank { stringResource(R.string.default_currency_symbol) }
+    val receiptLabels = rememberReceiptLabels()
+    val receiptCsvHeaders = rememberReceiptCsvHeaders()
+    val receiptShopName = state.shopName.ifBlank { stringResource(R.string.app_name) }
+    val receiptPlayPrefix = stringResource(R.string.receipt_play)
     fun money(minor: Long): String = Formatting.moneyWithSymbol(Money(minor), symbol)
 
     val selection = state.selection
@@ -238,10 +246,26 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                                     color = GameDeskTokens.colors.warning,
                                 )
                             }
+                            TextButton(onClick = { viewModel.loadDebtReceipt(debt, receiptShopName, receiptPlayPrefix) }) {
+                                Text(stringResource(R.string.receipt_show))
+                            }
                             TextButton(onClick = { payingDebt = debt }) {
                                 Text(stringResource(R.string.action_pay_debt))
                             }
                         }
+                    }
+                }
+
+                receipt?.let { model ->
+                    item {
+                        ReceiptActionsCard(
+                            model = model,
+                            labels = receiptLabels,
+                            paymentMethodLabel = model.paymentMethod?.label(),
+                            symbol = symbol,
+                            csvHeaders = receiptCsvHeaders,
+                            onDismiss = { viewModel.dismissReceipt() },
+                        )
                     }
                 }
 

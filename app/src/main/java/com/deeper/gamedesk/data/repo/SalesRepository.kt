@@ -50,6 +50,12 @@ class SalesRepository(
 
     fun observeSessionItems(sessionId: Long): Flow<List<SessionItem>> = items.observeFor(sessionId)
 
+    /** One stand-alone sale, for the receipt. */
+    suspend fun get(id: Long): Sale? = sales.get(id)
+
+    /** The lines of one stand-alone sale, for the receipt. */
+    suspend fun itemsOf(saleId: Long): List<SaleItem> = sales.itemsOf(saleId)
+
     /** Product totals of every open session, to show the running bill on each station card. */
     fun observeOpenItemTotals(): Flow<List<SessionItemsTotal>> = items.observeOpenTotals()
 
