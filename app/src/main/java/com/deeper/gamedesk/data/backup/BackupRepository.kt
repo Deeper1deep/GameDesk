@@ -20,6 +20,8 @@ import com.deeper.gamedesk.data.db.DailyClosing
 import com.deeper.gamedesk.data.db.Expense
 import com.deeper.gamedesk.data.db.ExpenseCategory
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
+import com.deeper.gamedesk.data.sync.mirrorBlock
 import com.deeper.gamedesk.data.db.Operator
 import com.deeper.gamedesk.data.db.Payment
 import com.deeper.gamedesk.data.db.PaymentMethod
@@ -187,6 +189,7 @@ class BackupRepository(
     private val time: TimeSource,
     private val audit: AuditLogger,
     private val auth: AuthSessionProvider? = null,
+    private val syncPolicy: SyncRoleProvider? = null,
 ) {
     private val dao = db.backupDao()
 
@@ -397,6 +400,7 @@ class BackupRepository(
      * the whole file is ever loaded into memory. The caller owns [input] and closes it.
      */
     suspend fun importStream(input: InputStream): Outcome<BackupSummary> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.BACKUP_IMPORT)) {
             return Outcome.Fail(FailReason.UNAUTHORIZED)
         }
@@ -441,7 +445,7 @@ class BackupRepository(
     }
 
     /** Restores plain JSON bytes from [inspectImport] through the existing pipeline. */
-    suspend fun importPlain(bytes: ByteArray): Outcome<BackupSummary> =
+    suspend fun importPlain(bytes: ByteArray): Outcome<BackupSummary> = syncPolicy.mirrorBlock() ?:
         importJson(bytes.toString(Charsets.UTF_8))
 
     /**
@@ -452,6 +456,7 @@ class BackupRepository(
      * owns [password] and clears it afterwards; cancellation propagates.
      */
     suspend fun importEncrypted(bytes: ByteArray, password: CharArray): Outcome<BackupSummary> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.BACKUP_IMPORT)) {
             return Outcome.Fail(FailReason.UNAUTHORIZED)
         }
@@ -505,6 +510,7 @@ class BackupRepository(
      * enforces the limit while reading instead of after the text is already in memory.
      */
     suspend fun importJson(text: String): Outcome<BackupSummary> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.BACKUP_IMPORT)) {
             return Outcome.Fail(FailReason.UNAUTHORIZED)
         }

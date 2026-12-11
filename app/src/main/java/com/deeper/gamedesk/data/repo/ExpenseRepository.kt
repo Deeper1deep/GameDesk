@@ -8,6 +8,8 @@ import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.Expense
 import com.deeper.gamedesk.data.db.ExpenseCategory
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
+import com.deeper.gamedesk.data.sync.mirrorBlock
 import kotlinx.coroutines.flow.Flow
 
 data class ExpenseDraft(
@@ -22,6 +24,7 @@ class ExpenseRepository(
     private val time: TimeSource,
     private val audit: AuditLogger,
     private val auth: AuthSessionProvider? = null,
+    private val syncPolicy: SyncRoleProvider? = null,
 ) {
     private val dao = db.expenseDao()
 
@@ -35,6 +38,7 @@ class ExpenseRepository(
      * money that has not been spent yet cannot be recorded.
      */
     suspend fun add(draft: ExpenseDraft, spentAtWall: Long? = null): Outcome<Long> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.RECORD_EXPENSE)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (draft.amountMinor <= 0) return Outcome.Fail(FailReason.INVALID_INPUT)
         val spentAt = spentAtWall ?: time.wallMillis()
@@ -57,6 +61,7 @@ class ExpenseRepository(
     }
 
     suspend fun update(id: Long, draft: ExpenseDraft): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.RECORD_EXPENSE)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (draft.amountMinor <= 0) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Unit>> {
@@ -83,6 +88,7 @@ class ExpenseRepository(
     }
 
     suspend fun void(id: Long): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.RECORD_EXPENSE)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         return db.withTransaction<Outcome<Unit>> {
         val old = dao.get(id) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)

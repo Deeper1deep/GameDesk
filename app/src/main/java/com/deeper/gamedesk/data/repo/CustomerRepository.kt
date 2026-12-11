@@ -5,6 +5,8 @@ import com.deeper.gamedesk.billing.Loyalty
 import com.deeper.gamedesk.billing.TimeSource
 import com.deeper.gamedesk.data.db.Customer
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
+import com.deeper.gamedesk.data.sync.mirrorBlock
 import kotlinx.coroutines.flow.Flow
 
 /** What the owner types in the add/edit customer form. */
@@ -28,6 +30,7 @@ class CustomerRepository(
     private val db: GameDeskDatabase,
     private val time: TimeSource,
     private val audit: AuditLogger,
+    private val syncPolicy: SyncRoleProvider? = null,
 ) {
     private val dao = db.customerDao()
 
@@ -39,6 +42,7 @@ class CustomerRepository(
     suspend fun get(id: Long): Customer? = dao.get(id)
 
     suspend fun add(draft: CustomerDraft): Outcome<Long> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Long>> {
             val id = dao.insert(
@@ -55,6 +59,7 @@ class CustomerRepository(
     }
 
     suspend fun update(id: Long, draft: CustomerDraft): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Unit>> {
             val old = dao.get(id)
@@ -78,6 +83,8 @@ class CustomerRepository(
 
     /** Hides the customer. Sessions, sales and points recorded on them stay untouched. */
     suspend fun archive(id: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
+        val blocked = syncPolicy.mirrorBlock()
+        if (blocked != null) return@withTransaction blocked
         val customer = dao.get(id)
         if (customer == null || !customer.active) return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         dao.update(customer.copy(active = false))
@@ -90,6 +97,7 @@ class CustomerRepository(
      * Returns the new balance. [points] must be positive; use [spend] to take away.
      */
     suspend fun addPoints(id: Long, points: Int): Outcome<Int> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (points <= 0) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Int>> {
             if (dao.addPoints(id, points) != 1) return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
@@ -105,6 +113,7 @@ class CustomerRepository(
      * below ([Loyalty.afterSpend]).
      */
     suspend fun spend(id: Long, points: Int): Outcome<Int> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (points <= 0) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Int>> {
             val before = dao.get(id)?.points ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)

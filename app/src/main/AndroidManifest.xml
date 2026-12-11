@@ -10,6 +10,10 @@
     <!-- The in-app update check reads latest.json from the updates repo. Nothing else uses the
          network: every other feature works offline. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Same-Wi-Fi device sync: NSD discovery and the multicast lock it needs. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 
     <!-- The update check downloads an APK and hands it to Android's own installer. Nothing is
          installed silently: the system prompt still asks the user. -->

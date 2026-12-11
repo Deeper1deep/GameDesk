@@ -10,6 +10,8 @@ import com.deeper.gamedesk.data.auth.AppPermission
 import com.deeper.gamedesk.data.auth.AuthSessionProvider
 import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
+import com.deeper.gamedesk.data.sync.mirrorBlock
 import com.deeper.gamedesk.data.db.Payment
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.Product
@@ -43,6 +45,7 @@ class SalesRepository(
     private val time: TimeSource,
     private val audit: AuditLogger,
     private val auth: AuthSessionProvider? = null,
+    private val syncPolicy: SyncRoleProvider? = null,
 ) {
     private val products = db.productDao()
     private val items = db.sessionItemDao()
@@ -75,6 +78,7 @@ class SalesRepository(
 
     /** Adds [quantity] of a product to a running or paused session. The bill picks it up on finish. */
     suspend fun addToSession(sessionId: Long, productId: Long, quantity: Int): Outcome<Long> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (quantity !in 1..MAX_QUANTITY) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Long>> {
             val session = sessions.get(sessionId)
@@ -111,6 +115,7 @@ class SalesRepository(
      * no longer tracks stock, the units taken then are still owed back.
      */
     suspend fun voidSessionItem(itemId: Long): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.VOID_SALE)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         return db.withTransaction<Outcome<Unit>> {
         val item = items.get(itemId) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
@@ -176,6 +181,7 @@ class SalesRepository(
         idempotencyKey: String? = null,
         customerId: Long? = null,
     ): Outcome<CompletedSale> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (lines.isEmpty() || lines.any { it.quantity !in 1..MAX_QUANTITY } || discount.isNegative) {
             return Outcome.Fail(FailReason.INVALID_INPUT)
         }
@@ -298,6 +304,7 @@ class SalesRepository(
         reference: String?,
         idempotencyKey: String,
     ): Outcome<Settlement> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!amount.isPositive || idempotencyKey.isBlank()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Settlement>> {
             val sale = sales.get(saleId) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
@@ -344,6 +351,7 @@ class SalesRepository(
      * ([SaleItem.stockTakenQty]), even if its product no longer tracks stock.
      */
     suspend fun voidSale(saleId: Long): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!auth.allowed(AppPermission.VOID_SALE)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         return db.withTransaction<Outcome<Unit>> {
         val sale = sales.get(saleId) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)

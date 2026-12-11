@@ -6,6 +6,8 @@ import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.billing.Settlement
 import com.deeper.gamedesk.billing.TimeSource
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
+import com.deeper.gamedesk.data.sync.mirrorBlock
 import com.deeper.gamedesk.data.db.Payment
 import com.deeper.gamedesk.data.db.PaymentMethod
 import kotlinx.coroutines.flow.Flow
@@ -14,6 +16,7 @@ class PaymentRepository(
     private val db: GameDeskDatabase,
     private val time: TimeSource,
     private val audit: AuditLogger,
+    private val syncPolicy: SyncRoleProvider? = null,
 ) {
     private val payments = db.paymentDao()
     private val sessions = db.sessionDao()
@@ -63,6 +66,7 @@ class PaymentRepository(
         idempotencyKey: String,
         tip: Boolean = false,
     ): Outcome<Settlement> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!amount.isPositive || idempotencyKey.isBlank()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Settlement>> {
             val session = sessions.get(sessionId)
@@ -132,7 +136,7 @@ class PaymentRepository(
      * voided, or that belongs to a sale, is refused. A payment from a day that is already
      * closed cannot be voided: reopen the day first.
      */
-    suspend fun voidSessionPayment(paymentId: Long): Outcome<Unit> =
+    suspend fun voidSessionPayment(paymentId: Long): Outcome<Unit> = syncPolicy.mirrorBlock() ?:
         db.withTransaction<Outcome<Unit>> {
             val payment = payments.get(paymentId)
                 ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)

@@ -16,6 +16,7 @@ import com.deeper.gamedesk.data.db.MIGRATION_5_6
 import com.deeper.gamedesk.data.db.MIGRATION_6_7
 import com.deeper.gamedesk.data.db.MIGRATION_7_8
 import com.deeper.gamedesk.data.db.MIGRATION_8_9
+import com.deeper.gamedesk.data.db.MIGRATION_9_10
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -30,7 +31,7 @@ import org.robolectric.RobolectricTestRunner
  * Room migration tests, one per supported upgrade path, on real SQLite.
  *
  * The schemas these tests migrate *from* live in `app/schemas/` — the Room
- * export directory, committed with 1.json–9.json. They reach the tests through
+ * export directory, committed with 1.json–10.json. They reach the tests through
  * the debug source set: `app/build.gradle.kts` merges `app/schemas/` into the
  * debug assets, so `MigrationTestHelper` finds them at
  * `<dbClass>/<version>.json` with no "schemas/" prefix. They must NOT live in
@@ -49,10 +50,10 @@ import org.robolectric.RobolectricTestRunner
  * build of the v7 entities — the value the temporary IdentityHashProbeTest printed
  * before it was deleted). 8.json carries the true v8 hash
  * (8438b5ee488cd3d148b2dc95b663dceb, corroborated by the probe and Room's
- * expected hash). 9.json still carries the v8 hash as a placeholder: its true
- * hash comes from the first Room build of the v9 entities (see
- * IdentityHashProbeTest), and the v8→v9 and chained tests fail identity
- * verification until 9.json carries it. The fixtures must still match the real old schemas, which is what these
+ * expected hash). 9.json carries the true v9 hash
+ * (5139b7cc0c660cda9c807c6c4eb5cd86). 10.json carries the true v10 hash
+ * (67c6823e921a8e5da569ede180a880b7, Room's expected hash from the first
+ * build of the v10 entities). The fixtures must still match the real old schemas, which is what these
  * tests verify.
  *
  * Every test owns its database file (created, migrated, asserted, deleted); no wall
@@ -213,17 +214,17 @@ class GameDeskMigrationTest {
         }
     }
 
-    // ---- M-5: v1 -> v9, the full chain --------------------------------------------
+    // ---- M-5: v1 -> v10, the full chain --------------------------------------------
 
     @Test
-    fun v1ToV9_chainedMigrationKeepsEveryRow() {
+    fun v1ToV10_chainedMigrationKeepsEveryRow() {
         val db = helper.createDatabase(DB_NAME, 1)
         seedV1Everywhere(db)
         db.close()
 
         helper.runMigrationsAndValidate(
-            DB_NAME, 9, true,
-            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+            DB_NAME, 10, true,
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
         ).use { migrated ->
             // M-6/M-7 invariants: row counts unchanged by the chain (the v3->v4 repair rewrites
             // values, never rows), and the repair ran: 700 handed on a 500 bill becomes 500.
@@ -256,6 +257,9 @@ class GameDeskMigrationTest {
                 migrated.stringValue("SELECT authenticationMode FROM shop_settings WHERE id = 1"),
             )
             assertNull(migrated.longValue("SELECT actorStaffId FROM audit_events WHERE id = 1"))
+            // Sync arrives unconfigured: no identity, no peers.
+            assertEquals(0L, migrated.count("sync_state"))
+            assertEquals(0L, migrated.count("sync_peer"))
             assertEquals(500L, migrated.longValue("SELECT amountMinor FROM payments WHERE id = 1"))
             assertEquals(0L, migrated.longValue("SELECT autoStop FROM sessions WHERE id = 1"))
             assertNull(migrated.longValue("SELECT defaultHourlyRateMinor FROM shop_settings WHERE id = 1"))
@@ -596,7 +600,6 @@ class GameDeskMigrationTest {
             assertEquals("total=2000", migrated.stringValue("SELECT detail FROM audit_events WHERE id = 1"))
             assertEquals(T, migrated.longValue("SELECT atWall FROM audit_events WHERE id = 1"))
             assertNull(migrated.longValue("SELECT actorStaffId FROM audit_events WHERE id = 1"))
-
             // Three seeded roles with fixed ids, no staff, no sessions, no overrides.
             assertEquals(3L, migrated.count("roles"))
             assertEquals(0L, migrated.count("staff"))
@@ -714,6 +717,111 @@ class GameDeskMigrationTest {
         }
     }
 
+    // ---- v9 -> v10 ----------------------------------------------------------------
+
+    @Test
+    fun v9ToV10_syncTablesCreatedAndShopUnchanged() {
+        val db = helper.createDatabase(DB_NAME, 9)
+        seedStation(db)
+        db.execSQL(
+            "INSERT INTO products (id, name, category, priceMinor, costMinor, stockQty, lowStockThreshold, trackStock, active) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(1, "pepsi", "drinks", 1000, null, 7, 0, 1, 1),
+        )
+        db.execSQL(
+            "INSERT INTO sales (id, createdAtWall, customerName, status, discountMinor, totalMinor, note, voidedAtWall, idempotencyKey, customerId) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(1, T, null, "COMPLETED", 0, 2000, null, null, null, null),
+        )
+        // A real v9 device has the three seeded roles (MIGRATION_8_9 / onCreate);
+        // createDatabase(9) from 9.json makes empty tables, so seed them here.
+        for ((roleId, roleName, roleType) in listOf(
+            Triple(1, "المالك", "OWNER"),
+            Triple(2, "المدير", "MANAGER"),
+            Triple(3, "الكاشير", "CASHIER"),
+        )) {
+            db.execSQL(
+                "INSERT INTO roles (id, name, roleType, isSystemRole, createdAt, updatedAt) VALUES (?, ?, ?, 1, 0, 0)",
+                arrayOf<Any?>(roleId, roleName, roleType),
+            )
+        }
+        db.execSQL(
+            "INSERT INTO staff (id, name, phone, normalizedPhone, roleId, credentialSalt, credentialHash, credentialVersion, isActive, createdAt, updatedAt, lastSignedInAt, deactivatedAt) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            arrayOf<Any?>(1, "owner", "01001234567", "01001234567", 1, ByteArray(0), ByteArray(0), 0, 1, T, T, null, null),
+        )
+        db.close()
+
+        helper.runMigrationsAndValidate(DB_NAME, 10, true, MIGRATION_9_10).use { migrated ->
+            assertEquals(10, migrated.version)
+            // Every existing record survives; sync starts unconfigured.
+            assertEquals(7L, migrated.longValue("SELECT stockQty FROM products WHERE id = 1"))
+            assertEquals(2000L, migrated.longValue("SELECT totalMinor FROM sales WHERE id = 1"))
+            assertEquals(1L, migrated.count("staff"))
+            assertEquals(3L, migrated.count("roles"))
+            assertEquals(0L, migrated.count("sync_state"))
+            assertEquals(0L, migrated.count("sync_peer"))
+
+            // Columns as declared.
+            assertEquals("TEXT", migrated.columnInfo("sync_state", "device_id").first)
+            assertEquals(1, migrated.columnInfo("sync_state", "device_id").second)
+            assertEquals(0, migrated.columnInfo("sync_state", "last_successful_sync_at").second)
+            assertEquals("TEXT", migrated.columnInfo("sync_state", "last_snapshot_hash").first)
+            assertEquals("BLOB", migrated.columnInfo("sync_peer", "encrypted_secret").first)
+            assertEquals(1, pkOf(migrated, "sync_state", "id"))
+            assertEquals(1, pkOf(migrated, "sync_peer", "peer_device_id"))
+
+            // CHECK constraints are real: singleton id, role, booleans, generation.
+            assertThrows(SQLiteConstraintException::class.java) {
+                migrated.execSQL(
+                    "INSERT INTO sync_state (id, device_id, device_label, authority_role, sync_enabled, generation, created_at) " +
+                        "VALUES (2, 'dev', 'label', 'PRIMARY', 0, 0, ?)",
+                    arrayOf<Any?>(T),
+                )
+            }
+            assertThrows(SQLiteConstraintException::class.java) {
+                migrated.execSQL(
+                    "INSERT INTO sync_state (id, device_id, device_label, authority_role, sync_enabled, generation, created_at) " +
+                        "VALUES (1, 'dev', 'label', 'BOSS', 0, 0, ?)",
+                    arrayOf<Any?>(T),
+                )
+            }
+            assertThrows(SQLiteConstraintException::class.java) {
+                migrated.execSQL(
+                    "INSERT INTO sync_state (id, device_id, device_label, authority_role, sync_enabled, generation, created_at) " +
+                        "VALUES (1, 'dev', 'label', 'MIRROR', 2, 0, ?)",
+                    arrayOf<Any?>(T),
+                )
+            }
+            assertThrows(SQLiteConstraintException::class.java) {
+                migrated.execSQL(
+                    "INSERT INTO sync_state (id, device_id, device_label, authority_role, sync_enabled, generation, created_at) " +
+                        "VALUES (1, 'dev', 'label', 'MIRROR', 0, -1, ?)",
+                    arrayOf<Any?>(T),
+                )
+            }
+            migrated.execSQL(
+                "INSERT INTO sync_state (id, device_id, device_label, authority_role, sync_enabled, generation, created_at) " +
+                    "VALUES (1, 'dev', 'label', 'PRIMARY', 1, 0, ?)",
+                arrayOf<Any?>(T),
+            )
+            assertEquals(1L, migrated.count("sync_state"))
+            assertThrows(SQLiteConstraintException::class.java) {
+                migrated.execSQL(
+                    "INSERT INTO sync_peer (peer_device_id, peer_label, encrypted_secret, secret_nonce, public_key_fingerprint, paired_at, last_received_generation, enabled) " +
+                        "VALUES ('peer', 'label', ?, ?, 'fp', ?, -1, 1)",
+                    arrayOf<Any?>(ByteArray(1), ByteArray(1), T),
+                )
+            }
+            migrated.execSQL(
+                "INSERT INTO sync_peer (peer_device_id, peer_label, encrypted_secret, secret_nonce, public_key_fingerprint, paired_at, last_received_generation, enabled) " +
+                    "VALUES ('peer', 'label', ?, ?, 'fp', ?, 0, 1)",
+                arrayOf<Any?>(ByteArray(1), ByteArray(1), T),
+            )
+            assertEquals(1L, migrated.count("sync_peer"))
+        }
+    }
+
     /** 1-based position of [column] in [table]'s primary key, 0 when not part of it. */
     private fun pkOf(db: SupportSQLiteDatabase, table: String, column: String): Int {
         db.query("PRAGMA table_info($table)", emptyArray()).use { c ->
@@ -764,11 +872,11 @@ class GameDeskMigrationTest {
         // must fail the suite instead of shipping untested.
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val dir = GameDeskDatabase::class.java.canonicalName
-        val files = assets.list(dir)?.sorted().orEmpty()
+        val files = assets.list(dir)?.sortedBy { it.removeSuffix(".json").toIntOrNull() ?: Int.MAX_VALUE }.orEmpty()
         assertEquals(
             listOf(
                 "1.json", "2.json", "3.json", "4.json", "5.json",
-                "6.json", "7.json", "8.json", "9.json",
+                "6.json", "7.json", "8.json", "9.json", "10.json",
             ),
             files,
         )
@@ -779,11 +887,11 @@ class GameDeskMigrationTest {
         ).allowMainThreadQueries().build()
         val version = built.openHelper.writableDatabase.version
         built.close()
-        assertEquals(9, version)
+        assertEquals(10, version)
 
         val chain = listOf(
             MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-            MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+            MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
         )
         assertEquals(1, chain.first().startVersion)
         assertEquals(version, chain.last().endVersion)
@@ -942,7 +1050,7 @@ class GameDeskMigrationTest {
         return Room.databaseBuilder(context, GameDeskDatabase::class.java, DB_NAME)
             .addMigrations(
                 MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+                MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10,
             )
             .allowMainThreadQueries()
             .build()

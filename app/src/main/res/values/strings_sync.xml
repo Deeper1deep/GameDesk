@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Device-to-device sync. Wording follows the feature spec section 18. -->
+    <string name="sync_title">المزامنة بين الأجهزة</string>
+    <string name="sync_description">تتيح لك المزامنة نقل بيانات المحل بين جهازين متصلين بنفس شبكة الواي فاي.</string>
+    <string name="sync_local_only">المزامنة محلية فقط ولا تحتاج إلى إنترنت، لكنها لا تعمل عن بُعد عبر شبكات مختلفة.</string>
+    <string name="sync_primary_description">هذا هو الجهاز الرئيسي الذي يحتفظ بالبيانات الأصلية ويرسلها إلى الجهاز الآخر.</string>
+    <string name="sync_mirror_description">هذا الجهاز يعرض نسخة من بيانات الجهاز الرئيسي، ولا يمكنه تسجيل مبيعات أو تعديل المخزون.</string>
+    <string name="sync_mirror_notice">أنت تستخدم نسخة عرض من بيانات المحل. لإجراء المبيعات أو تعديل البيانات، استخدم الجهاز الرئيسي.</string>
+
+    <string name="sync_enable">تفعيل المزامنة</string>
+    <string name="sync_enable_primary_confirm">سيصبح هذا الجهاز الجهاز الرئيسي المسؤول عن بيانات المحل. هل تريد المتابعة؟</string>
+    <string name="sync_enable_mirror_confirm">سيصبح هذا الجهاز جهاز نسخة يعرض بيانات الجهاز الرئيسي فقط، ولن يتمكن من تسجيل المبيعات أو تعديل البيانات. هل تريد المتابعة؟</string>
+    <string name="sync_confirm">تأكيد</string>
+    <string name="sync_cancel">إلغاء</string>
+    <string name="sync_choose_primary">هذا الجهاز هو الرئيسي</string>
+    <string name="sync_choose_mirror">هذا الجهاز نسخة عرض</string>
+    <string name="sync_device_label">اسم هذا الجهاز</string>
+    <string name="sync_device_label_hint">مثال: هاتف الكاشير</string>
+    <string name="sync_save_label">حفظ الاسم</string>
+    <string name="sync_not_configured">لم يتم إعداد المزامنة على هذا الجهاز بعد.</string>
+    <string name="sync_role_primary">الجهاز الرئيسي</string>
+    <string name="sync_role_mirror">جهاز نسخة (عرض فقط)</string>
+
+    <string name="sync_disable">إيقاف المزامنة</string>
+    <string name="sync_disable_confirm">سيتم إيقاف استقبال الاتصالات والمزامنة مع الأجهزة الأخرى. ستظل بيانات هذا الجهاز محفوظة كما هي.</string>
+    <string name="sync_disable_mirror_note">سيحتفظ هذا الجهاز بآخر نسخة تم استلامها من الجهاز الرئيسي.</string>
+    <string name="sync_resume">تشغيل المزامنة</string>
+
+    <string name="sync_pair_new">ربط جهاز جديد</string>
+    <string name="sync_searching">جارٍ البحث عن الأجهزة...</string>
+    <string name="sync_no_devices">لم يتم العثور على جهاز رئيسي. تأكد من اتصال الجهازين بنفس شبكة الواي فاي.</string>
+    <string name="sync_pair_instructions">قارن رمز التأكيد الظاهر على الجهازين. لا توافق إذا كان الرمزان مختلفين.</string>
+    <string name="sync_code_matches">الرمز متطابق</string>
+    <string name="sync_cancel_pairing">إلغاء الربط</string>
+    <string name="sync_paired_success">تم ربط الجهاز بنجاح.</string>
+    <string name="sync_pair_failed">تعذر إتمام الربط. حاول مرة أخرى.</string>
+    <string name="sync_pair_waiting">في انتظار اتصال الجهاز الآخر لبدء الربط...</string>
+    <string name="sync_paired_devices">الأجهزة المرتبطة</string>
+    <string name="sync_no_paired_devices">لا توجد أجهزة مرتبطة بعد.</string>
+
+    <string name="sync_now">المزامنة الآن</string>
+    <string name="sync_waiting_primary">في انتظار اتصال الجهاز الرئيسي...</string>
+    <string name="sync_connecting">جارٍ الاتصال بالجهاز الآخر...</string>
+    <string name="sync_authenticating">جارٍ التحقق من هوية الجهاز...</string>
+    <string name="sync_downloading">جارٍ استقبال البيانات...</string>
+    <string name="sync_applying">جارٍ تحديث البيانات المحلية...</string>
+    <string name="sync_success">اكتملت المزامنة بنجاح.</string>
+    <string name="sync_last">آخر مزامنة ناجحة</string>
+    <string name="sync_never">لم تتم أي مزامنة حتى الآن.</string>
+    <string name="sync_unreachable">الجهاز الآخر غير متاح حالياً. بياناتك المحفوظة لم تتأثر.</string>
+    <string name="sync_offline_copy">تعرض هذه الشاشة آخر نسخة تم استلامها من الجهاز الرئيسي.</string>
+    <string name="sync_retry">إعادة المحاولة</string>
+    <string name="sync_search_again">البحث عن الجهاز الرئيسي</string>
+
+    <string name="sync_conflict_title">يوجد اختلاف في البيانات المحلية</string>
+    <string name="sync_conflict_message">توجد بيانات محلية تختلف عن بيانات الجهاز الرئيسي. سيتم اعتماد بيانات الجهاز الرئيسي، وقد يتم فقدان التعديلات المحلية.</string>
+    <string name="sync_conflict_replace">استبدال البيانات المحلية</string>
+    <string name="sync_conflict_keep">الاحتفاظ بالبيانات الحالية</string>
+
+    <string name="sync_err_identity">تعذر التحقق من هوية الجهاز.</string>
+    <string name="sync_err_code_mismatch">رمز التأكيد غير متطابق.</string>
+    <string name="sync_err_unauthorized">هذا الجهاز غير مصرح له بالمزامنة.</string>
+    <string name="sync_err_integrity">فشل التحقق من سلامة البيانات.</string>
+    <string name="sync_err_unsupported">إصدار المزامنة غير مدعوم.</string>
+    <string name="sync_err_busy">هناك عملية مزامنة أخرى قيد التنفيذ.</string>
+    <string name="sync_err_failed">تعذرت المزامنة. حاول مرة أخرى.</string>
+    <string name="sync_err_unsupported_device">التخزين الآمن غير متاح على هذا الجهاز، لذلك لا يمكن تفعيل المزامنة.</string>
+    <string name="err_mirror_read_only">لا يمكن إجراء تعديلات على جهاز النسخة. استخدم الجهاز الرئيسي.</string>
+
+    <string name="sync_unpair">إلغاء ربط الجهاز</string>
+    <string name="sync_unpair_confirm">لن يتمكن هذا الجهاز من المزامنة مرة أخرى إلا بعد ربطه من جديد.</string>
+    <string name="sync_return_primary">إعادة هذا الجهاز إلى رئيسي</string>
+    <string name="sync_return_primary_confirm">سيصبح هذا الجهاز مسؤولاً عن بياناته الحالية ولن يستقبل نسخاً من جهاز آخر. لا يتم ذلك تلقائياً أبداً، ويجب إلغاء ربط الأجهزة أولاً. هل تريد المتابعة؟</string>
+    <string name="sync_server_note">يعمل خادم المزامنة على الجهاز الرئيسي أثناء تشغيل التطبيق فقط، ويجب أن يكون الجهازان على نفس شبكة الواي فاي.</string>
+    <string name="sync_not_backup_note">المزامنة ليست نسخة احتياطية سحابية، ولا تحل محل النسخ الاحتياطية.</string>
+
+    <string name="audit_sync_paired">ربط جهاز للمزامنة</string>
+    <string name="audit_sync_completed">اكتمال مزامنة البيانات</string>
+    <string name="audit_sync_unpaired">إلغاء ربط جهاز المزامنة</string>
+</resources>

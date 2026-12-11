@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by container.settings.observe().collectAsStateWithLifecycle(null)
             val auth by container.auth.state.collectAsStateWithLifecycle()
+            val syncConfig by container.sync.config.collectAsStateWithLifecycle()
             // Locked once per process start when a PIN is set; unlock is kept in memory only.
             var unlocked by remember { mutableStateOf(false) }
             GameDeskTheme(darkTheme = settings?.darkTheme ?: true) {
@@ -44,7 +45,7 @@ class MainActivity : ComponentActivity() {
                         AuthenticationMode.fromStored(s.authenticationMode) ==
                         AuthenticationMode.LEGACY_PIN ->
                         LockScreen(onUnlocked = { unlocked = true })
-                    else -> AppRoot(auth = auth)
+                    else -> AppRoot(auth = auth, mirrorNotice = syncConfig?.authorityRole == "MIRROR")
                 }
             }
         }

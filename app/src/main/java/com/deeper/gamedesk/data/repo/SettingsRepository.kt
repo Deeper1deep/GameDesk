@@ -7,6 +7,8 @@ import com.deeper.gamedesk.data.auth.AuthSessionProvider
 import com.deeper.gamedesk.data.auth.AuthenticationMode
 import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
+import com.deeper.gamedesk.data.sync.mirrorBlock
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.SettingsDao
 import com.deeper.gamedesk.data.db.ShopSettings
@@ -34,6 +36,7 @@ class SettingsRepository(
     private val db: GameDeskDatabase,
     private val audit: AuditLogger? = null,
     private val auth: AuthSessionProvider? = null,
+    private val syncPolicy: SyncRoleProvider? = null,
 ) {
     private val dao: SettingsDao = db.settingsDao()
 
@@ -54,6 +57,7 @@ class SettingsRepository(
      * staff activation.
      */
     suspend fun save(settings: ShopSettings): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!settings.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         val stored = current()
         return saveInternal(
@@ -78,6 +82,7 @@ class SettingsRepository(
     suspend fun enabledMethods(): List<PaymentMethod> = current().enabledMethods()
 
     suspend fun saveEnabledMethods(methods: List<PaymentMethod>): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (methods.isEmpty()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return save(current().copy(enabledPaymentMethods = methods.joinToString(",") { it.name }))
     }

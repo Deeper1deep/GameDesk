@@ -117,6 +117,10 @@ interface StaffSessionDao {
     @Insert
     suspend fun insert(session: StaffSession): Long
 
+    /** Bulk re-insert with original ids; used to preserve local sessions across a sync apply. */
+    @Insert
+    suspend fun insertAll(sessions: List<StaffSession>)
+
     @Update
     suspend fun update(session: StaffSession)
 

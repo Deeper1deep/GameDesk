@@ -206,14 +206,14 @@ class EncryptedBackupRestoreTest {
     }
 
     @Test
-    fun databaseVersionStaysNine() {
+    fun databaseVersionIsTenAfterSyncMigration() {
         val version = h.db.openHelper.readableDatabase
             .query("PRAGMA user_version", emptyArray())
             .use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 cursor.getInt(0)
             }
-        assertEquals(9, version)
+        assertEquals(10, version)
     }
 
     @Test

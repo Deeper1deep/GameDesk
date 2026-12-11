@@ -4,6 +4,8 @@ import androidx.room.withTransaction
 import com.deeper.gamedesk.billing.RoundingPolicy
 import com.deeper.gamedesk.billing.TimeSource
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
+import com.deeper.gamedesk.data.sync.mirrorBlock
 import com.deeper.gamedesk.data.db.Station
 import com.deeper.gamedesk.data.db.StationStatus
 import com.deeper.gamedesk.data.db.StationType
@@ -29,6 +31,7 @@ class StationRepository(
     private val db: GameDeskDatabase,
     private val time: TimeSource,
     private val audit: AuditLogger,
+    private val syncPolicy: SyncRoleProvider? = null,
 ) {
 
     private val dao = db.stationDao()
@@ -38,6 +41,7 @@ class StationRepository(
     suspend fun get(id: Long): Station? = dao.get(id)
 
     suspend fun add(draft: StationDraft): Outcome<Long> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Long>> {
             if (dao.countWithNumber(draft.number, 0L) > 0) {
@@ -61,6 +65,7 @@ class StationRepository(
     }
 
     suspend fun update(id: Long, draft: StationDraft): Outcome<Unit> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Unit>> {
             val old = dao.get(id)
@@ -103,6 +108,8 @@ class StationRepository(
 
     /** Hides the station. Sessions and revenue recorded on it stay untouched. */
     suspend fun archive(id: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
+        val blocked = syncPolicy.mirrorBlock()
+        if (blocked != null) return@withTransaction blocked
         val station = dao.get(id)
         if (station == null || station.archived) return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (station.activeSessionId != null) return@withTransaction Outcome.Fail(FailReason.STATION_BUSY)

@@ -13,6 +13,8 @@ import com.deeper.gamedesk.data.auth.AppPermission
 import com.deeper.gamedesk.data.auth.AuthSessionProvider
 import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.sync.SyncRoleProvider
+import com.deeper.gamedesk.data.sync.mirrorBlock
 import com.deeper.gamedesk.data.db.Session
 import com.deeper.gamedesk.data.db.SessionPause
 import com.deeper.gamedesk.data.db.ShopSettings
@@ -37,6 +39,7 @@ class SessionRepository(
     private val time: TimeSource,
     private val audit: AuditLogger,
     private val auth: AuthSessionProvider? = null,
+    private val syncPolicy: SyncRoleProvider? = null,
 ) {
     private val stations = db.stationDao()
     private val sessions = db.sessionDao()
@@ -71,6 +74,7 @@ class SessionRepository(
         plannedMillis: Long? = null,
         customerId: Long? = null,
     ): Outcome<Long> {
+        syncPolicy.mirrorBlock()?.let { return it }
         if (plannedMillis != null && plannedMillis <= 0) return Outcome.Fail(FailReason.INVALID_INPUT)
         return try {
             db.withTransaction<Outcome<Long>> {
@@ -115,6 +119,8 @@ class SessionRepository(
     }
 
     suspend fun pause(sessionId: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
+        val blocked = syncPolicy.mirrorBlock()
+        if (blocked != null) return@withTransaction blocked
         val session = sessions.get(sessionId)
             ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (session.status != SessionStatus.RUNNING) {
@@ -146,6 +152,8 @@ class SessionRepository(
      * end until an extension moves it (see [extend]).
      */
     suspend fun autoStopIfDue(sessionId: Long): Outcome<Boolean> = db.withTransaction<Outcome<Boolean>> {
+        val blocked = syncPolicy.mirrorBlock()
+        if (blocked != null) return@withTransaction blocked
         val session = sessions.get(sessionId)
             ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         val planned = session.plannedMillis
@@ -194,7 +202,7 @@ class SessionRepository(
      * Returns Ok with the new planned duration. An open-ended session has no planned
      * end to extend; a finished session cannot be extended.
      */
-    suspend fun extend(sessionId: Long, addedMillis: Long): Outcome<Long> =
+    suspend fun extend(sessionId: Long, addedMillis: Long): Outcome<Long> = syncPolicy.mirrorBlock() ?:
         db.withTransaction<Outcome<Long>> {
             val session = sessions.get(sessionId)
                 ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
@@ -222,6 +230,8 @@ class SessionRepository(
         }
 
     suspend fun resume(sessionId: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
+        val blocked = syncPolicy.mirrorBlock()
+        if (blocked != null) return@withTransaction blocked
         val session = sessions.get(sessionId)
             ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (session.status != SessionStatus.PAUSED) {
@@ -242,6 +252,7 @@ class SessionRepository(
      * session ending on a day that is already closed is refused: reopen the day first.
      */
     suspend fun finish(sessionId: Long, discount: Money = Money.ZERO): Outcome<FinishedSession> {
+        syncPolicy.mirrorBlock()?.let { return it }
         // A discount is a sensitive operation; finishing without one is ordinary
         // work every role may do. Checked here, at the boundary, not only in UI.
         if (discount.isPositive && !auth.allowed(AppPermission.APPLY_DISCOUNT)) {
