@@ -1,9 +1,9 @@
 name: Home screenshot
 
-# Temporary helper: installs the debug APK on an emulator, opens the app on the
-# redesigned Home screen, and captures dark and light pictures with adb. The
-# PNGs are also written as base64 text so they can be read back without a
-# download. Nothing here ships.
+# Temporary helper: installs the debug APK on an emulator, puts the app on
+# "follow the system" so both palettes can be captured, and takes a light and a
+# dark picture of the Home screen with adb. The PNGs are also written as base64
+# text so they can be read back without a download. Nothing here ships.
 
 on:
   push:
@@ -45,11 +45,28 @@ jobs:
           adb shell wm density 440
           adb install -r app/build/outputs/apk/debug/app-debug.apk
           adb shell am start -W -n com.deeper.gamedesk/.MainActivity
-          sleep 30
-          adb exec-out screencap -p > home-dark.png
-          adb shell cmd uimode night no || true
-          sleep 8
+          sleep 20
+          adb shell am force-stop com.deeper.gamedesk
+          cat > gamedesk_theme.xml <<'XML'
+          <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+          <map>
+              <string name="theme_mode">SYSTEM</string>
+          </map>
+          XML
+          adb push gamedesk_theme.xml /data/local/tmp/gamedesk_theme.xml
+          adb shell run-as com.deeper.gamedesk mkdir -p shared_prefs
+          adb shell run-as com.deeper.gamedesk cp /data/local/tmp/gamedesk_theme.xml shared_prefs/gamedesk_theme.xml
+          adb shell cmd uimode night no
+          sleep 3
+          adb shell am start -W -n com.deeper.gamedesk/.MainActivity
+          sleep 20
           adb exec-out screencap -p > home-light.png
+          adb shell am force-stop com.deeper.gamedesk
+          adb shell cmd uimode night yes
+          sleep 3
+          adb shell am start -W -n com.deeper.gamedesk/.MainActivity
+          sleep 20
+          adb exec-out screencap -p > home-dark.png
           base64 -w0 home-dark.png > home-dark.png.b64
           base64 -w0 home-light.png > home-light.png.b64
           ls -l home-*.png home-*.b64
