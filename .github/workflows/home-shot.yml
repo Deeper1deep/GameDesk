@@ -62,7 +62,7 @@ jobs:
           sleep 20
           adb exec-out screencap -p > home-light.png
           # Open the top-bar overflow menu (three dots, top-right) and capture it.
-          adb shell input tap 992 143
+          adb shell input tap 86 204
           sleep 3
           adb exec-out screencap -p > home-menu.png
           adb shell input keyevent KEYCODE_BACK
