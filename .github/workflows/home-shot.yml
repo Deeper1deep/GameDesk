@@ -6,6 +6,8 @@ name: Home screenshot
 # download. Nothing here ships.
 
 on:
+  push:
+    branches: ["redesign/complete-ui"]
   workflow_dispatch:
 
 permissions:
