@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sales: direct sale (no play session) -->
+    <string name="sales_section_direct">بيع مباشر</string>
+    <string name="pos_search_hint">ابحث بالاسم أو الفئة</string>
+    <string name="pos_hint_tap">اضغط على منتج لإضافته إلى السلة.</string>
+    <string name="pos_empty_title">لا توجد منتجات للبيع</string>
+    <string name="pos_empty_message">أضف منتجات وحدّد أسعارها من قسم المنتجات، وبعدها تبيعها من هنا مباشرة.</string>
+    <string name="pos_empty_action">الذهاب إلى المنتجات</string>
+    <string name="pos_no_results_title">لا توجد منتجات مطابقة</string>
+    <string name="pos_no_results_message">جرّب اسمًا آخر أو امسح البحث والفلتر.</string>
+    <string name="pos_clear_filters">مسح البحث والفلتر</string>
+    <string name="pos_out_of_stock">نفد</string>
+    <string name="pos_in_cart">في السلة: %1$d</string>
+    <string name="pos_all_in_cart">كل المتاح في السلة</string>
+    <string name="pos_cart_summary">السلة • %1$d قطعة</string>
+    <string name="pos_view_cart">عرض السلة</string>
+
+    <!-- Cart -->
+    <string name="pos_cart_title">السلة</string>
+    <string name="pos_cart_pieces">%1$d قطعة</string>
+    <string name="pos_cart_empty_title">السلة فارغة</string>
+    <string name="pos_cart_empty_message">أضف منتجات من القائمة لتبدأ البيع.</string>
+    <string name="pos_add_more">إضافة منتجات</string>
+    <string name="pos_clear_cart">مسح السلة</string>
+    <string name="pos_clear_title">مسح السلة؟</string>
+    <string name="pos_clear_message">ستُزال كل المنتجات من السلة. لن يتغير أي مخزون.</string>
+    <string name="pos_clear_confirm">مسح</string>
+    <string name="pos_increase">زيادة الكمية</string>
+    <string name="pos_decrease">إنقاص الكمية</string>
+    <string name="pos_remove_item">إزالة %1$s من السلة</string>
+    <string name="pos_at_limit">وصلت إلى كل الكمية المتاحة</string>
+    <string name="pos_subtotal">المجموع الفرعي</string>
+    <string name="pos_err_discount_bad">اكتب خصمًا بأرقام صحيحة</string>
+    <string name="pos_err_discount_big">الخصم أكبر من المجموع الفرعي</string>
+    <string name="pos_continue">متابعة للدفع</string>
+
+    <!-- Payment -->
+    <string name="pos_pay_title">الدفع</string>
+    <string name="pos_pay_subtitle">الإجمالي: %1$s</string>
+    <string name="pos_plan_full">دفع كامل</string>
+    <string name="pos_plan_partial">دفع جزء</string>
+    <string name="pos_amount_paid">المبلغ المدفوع الآن</string>
+    <string name="pos_err_amount_bad">اكتب مبلغًا بأرقام صحيحة أكبر من صفر</string>
+    <string name="pos_err_amount_big">يجب أن يكون المبلغ أقل من الإجمالي. اختر «دفع كامل» إن دفع الزبون كل شيء.</string>
+    <string name="pos_method_label">طريقة الدفع</string>
+    <string name="pos_cash_received">المبلغ المستلم من الزبون (اختياري)</string>
+    <string name="pos_change_due">الباقي للزبون: %1$s</string>
+    <string name="pos_change_short">ناقص: %1$s</string>
+    <string name="pos_change_invalid">اكتب المبلغ بأرقام صحيحة أكبر من صفر</string>
+    <string name="pos_paid_now">المدفوع الآن</string>
+    <string name="pos_customer_linked">مرتبط بالعميل: %1$s</string>
+    <string name="pos_customer_unlink">إلغاء الربط</string>
+    <string name="pos_debt_name_hint">يُنصح بكتابة اسم الزبون لمتابعة المبلغ المتبقي عليه.</string>
+    <string name="pos_confirm_sale">تأكيد البيع</string>
+
+    <!-- Receipt summary -->
+    <string name="pos_sale_done">تم البيع بنجاح</string>
+    <string name="pos_receipt_number">إيصال %1$s</string>
+    <string name="pos_new_sale">بيع جديد</string>
+    <string name="pos_receipt_time">الوقت</string>
+    <string name="pos_receipt_customer">الزبون</string>
+    <string name="pos_receipt_unavailable">تم تسجيل البيع، لكن تعذّر عرض تفاصيل الإيصال.</string>
+</resources>
