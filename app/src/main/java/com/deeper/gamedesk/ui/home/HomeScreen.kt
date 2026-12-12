@@ -150,7 +150,12 @@ fun HomeScreen(
     CenteredContent {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(Spacing.lg),
+            contentPadding = PaddingValues(
+                start = Spacing.lg,
+                top = Spacing.lg,
+                end = Spacing.lg,
+                bottom = Spacing.xxl + Spacing.xl,
+            ),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
             item(key = "header") {
