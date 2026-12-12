@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Stations management -->
+    <string name="stations_active_count">%1$d جهاز نشط</string>
+    <string name="stations_with_session">عليها جلسة</string>
+    <string name="stations_open_session">جلسة جارية</string>
+    <string name="stations_search_hint">ابحث باسم الجهاز أو رقمه</string>
+    <string name="stations_filter_status">الحالة</string>
+    <string name="stations_filter_type">النوع</string>
+    <string name="stations_type_all_label">كل الأنواع</string>
+    <string name="stations_sort_label">الترتيب</string>
+    <string name="stations_sort_number">الرقم</string>
+    <string name="stations_sort_name">الاسم</string>
+    <string name="stations_sort_price">السعر</string>
+    <string name="stations_empty_title">لا توجد أجهزة بعد</string>
+    <string name="stations_empty_message">أضف أول جهاز وحدّد سعر ساعته، وبعدها يظهر في الرئيسية جاهزًا لبدء الجلسات.</string>
+    <string name="stations_no_results_title">لا توجد نتائج</string>
+    <string name="stations_no_results_message">جرّب اسمًا أو رقمًا آخر، أو امسح البحث والفلاتر.</string>
+    <string name="stations_clear_filters">مسح البحث والفلاتر</string>
+    <string name="stations_min_charge">الحد الأدنى: %1$s</string>
+    <string name="stations_rounding_value">الحساب: %1$s</string>
+    <string name="stations_err_number">أدخل رقم جهاز أكبر من صفر</string>
+    <string name="stations_err_name">اكتب اسم الجهاز</string>
+    <string name="stations_err_rate">اكتب سعر الساعة بأرقام صحيحة أكبر من صفر</string>
+    <string name="stations_err_min">اكتب رقمًا صحيحًا أو اتركه فارغًا</string>
+    <string name="stations_min_charge_help">اختياري. لو تركته فارغًا يُستخدم إعداد المحل.</string>
+    <string name="stations_maintenance_help">الجهاز في الصيانة لا يمكن تشغيله حتى تُعيده للعمل.</string>
+    <string name="stations_archive_help">الأرشفة تُخفي الجهاز من القوائم ولا تحذف أي سجل له.</string>
+    <string name="stations_archive_title">أرشفة الجهاز؟</string>
+    <string name="stations_archive_message">سيختفي «%1$s» من القوائم، وتبقى كل جلساته وفواتيره وتقاريره محفوظة.</string>
+    <string name="stations_archive_confirm">أرشفة</string>
+</resources>
