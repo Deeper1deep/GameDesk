@@ -2,4 +2,9 @@
 <resources>
     <!-- Shared design-system components -->
     <string name="ds_loading">جارٍ التحميل</string>
+    <!-- Appearance -->
+    <string name="settings_theme_mode">المظهر</string>
+    <string name="theme_mode_light">فاتح</string>
+    <string name="theme_mode_dark">داكن</string>
+    <string name="theme_mode_system">حسب النظام</string>
 </resources>
