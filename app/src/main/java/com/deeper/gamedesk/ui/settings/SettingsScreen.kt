@@ -74,6 +74,8 @@ import com.deeper.gamedesk.ui.staff.StaffActivationScreen
 import com.deeper.gamedesk.ui.staff.StaffManageScreen
 import com.deeper.gamedesk.ui.staff.StaffManageUiState
 import com.deeper.gamedesk.ui.theme.Spacing
+import com.deeper.gamedesk.ui.theme.ThemeMode
+import com.deeper.gamedesk.ui.theme.ThemePreference
 import com.deeper.gamedesk.update.ApkDownloader
 import com.deeper.gamedesk.update.DownloadFailure
 import com.deeper.gamedesk.update.DownloadResult
@@ -210,7 +212,15 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
                 PaymentMethodsCard(settings = state.settings, onToggle = viewModel::toggleMethod)
             }
             item {
-                AppearanceCard(dark = state.settings.darkTheme, onChange = viewModel::setDarkTheme)
+                val context = LocalContext.current
+                var themeMode by remember { mutableStateOf(ThemePreference.mode.value) }
+                AppearanceCard(
+                    mode = themeMode,
+                    onMode = { picked ->
+                        themeMode = picked
+                        ThemePreference.set(context, picked)
+                    },
+                )
             }
             item {
                 StaffCard(
@@ -485,18 +495,49 @@ private fun PaymentMethodsCard(settings: ShopSettings, onToggle: (PaymentMethod)
 }
 
 @Composable
-private fun AppearanceCard(dark: Boolean, onChange: (Boolean) -> Unit) {
+private fun AppearanceCard(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
     GDCard(modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = stringResource(R.string.settings_dark_theme),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+        SectionTitle(stringResource(R.string.settings_theme_mode))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            ThemeChoice(
+                text = stringResource(R.string.theme_mode_light),
+                selected = mode == ThemeMode.LIGHT,
+                onClick = { onMode(ThemeMode.LIGHT) },
                 modifier = Modifier.weight(1f),
             )
-            Switch(checked = dark, onCheckedChange = onChange)
+            ThemeChoice(
+                text = stringResource(R.string.theme_mode_dark),
+                selected = mode == ThemeMode.DARK,
+                onClick = { onMode(ThemeMode.DARK) },
+                modifier = Modifier.weight(1f),
+            )
+            ThemeChoice(
+                text = stringResource(R.string.theme_mode_system),
+                selected = mode == ThemeMode.SYSTEM,
+                onClick = { onMode(ThemeMode.SYSTEM) },
+                modifier = Modifier.weight(1f),
+            )
         }
     }
+}
+
+/** One of the three appearance choices; the picked one is filled, the others outlined. */
+@Composable
+private fun ThemeChoice(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    GDButton(
+        text = text,
+        onClick = onClick,
+        style = if (selected) GDButtonStyle.PRIMARY else GDButtonStyle.SECONDARY,
+        modifier = modifier,
+    )
 }
 
 /**
