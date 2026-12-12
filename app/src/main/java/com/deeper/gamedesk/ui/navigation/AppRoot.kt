@@ -3,10 +3,8 @@ package com.deeper.gamedesk.ui.navigation
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -94,41 +92,6 @@ fun AppRoot(auth: AuthState = AuthState(), mirrorNotice: Boolean = false) {
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
-                horizontalArrangement = Arrangement.Start,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = stringResource(R.string.nav_more),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        overflowTabs.forEach { tab ->
-                            DropdownMenuItem(
-                                text = { Text(text = stringResource(tab.label)) },
-                                leadingIcon = {
-                                    Icon(imageVector = tab.icon, contentDescription = null)
-                                },
-                                onClick = {
-                                    menuOpen = false
-                                    if (effectiveSelected in bottomTabs) lastBottom = effectiveSelected
-                                    selected = tab
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        },
         bottomBar = {
             NavigationBar(
                 containerColor = MaterialTheme.colorScheme.surface,
@@ -178,7 +141,7 @@ fun AppRoot(auth: AuthState = AuthState(), mirrorNotice: Boolean = false) {
                 )
             }
             Box(modifier = Modifier.fillMaxSize()) {
-            when (effectiveSelected) {
+                when (effectiveSelected) {
                 Tab.HOME -> HomeScreen(onOpenStations = { selected = Tab.STATIONS })
                 Tab.STATIONS -> StationsScreen()
                 Tab.SALES -> SalesScreen()
@@ -186,6 +149,37 @@ fun AppRoot(auth: AuthState = AuthState(), mirrorNotice: Boolean = false) {
                 Tab.SUPPLIERS -> SuppliersScreen()
                 Tab.REPORTS -> ReportsScreen()
                 Tab.SETTINGS -> SettingsScreen()
+                }
+                // The overflow menu sits on the header line, at the far end, so the
+                // header stays one block instead of gaining a row of its own.
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(horizontal = Spacing.sm, vertical = Spacing.xs),
+                ) {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = stringResource(R.string.nav_more),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        overflowTabs.forEach { tab ->
+                            DropdownMenuItem(
+                                text = { Text(text = stringResource(tab.label)) },
+                                leadingIcon = {
+                                    Icon(imageVector = tab.icon, contentDescription = null)
+                                },
+                                onClick = {
+                                    menuOpen = false
+                                    if (effectiveSelected in bottomTabs) lastBottom = effectiveSelected
+                                    selected = tab
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
