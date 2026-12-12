@@ -1,0 +1,47 @@
+name: Import owner device images
+
+# Temporary helper: the owner's four device photos were committed as base64 text
+# (assets_src/*.b64) because the web upload path mangles binary file names. This
+# decodes them into app/src/main/res/drawable with proper names, checks size and
+# format, and removes the text sources. Nothing here ships.
+
+on:
+  push:
+    branches: ["redesign/complete-ui"]
+    paths: ["assets_src/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Decode the images
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/res/drawable
+          cat assets_src/*.b64 | tr -d '\r' | while IFS=: read -r name data; do
+            [ -z "$name" ] && continue
+            printf '%s' "$data" | base64 -d > "app/src/main/res/drawable/gd_device_${name}.jpg"
+          done
+          for f in app/src/main/res/drawable/gd_device_ps5.jpg app/src/main/res/drawable/gd_device_ps4.jpg app/src/main/res/drawable/gd_device_pc.jpg app/src/main/res/drawable/gd_device_xbox.jpg; do
+            size=$(stat -c%s "$f")
+            kind=$(file -b --mime-type "$f")
+            echo "$f $size bytes $kind"
+            test "$kind" = "image/jpeg"
+            test "$size" -gt 5000
+            test "$size" -lt 204800
+          done
+
+      - name: Commit the images and drop the text sources
+        run: |
+          git config user.name "GameDesk bot"
+          git config user.email "bot@users.noreply.github.com"
+          git rm -r assets_src
+          git add app/src/main/res/drawable/gd_device_ps5.jpg app/src/main/res/drawable/gd_device_ps4.jpg app/src/main/res/drawable/gd_device_pc.jpg app/src/main/res/drawable/gd_device_xbox.jpg
+          git commit -m "Add the owner's device photos as bundled defaults"
+          git push origin HEAD:redesign/complete-ui
