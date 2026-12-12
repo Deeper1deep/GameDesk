@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared design-system components -->
+    <string name="ds_loading">جارٍ التحميل</string>
+    <!-- Appearance -->
+    <string name="settings_theme_mode">المظهر</string>
+    <string name="theme_mode_light">فاتح</string>
+    <string name="theme_mode_dark">داكن</string>
+    <string name="theme_mode_system">حسب النظام</string>
+    <string name="nav_more">المزيد</string>
+</resources>
+
