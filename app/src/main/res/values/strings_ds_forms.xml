@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shared forms: sheets, search -->
+    <string name="ds_close">إغلاق</string>
+    <string name="ds_clear_search">مسح البحث</string>
+</resources>
