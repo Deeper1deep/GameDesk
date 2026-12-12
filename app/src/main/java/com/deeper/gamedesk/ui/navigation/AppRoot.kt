@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import com.deeper.gamedesk.ui.theme.Spacing
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.data.auth.AppPermission
@@ -74,7 +75,14 @@ fun AppRoot(auth: AuthState = AuthState(), mirrorNotice: Boolean = false) {
                         selected = tab == effectiveSelected,
                         onClick = { selected = tab },
                         icon = { Icon(imageVector = tab.icon, contentDescription = null) },
-                        label = { Text(text = stringResource(tab.label)) },
+                        label = {
+                            Text(
+                                text = stringResource(tab.label),
+                                maxLines = 1,
+                                softWrap = false,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                            )
+                        },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                             selectedTextColor = MaterialTheme.colorScheme.primary,
