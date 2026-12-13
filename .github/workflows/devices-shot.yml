@@ -56,6 +56,8 @@ jobs:
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"INSERT INTO payments (sessionId,amountMinor,tipMinor,method,paidAtWall,idempotencyKey) VALUES ((SELECT max(id) FROM sessions),2250,0,'CASH',$END_MS,'seed-sale-1');\"" || echo "payment seed failed"
           echo "SEED CHECK:"
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"SELECT id,status,playChargeMinor,totalMinor FROM sessions; SELECT id,sessionId,amountMinor,method FROM payments;\"" || echo "seed dump failed"
+          # A few customers, so the Customers list has cards to show.
+          adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"INSERT INTO customers (name,phone,note,points,active,createdAtWall) VALUES ('أحمد سمير','01001234567','زبون دائم',120,1,1),('محمود عبد الله','01112223334',NULL,40,1,1),('سارة إبراهيم','01223334445','تفضل الجهاز رقم 2',15,1,1);\"" || echo "customer seed failed"
           # Seed a few stations so the Devices tab has cards to show.
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"INSERT INTO stations (number,name,type,hourlyRateMinor,status,archived,createdAtWall) VALUES (1,'PS5 - 1','PS5',3000,'AVAILABLE',0,1),(2,'PS5 - 2','PS5',3000,'AVAILABLE',0,1),(3,'PS4 - 1','PS4',2000,'AVAILABLE',0,1),(4,'PC - 1','PC',2500,'AVAILABLE',0,1),(5,'PC - 2','PC',2500,'AVAILABLE',0,1),(6,'Xbox - 1','XBOX',2000,'AVAILABLE',0,1);\"" || echo "seed failed"
           cat > tap_ui.py <<'PY'
