@@ -29,4 +29,6 @@
     <string name="stations_archive_title">أرشفة الجهاز؟</string>
     <string name="stations_archive_message">سيختفي «%1$s» من القوائم، وتبقى كل جلساته وفواتيره وتقاريره محفوظة.</string>
     <string name="stations_archive_confirm">أرشفة</string>
+    <string name="devices_state_running">شغال</string>
+    <string name="devices_state_stopped">متوقف</string>
 </resources>
