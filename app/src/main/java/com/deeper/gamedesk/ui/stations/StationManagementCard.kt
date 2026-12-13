@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.data.db.Station
-import com.deeper.gamedesk.data.db.StationStatus
 import com.deeper.gamedesk.ui.common.CardTone
 import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.GDButton
@@ -86,11 +86,12 @@ internal fun StationManagementCard(
     symbol: String,
     onEdit: () -> Unit,
     modifier: Modifier = Modifier,
+    onStartSession: (() -> Unit)? = null,
 ) {
     val tokens = GameDeskTokens.colors
     val scheme = MaterialTheme.colorScheme
-    val inMaintenance = station.status == StationStatus.MAINTENANCE
-    val hasSession = station.activeSessionId != null
+    val deviceStatus = station.deviceStatus()
+    val inMaintenance = deviceStatus == DeviceStatus.MAINTENANCE
 
     GDCard(
         modifier = modifier.fillMaxWidth(),
@@ -142,17 +143,24 @@ internal fun StationManagementCard(
         val billing = if (minimumText != null) "$roundingText • $minimumText" else roundingText
         Text(text = billing, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
 
+        if (onStartSession != null) {
+            GDButton(
+                text = stringResource(R.string.action_start),
+                onClick = onStartSession,
+                icon = Icons.Rounded.PlayArrow,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
-            Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                if (inMaintenance) {
-                    StatusPill(text = stringResource(R.string.state_maintenance), color = tokens.danger)
-                }
-                if (hasSession) {
-                    StatusPill(text = stringResource(R.string.stations_open_session), color = tokens.accentText)
+            Row(modifier = Modifier.weight(1f)) {
+                when (deviceStatus) {
+                    DeviceStatus.AVAILABLE -> StatusPill(text = stringResource(R.string.state_available), color = tokens.success)
+                    DeviceStatus.IN_SESSION -> StatusPill(text = stringResource(R.string.stations_open_session), color = tokens.accentText)
+                    DeviceStatus.MAINTENANCE -> StatusPill(text = stringResource(R.string.state_maintenance), color = tokens.danger)
                 }
             }
             GDButton(
