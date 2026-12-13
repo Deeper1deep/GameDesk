@@ -148,9 +148,9 @@ internal fun DeviceTypeImage(type: StationType, images: DeviceImages, modifier: 
     val loaded = custom
     val bundled = BuiltInDeviceImages[type]
     if (loaded != null) {
-        Image(bitmap = loaded, contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop)
+        Image(bitmap = loaded, contentDescription = null, modifier = modifier, contentScale = ContentScale.Fit)
     } else if (bundled != null) {
-        Image(painter = painterResource(bundled), contentDescription = null, modifier = modifier, contentScale = ContentScale.Crop)
+        Image(painter = painterResource(bundled), contentDescription = null, modifier = modifier, contentScale = ContentScale.Fit)
     } else {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Icon(
