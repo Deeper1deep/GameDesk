@@ -184,6 +184,14 @@ jobs:
           case "$MENU_OUT" in *tapped*) ;; *) adb shell input tap 175 545 ;; esac
           sleep 3
           adb exec-out screencap -p > suppliers-light.png
+          # Settings is the third row of the same overflow menu.
+          adb shell input tap 86 204
+          sleep 2
+          SET_OUT=$(python3 tap_ui.py any "الإعدادات")
+          echo "$SET_OUT"
+          case "$SET_OUT" in *tapped*) ;; *) adb shell input tap 175 726 ;; esac
+          sleep 3
+          adb exec-out screencap -p > settings-light.png
           adb shell input tap 678 1807
           sleep 2
           adb shell am force-stop com.deeper.gamedesk
@@ -210,6 +218,13 @@ jobs:
           case "$MENU_OUT" in *tapped*) ;; *) adb shell input tap 175 545 ;; esac
           sleep 3
           adb exec-out screencap -p > suppliers-dark.png
+          adb shell input tap 86 204
+          sleep 2
+          SET_OUT=$(python3 tap_ui.py any "الإعدادات")
+          echo "$SET_OUT"
+          case "$SET_OUT" in *tapped*) ;; *) adb shell input tap 175 726 ;; esac
+          sleep 3
+          adb exec-out screencap -p > settings-dark.png
           base64 -w0 home-dark.png > home-dark.png.b64
           base64 -w0 devices-light.png > devices-light.png.b64
           base64 -w0 devices-dark.png > devices-dark.png.b64
@@ -221,6 +236,8 @@ jobs:
           base64 -w0 customers-dark.png > customers-dark.png.b64
           base64 -w0 suppliers-light.png > suppliers-light.png.b64
           base64 -w0 suppliers-dark.png > suppliers-dark.png.b64
+          base64 -w0 settings-light.png > settings-light.png.b64
+          base64 -w0 settings-dark.png > settings-dark.png.b64
           ls -l home-*.png home-*.b64
           SH
           chmod +x capture.sh
