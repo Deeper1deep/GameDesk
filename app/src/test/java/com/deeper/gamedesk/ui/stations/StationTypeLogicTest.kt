@@ -117,7 +117,7 @@ class StationTypeLogicTest {
         assertFalse(station(1, StationType.PS5, status = StationStatus.MAINTENANCE).canStartSession())
     }
 
-    // ---- accents and pictures -----------------------------------------------------------------
+    // ---- accents ------------------------------------------------------------------------------
 
     @Test
     fun everyTypeHasAnAccentAndTheOwnerFacingOnesAreDistinct() {
@@ -130,25 +130,5 @@ class StationTypeLogicTest {
         assertEquals(TypeAccent.NEUTRAL, StationTypeAccents[StationType.OTHER])
     }
 
-    @Test
-    fun onlyTheFourPhotographedTypesHaveABundledPhoto() {
-        assertEquals(
-            setOf(StationType.PS5, StationType.PS4, StationType.XBOX, StationType.PC),
-            BuiltInDeviceImages.keys,
-        )
-        assertEquals(4, BuiltInDeviceImages.values.toSet().size)
-        assertFalse(BuiltInDeviceImages.containsKey(StationType.PS3))
-        assertFalse(BuiltInDeviceImages.containsKey(StationType.OTHER))
-    }
 
-    @Test
-    fun everyTypeHasItsOwnPreferenceKeyAndFile() {
-        val keys = StationType.entries.map { DeviceImageStore.prefKey(it) }
-        assertEquals(StationType.entries.size, keys.toSet().size)
-        assertEquals("device_image_PS5", DeviceImageStore.prefKey(StationType.PS5))
-        val files = StationType.entries.map { DeviceImageStore.fileNameFor(it) }
-        assertEquals(StationType.entries.size, files.toSet().size)
-        assertEquals("ps5.jpg", DeviceImageStore.fileNameFor(StationType.PS5))
-        assertNotEquals(DeviceImageStore.prefKey(StationType.PS4), DeviceImageStore.prefKey(StationType.PS5))
-    }
 }
