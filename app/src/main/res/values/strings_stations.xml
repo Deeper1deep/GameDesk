@@ -31,4 +31,5 @@
     <string name="stations_archive_confirm">أرشفة</string>
     <string name="devices_state_running">شغال</string>
     <string name="devices_state_stopped">متوقف</string>
+    <string name="devices_count">%1$d أجهزة</string>
 </resources>
