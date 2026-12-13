@@ -279,7 +279,12 @@ jobs:
         run: |
           git config user.name "GameDesk bot"
           git config user.email "bot@users.noreply.github.com"
-          git checkout -B screenshot-home
-          git add -f home-dark.png.b64 home-light.png.b64 home-menu.png.b64 devices-light.png.b64 devices-dark.png.b64 reports-light.png.b64 reports-dark.png.b64 customers-light.png.b64 customers-dark.png.b64
-          git commit -m "Add the home screen screenshots"
+          # A single-commit branch holding only the pictures: pushing this branch from the
+          # feature history would carry the workflow file with it, which the app token may
+          # not touch.
+          git checkout --orphan shot-publish
+          git rm -rf --cached . > /dev/null
+          git add -f home-dark.png.b64 home-light.png.b64 home-menu.png.b64 devices-light.png.b64 devices-dark.png.b64 reports-light.png.b64 reports-dark.png.b64 customers-light.png.b64 customers-dark.png.b64 suppliers-light.png.b64 suppliers-dark.png.b64 settings-light.png.b64 settings-dark.png.b64
+          git commit -m "Add the app screenshots"
+          git branch -M shot-publish screenshot-home
           git push -f origin screenshot-home
