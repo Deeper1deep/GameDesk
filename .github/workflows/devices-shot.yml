@@ -58,6 +58,10 @@ jobs:
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"SELECT id,status,playChargeMinor,totalMinor FROM sessions; SELECT id,sessionId,amountMinor,method FROM payments;\"" || echo "seed dump failed"
           # A few customers, so the Customers list has cards to show.
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"INSERT INTO customers (name,phone,note,points,active,createdAtWall) VALUES ('أحمد سمير','01001234567','زبون دائم',120,1,1),('محمود عبد الله','01112223334',NULL,40,1,1),('سارة إبراهيم','01223334445','تفضل الجهاز رقم 2',15,1,1);\"" || echo "customer seed failed"
+          # A few suppliers, so the Suppliers list has cards to show.
+          adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"INSERT INTO suppliers (name,phone,address,notes,isArchived,createdAt,updatedAt) VALUES ('شركة الألعاب الحديثة','0223456789','وسط البلد - القاهرة','توريد أجهزة PS5',0,1,1),('مؤسسة النور للتجارة','01098765432','المعادي','قطع غيار وملحقات',0,1,1),('توكيل إكس بوكس','01555667788',NULL,NULL,0,1,1);\"" || echo "supplier seed failed"
+          echo "SUPPLIER CHECK:"
+          adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"SELECT id,name,isArchived FROM suppliers;\"" || echo "supplier dump failed"
           # Seed a few stations so the Devices tab has cards to show.
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"INSERT INTO stations (number,name,type,hourlyRateMinor,status,archived,createdAtWall) VALUES (1,'PS5 - 1','PS5',3000,'AVAILABLE',0,1),(2,'PS5 - 2','PS5',3000,'AVAILABLE',0,1),(3,'PS4 - 1','PS4',2000,'AVAILABLE',0,1),(4,'PC - 1','PC',2500,'AVAILABLE',0,1),(5,'PC - 2','PC',2500,'AVAILABLE',0,1),(6,'Xbox - 1','XBOX',2000,'AVAILABLE',0,1);\"" || echo "seed failed"
           cat > tap_ui.py <<'PY'
@@ -170,6 +174,16 @@ jobs:
           adb shell input tap 175 364
           sleep 3
           adb exec-out screencap -p > customers-light.png
+          # Suppliers is the next row in the same overflow menu.
+          adb shell input tap 86 204
+          sleep 2
+          echo "MENU NODES:"
+          python3 tap_ui.py dump
+          MENU_OUT=$(python3 tap_ui.py any "الموردون,موردون")
+          echo "$MENU_OUT"
+          case "$MENU_OUT" in *tapped*) ;; *) adb shell input tap 175 545 ;; esac
+          sleep 3
+          adb exec-out screencap -p > suppliers-light.png
           adb shell input tap 678 1807
           sleep 2
           adb shell am force-stop com.deeper.gamedesk
@@ -189,6 +203,13 @@ jobs:
           adb shell input tap 175 364
           sleep 3
           adb exec-out screencap -p > customers-dark.png
+          adb shell input tap 86 204
+          sleep 2
+          MENU_OUT=$(python3 tap_ui.py any "الموردون,موردون")
+          echo "$MENU_OUT"
+          case "$MENU_OUT" in *tapped*) ;; *) adb shell input tap 175 545 ;; esac
+          sleep 3
+          adb exec-out screencap -p > suppliers-dark.png
           base64 -w0 home-dark.png > home-dark.png.b64
           base64 -w0 devices-light.png > devices-light.png.b64
           base64 -w0 devices-dark.png > devices-dark.png.b64
@@ -198,6 +219,8 @@ jobs:
           base64 -w0 reports-dark.png > reports-dark.png.b64
           base64 -w0 customers-light.png > customers-light.png.b64
           base64 -w0 customers-dark.png > customers-dark.png.b64
+          base64 -w0 suppliers-light.png > suppliers-light.png.b64
+          base64 -w0 suppliers-dark.png > suppliers-dark.png.b64
           ls -l home-*.png home-*.b64
           SH
           chmod +x capture.sh
