@@ -109,14 +109,18 @@ fun CustomersScreen(viewModel: CustomersViewModel = appViewModel { CustomersView
                     }
                 }
             }
-            GDButton(
-                text = stringResource(R.string.action_add_customer),
-                onClick = { editing = EditTarget.New },
-                icon = Icons.Rounded.Add,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm, bottom = Spacing.lg),
-            )
+            // The empty state already offers the same action, so the pinned button only shows
+            // once there is a list to sit under.
+            if (state.customers.isNotEmpty()) {
+                GDButton(
+                    text = stringResource(R.string.action_add_customer),
+                    onClick = { editing = EditTarget.New },
+                    icon = Icons.Rounded.Add,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm, bottom = Spacing.lg),
+                )
+            }
         }
         SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
     }
