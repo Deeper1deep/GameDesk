@@ -3,6 +3,7 @@ package com.deeper.gamedesk.ui.stations
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -57,15 +58,19 @@ internal fun StationTypesContent(
             AppScreenHeader(
                 title = stringResource(R.string.nav_stations),
                 subtitle = stringResource(R.string.stations_active_count, stations.size),
-                actions = {
-                    GDButton(
-                        text = stringResource(R.string.action_add_station),
-                        onClick = onAddStation,
-                        icon = Icons.Rounded.Add,
-                        compact = true,
-                    )
-                },
             )
+        }
+        // A full-width button under the header: the app's overflow menu owns the
+        // end of the header line, so nothing else is placed there.
+        if (groups.isNotEmpty()) {
+            item(key = "add", span = { GridItemSpan(maxLineSpan) }) {
+                GDButton(
+                    text = stringResource(R.string.action_add_station),
+                    onClick = onAddStation,
+                    icon = Icons.Rounded.Add,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
         if (groups.isEmpty()) {
             item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
