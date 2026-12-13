@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Devices tab, grouped by type -->
+    <string name="stations_type_count">%1$d جهاز</string>
+    <string name="stations_view_devices">عرض الأجهزة</string>
+    <string name="stations_change_photo">تغيير الصورة</string>
+    <string name="stations_reset_photo">استعادة الصورة الأصلية</string>
+    <string name="stations_photo_failed">تعذّر حفظ الصورة. جرّب صورة أخرى.</string>
+    <string name="stations_back">رجوع إلى الأنواع</string>
+    <string name="stations_type_empty_title">لا توجد أجهزة من هذا النوع</string>
+    <string name="stations_type_empty_message">أضف جهازًا من هذا النوع لتبدأ الجلسات عليه.</string>
+</resources>
