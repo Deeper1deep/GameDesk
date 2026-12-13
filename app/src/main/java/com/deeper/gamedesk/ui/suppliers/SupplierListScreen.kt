@@ -11,10 +11,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -33,6 +32,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.data.db.Supplier
+import com.deeper.gamedesk.ui.common.AppScreenHeader
+import com.deeper.gamedesk.ui.common.EmptyState
+import com.deeper.gamedesk.ui.common.GDButton
+import com.deeper.gamedesk.ui.common.GDButtonStyle
+import com.deeper.gamedesk.ui.common.SearchField
 import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.theme.Spacing
 
@@ -52,64 +56,75 @@ fun SupplierListScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = { viewModel.setQuery(it) },
-                label = { Text(stringResource(R.string.suppliers_search_hint)) },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.lg, vertical = Spacing.md),
-            )
-            TextButton(
-                onClick = { viewModel.toggleArchived() },
-                modifier = Modifier.padding(horizontal = Spacing.lg),
-            ) {
-                Text(
-                    text = stringResource(
-                        if (state.showArchived) {
-                            R.string.action_show_active_suppliers
-                        } else {
-                            R.string.action_show_archived_suppliers
-                        },
-                    ),
-                )
-            }
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(
                     start = Spacing.lg,
                     end = Spacing.lg,
-                    bottom = 96.dp,
+                    top = Spacing.lg,
+                    bottom = Spacing.md,
                 ),
-                verticalArrangement = Arrangement.spacedBy(Spacing.md),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
+                item(key = "header") {
+                    AppScreenHeader(
+                        title = stringResource(R.string.nav_suppliers),
+                        subtitle = stringResource(R.string.suppliers_count, state.rows.size),
+                    )
+                }
+                item(key = "search") {
+                    SearchField(
+                        query = state.query,
+                        onQueryChange = { viewModel.setQuery(it) },
+                        placeholder = stringResource(R.string.suppliers_search_hint),
+                    )
+                }
+                item(key = "archived") {
+                    GDButton(
+                        text = stringResource(
+                            if (state.showArchived) {
+                                R.string.action_show_active_suppliers
+                            } else {
+                                R.string.action_show_archived_suppliers
+                            },
+                        ),
+                        onClick = { viewModel.toggleArchived() },
+                        style = GDButtonStyle.OUTLINE,
+                        compact = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 if (state.rows.isEmpty()) {
-                    item {
-                        Text(
-                            text = stringResource(R.string.suppliers_empty),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge,
+                    item(key = "empty") {
+                        EmptyState(
+                            icon = Icons.Rounded.LocalShipping,
+                            title = stringResource(R.string.suppliers_empty_title),
+                            message = stringResource(R.string.suppliers_empty),
+                            actionLabel = stringResource(R.string.action_add_supplier),
+                            onAction = { adding = true },
+                        )
+                    }
+                } else {
+                    items(state.rows, key = { it.supplier.id }) { row ->
+                        SupplierCard(
+                            supplier = row.supplier,
+                            balanceMinor = row.balance,
+                            onClick = { onOpen(row.supplier) },
                         )
                     }
                 }
-                items(state.rows, key = { it.supplier.id }) { row ->
-                    SupplierCard(
-                        supplier = row.supplier,
-                        balanceMinor = row.balance,
-                        onClick = { onOpen(row.supplier) },
-                    )
-                }
+            }
+            if (state.rows.isNotEmpty()) {
+                GDButton(
+                    text = stringResource(R.string.action_add_supplier),
+                    onClick = { adding = true },
+                    icon = Icons.Rounded.Add,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm, bottom = Spacing.lg),
+                )
             }
         }
-        ExtendedFloatingActionButton(
-            onClick = { adding = true },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(Spacing.lg),
-            icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-            text = { Text(stringResource(R.string.action_add_supplier)) },
-        )
         SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
     }
 
