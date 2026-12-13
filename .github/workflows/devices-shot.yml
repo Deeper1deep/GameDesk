@@ -52,8 +52,8 @@ jobs:
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"INSERT INTO stations (number,name,type,hourlyRateMinor,status,archived,createdAtWall) VALUES (1,'PS5 - 1','PS5',3000,'AVAILABLE',0,1),(2,'PS5 - 2','PS5',3000,'AVAILABLE',0,1),(3,'PS4 - 1','PS4',2000,'AVAILABLE',0,1),(4,'PC - 1','PC',2500,'AVAILABLE',0,1),(5,'PC - 2','PC',2500,'AVAILABLE',0,1),(6,'Xbox - 1','XBOX',2000,'AVAILABLE',0,1);\"" || echo "seed failed"
           # One device with a running session, so the row's countdown shows in the render.
           NOW_MS=$(( $(date +%s) * 1000 ))
-          START_MS=$(( NOW_MS - 1500000 ))
-          adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"INSERT INTO sessions (stationId,status,hourlyRateMinor,roundingPolicy,minimumChargeMinor,plannedMillis,autoStop,discountMinor,startedAtWall,accumulatedMillis,runningSinceWall,runningSinceElapsed,runningSinceBootId) VALUES (1,'RUNNING',3000,'PER_MINUTE_NEAREST',0,3600000,0,0,$START_MS,0,$START_MS,0,1);\"" || echo "session seed failed"
+          START_MS=$(( NOW_MS - 900000 ))
+          adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"INSERT INTO sessions (stationId,status,hourlyRateMinor,roundingPolicy,minimumChargeMinor,plannedMillis,autoStop,discountMinor,startedAtWall,accumulatedMillis,runningSinceWall,runningSinceElapsed,runningSinceBootId) VALUES (1,'RUNNING',3000,'PER_MINUTE_NEAREST',0,NULL,0,0,$START_MS,0,$START_MS,0,1);\"" || echo "session seed failed"
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"UPDATE stations SET activeSessionId=(SELECT max(id) FROM sessions) WHERE id=(SELECT min(id) FROM stations);\"" || echo "session link failed"
           echo "SEED CHECK:"
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"SELECT id,number,activeSessionId FROM stations;\"" || echo "stations dump failed"
@@ -77,6 +77,8 @@ jobs:
           sleep 3
           adb shell am start -W -n com.deeper.gamedesk/.MainActivity
           sleep 20
+          echo "POST LAUNCH:"
+          adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"SELECT id,activeSessionId FROM stations; SELECT id,stationId,status FROM sessions;\"" || echo "post launch dump failed"
           adb exec-out screencap -p > home-light.png
           # Open the top-bar overflow menu (three dots, top-right) and capture it.
           adb shell input tap 86 204
