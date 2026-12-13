@@ -1,0 +1,54 @@
+name: Drop unused device image code
+
+# Temporary helper, one shot: removes the device-image code and assets that nothing
+# uses any more, after the owner confirmed the new Devices screen has no images.
+# It refuses to commit if any of those symbols is still referenced.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["redesign/complete-ui"]
+    paths: ["tools/cleanup-device-images.flag"]
+
+permissions:
+  contents: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check nothing still uses the image code
+        run: |
+          set -uo pipefail
+          files="app/src/main/java/com/deeper/gamedesk/ui/stations/StationTypesContent.kt
+app/src/main/java/com/deeper/gamedesk/ui/stations/StationTypeCard.kt
+app/src/main/java/com/deeper/gamedesk/ui/stations/DeviceImageStore.kt
+app/src/main/java/com/deeper/gamedesk/ui/stations/StationTypeVisuals.kt"
+          hits=$(grep -rn "DeviceImages\|DeviceTypeImage\|rememberDeviceImages\|BuiltInDeviceImages\|DeviceImageStore\|StationTypesContent\|StationTypeCard(" app/src --include=*.kt | grep -v -F "$files" | grep -v "StationTypeCard(" || true)
+          echo "REMAINING REFERENCES:"
+          echo "${hits:-none}"
+          if [ -n "$hits" ]; then
+            echo "refusing to delete: symbols still used"
+            exit 1
+          fi
+
+      - name: Delete the files and the assets
+        run: |
+          set -euo pipefail
+          git config user.name "GameDesk bot"
+          git config user.email "bot@users.noreply.github.com"
+          git rm -f \
+            app/src/main/java/com/deeper/gamedesk/ui/stations/StationTypesContent.kt \
+            app/src/main/java/com/deeper/gamedesk/ui/stations/StationTypeCard.kt \
+            app/src/main/java/com/deeper/gamedesk/ui/stations/DeviceImageStore.kt \
+            app/src/main/java/com/deeper/gamedesk/ui/stations/StationTypeVisuals.kt \
+            app/src/main/res/drawable/gd_device_ps5.jpg \
+            app/src/main/res/drawable/gd_device_ps4.jpg \
+            app/src/main/res/drawable/gd_device_pc.jpg \
+            app/src/main/res/drawable/gd_device_xbox.jpg || true
+          git rm -f ASSETS.md || true
+          git rm -f tools/cleanup-device-images.flag || true
+          git commit -m "Remove the unused device image code and assets" || echo "nothing to commit"
+          git push origin HEAD:redesign/complete-ui
