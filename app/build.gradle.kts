@@ -147,21 +147,24 @@ dependencies {
 // this way although the code was fine). Gradle resolves the same jar through its cache with
 // retries, and Robolectric then runs in offline mode against the resolved copy. The version
 // must match the SDK that robolectric 4.14.1 selects for targetSdk 35.
-val robolectricAndroidAll: Configuration by configurations.creating {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-}
-
-dependencies {
-    // SDK 35 (the default, from targetSdk) and SDK 33 (SupplierScreensTest pins @Config(sdk = [33])).
-    robolectricAndroidAll("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
-    robolectricAndroidAll("org.robolectric:android-all-instrumented:13-robolectric-9030017-i7")
+// One configuration per SDK: two versions of the same module in a single configuration would be
+// conflict-resolved down to one jar. SDK 35 is the default (from targetSdk); SupplierScreensTest
+// pins @Config(sdk = [33]).
+val robolectricSdkJars = listOf(
+    "org.robolectric:android-all-instrumented:15-robolectric-12650502-i7",
+    "org.robolectric:android-all-instrumented:13-robolectric-9030017-i7",
+).mapIndexed { index, coordinate ->
+    configurations.create("robolectricAndroidAll$index") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        dependencies.add(coordinate.let { project.dependencies.create(it) })
+    }
 }
 
 val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
 
 val prepareRobolectricJars by tasks.registering(Copy::class) {
-    from(robolectricAndroidAll)
+    robolectricSdkJars.forEach { from(it) }
     into(robolectricDepsDir)
 }
 
