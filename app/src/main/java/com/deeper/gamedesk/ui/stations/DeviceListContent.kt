@@ -117,7 +117,7 @@ internal fun DeviceListContent(
             item(key = "header") {
                 AppScreenHeader(
                     title = stringResource(R.string.nav_stations),
-                    subtitle = stringResource(R.string.stations_active_count, active.size),
+                    subtitle = stringResource(R.string.devices_count, active.size),
                 )
             }
             item(key = "filters") {
