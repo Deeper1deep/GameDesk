@@ -53,7 +53,7 @@ jobs:
           # One device with a running session, so the row's countdown shows in the render.
           NOW_MS=$(( $(date +%s) * 1000 ))
           START_MS=$(( NOW_MS - 1500000 ))
-          adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"INSERT INTO sessions (stationId,status,hourlyRateMinor,roundingPolicy,minimumChargeMinor,plannedMillis,autoStop,startedAtWall,accumulatedMillis,runningSinceWall,runningSinceElapsed,runningSinceBootId) VALUES (1,'RUNNING',3000,'PER_MINUTE_NEAREST',0,3600000,0,$START_MS,0,$START_MS,0,1);\"" || echo "session seed failed"
+          adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"INSERT INTO sessions (stationId,status,hourlyRateMinor,roundingPolicy,minimumChargeMinor,plannedMillis,autoStop,discountMinor,startedAtWall,accumulatedMillis,runningSinceWall,runningSinceElapsed,runningSinceBootId) VALUES (1,'RUNNING',3000,'PER_MINUTE_NEAREST',0,3600000,0,0,$START_MS,0,$START_MS,0,1);\"" || echo "session seed failed"
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"UPDATE stations SET activeSessionId=(SELECT max(id) FROM sessions) WHERE id=(SELECT min(id) FROM stations);\"" || echo "session link failed"
           echo "SEED CHECK:"
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"SELECT id,number,activeSessionId FROM stations;\"" || echo "stations dump failed"
