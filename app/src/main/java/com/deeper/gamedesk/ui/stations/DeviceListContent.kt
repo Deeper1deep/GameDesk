@@ -1,14 +1,11 @@
 package com.deeper.gamedesk.ui.stations
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -27,9 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.data.db.Station
@@ -71,7 +66,6 @@ private fun DeviceFilter.matches(card: StationCard): Boolean = when (this) {
 @Composable
 internal fun DeviceListContent(
     cards: List<StationCard>,
-    images: DeviceImages,
     symbol: String,
     settled: Boolean,
     onOpen: (Station) -> Unit,
@@ -156,7 +150,6 @@ internal fun DeviceListContent(
                 items(shown, key = { it.station.id }) { card ->
                     DeviceListRow(
                         card = card,
-                        images = images,
                         symbol = symbol,
                         onClick = { onOpen(card.station) },
                     )
@@ -174,11 +167,10 @@ internal fun DeviceListContent(
     }
 }
 
-/** One device: picture, name, hourly price, the state pill and the live time of an open session. */
+/** One device: name, hourly price, the live time of an open session, and its state pill. */
 @Composable
 private fun DeviceListRow(
     card: StationCard,
-    images: DeviceImages,
     symbol: String,
     onClick: () -> Unit,
 ) {
@@ -215,15 +207,6 @@ private fun DeviceListRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(width = 96.dp, height = 72.dp)
-                    .clip(MaterialTheme.shapes.small)
-                    .background(scheme.scrim),
-                contentAlignment = Alignment.Center,
-            ) {
-                DeviceTypeImage(type = card.station.type, images = images, modifier = Modifier.fillMaxSize())
-            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
