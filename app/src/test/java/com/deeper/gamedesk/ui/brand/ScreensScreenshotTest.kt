@@ -1,0 +1,133 @@
+package com.deeper.gamedesk.ui.brand
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.test.core.app.ApplicationProvider
+import com.deeper.gamedesk.GameDeskApp
+import com.deeper.gamedesk.data.AppContainer
+import com.deeper.gamedesk.data.db.Customer
+import com.deeper.gamedesk.data.db.Product
+import com.deeper.gamedesk.data.db.Station
+import com.deeper.gamedesk.data.db.StationStatus
+import com.deeper.gamedesk.data.db.StationType
+import com.deeper.gamedesk.ui.customers.CustomersScreen
+import com.deeper.gamedesk.ui.home.HomeScreen
+import com.deeper.gamedesk.ui.reports.ReportsScreen
+import com.deeper.gamedesk.ui.sales.SalesScreen
+import com.deeper.gamedesk.ui.settings.SettingsScreen
+import com.deeper.gamedesk.ui.stations.StationsScreen
+import com.deeper.gamedesk.ui.theme.GameDeskTheme
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/**
+ * Renders the real screens (dashboard, devices, sales, customers, reports, settings) against a
+ * seeded local database, in dark and light, RTL, and writes PNGs to app/build/screenshots. The
+ * data is a fixture of this test only; nothing here is shown to users. Each test asserts that
+ * the screen drew real content (a seeded name for data screens) so a blank render fails.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w411dp-h1100dp-xhdpi")
+class ScreensScreenshotTest {
+
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val container: AppContainer
+        get() = ApplicationProvider.getApplicationContext<GameDeskApp>().container
+
+    @Before
+    fun seed() = runBlocking {
+        val now = System.currentTimeMillis()
+        val db = container.database
+        val ids = listOf(
+            Triple(1, "بلايستيشن 1", StationType.PS5) to 4_000L,
+            Triple(2, "بلايستيشن 2", StationType.PS4) to 2_500L,
+            Triple(3, "كمبيوتر 1", StationType.PC) to 2_000L,
+            Triple(4, "إكس بوكس 1", StationType.XBOX) to 3_000L,
+            Triple(5, "بلايستيشن 3", StationType.PS5) to 4_000L,
+        ).map { (t, rate) ->
+            db.stationDao().insert(
+                Station(
+                    number = t.first,
+                    name = t.second,
+                    type = t.third,
+                    hourlyRateMinor = rate,
+                    status = if (t.first == 5) StationStatus.MAINTENANCE else StationStatus.AVAILABLE,
+                    createdAtWall = now,
+                ),
+            )
+        }
+        db.customerDao().insert(Customer(name = "أحمد علي", phone = "01000000001", points = 120, createdAtWall = now))
+        db.customerDao().insert(Customer(name = "منى حسن", phone = "01000000002", points = 15, createdAtWall = now))
+        listOf(
+            Product(name = "مياه معدنية", category = "مشروبات", priceMinor = 1_000, stockQty = 40, lowStockThreshold = 5),
+            Product(name = "شيبسي", category = "سناكس", priceMinor = 1_500, stockQty = 3, lowStockThreshold = 5),
+            Product(name = "قهوة", category = "مشروبات", priceMinor = 2_500, stockQty = 0, trackStock = false),
+        ).forEach { db.productDao().insert(it) }
+        // Two live sessions so the dashboard and devices show running cards.
+        container.sessions.start(ids[0], "أحمد علي", plannedMillis = 2 * 3_600_000L)
+        container.sessions.start(ids[2], null)
+    }
+
+    @Test fun homeDark() = shot("home-dark", true, "بلايستيشن 1") { HomeScreen() }
+    @Test fun homeLight() = shot("home-light", false, "بلايستيشن 1") { HomeScreen() }
+    @Test fun devicesDark() = shot("devices-dark", true, "كمبيوتر 1") { StationsScreen() }
+    @Test fun devicesLight() = shot("devices-light", false, "كمبيوتر 1") { StationsScreen() }
+    @Test fun salesDark() = shot("sales-dark", true, null) { SalesScreen() }
+    @Test fun salesLight() = shot("sales-light", false, null) { SalesScreen() }
+    @Test fun customersDark() = shot("customers-dark", true, "أحمد علي") { CustomersScreen() }
+    @Test fun reportsDark() = shot("reports-dark", true, null) { ReportsScreen() }
+    @Test fun reportsLight() = shot("reports-light", false, null) { ReportsScreen() }
+    @Test fun settingsDark() = shot("settings-dark", true, null) { SettingsScreen() }
+    @Test fun settingsLight() = shot("settings-light", false, null) { SettingsScreen() }
+
+    private fun shot(name: String, dark: Boolean, waitFor: String?, screen: @Composable () -> Unit) {
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                GameDeskTheme(darkTheme = dark) {
+                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { screen() }
+                }
+            }
+        }
+        if (waitFor != null) {
+            compose.waitUntil(timeoutMillis = 15_000) {
+                compose.onAllNodesWithText(waitFor).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+        // Let data-driven content (flows, the dashboard's settle delay) finish arriving.
+        Thread.sleep(1_500)
+        compose.waitForIdle()
+
+        val view = compose.activity.window.decorView
+        val bitmap = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bitmap))
+        val colours = HashSet<Int>()
+        for (x in 0 until bitmap.width step 9) for (y in 0 until bitmap.height step 9) colours.add(bitmap.getPixel(x, y))
+        assertTrue("$name looks blank (${colours.size} colours)", colours.size > 8)
+
+        val dir = File("build/screenshots").apply { mkdirs() }
+        File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}
