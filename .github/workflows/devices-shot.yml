@@ -58,6 +58,12 @@ jobs:
           echo "SEED CHECK:"
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"SELECT id,number,activeSessionId FROM stations;\"" || echo "stations dump failed"
           adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"SELECT id,stationId,status,plannedMillis,runningSinceWall,accumulatedMillis FROM sessions;\"" || echo "sessions dump failed"
+          # Force the write out of the write-ahead log, and drop a stale log from the first launch,
+          # so the app's own connection opens the seeded rows instead of an older snapshot.
+          adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"PRAGMA wal_checkpoint(TRUNCATE);\"" || echo "checkpoint failed"
+          adb shell "run-as com.deeper.gamedesk rm -f databases/gamedesk.db-wal databases/gamedesk.db-shm" || echo "wal cleanup failed"
+          echo "AFTER CHECKPOINT:"
+          adb shell "run-as com.deeper.gamedesk sqlite3 databases/gamedesk.db \"SELECT id,activeSessionId FROM stations; SELECT id,status FROM sessions;\"" || echo "post dump failed"
           cat > gamedesk_theme.xml <<'XML'
           <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
           <map>
