@@ -76,6 +76,20 @@ jobs:
               print("no ui dump")
               sys.exit(0)
           nodes = list(root.iter("node"))
+          if mode == "dump":
+              for node in nodes:
+                  if node.get("clickable") == "true":
+                      print("CLICKABLE", repr(node.get("text")), repr(node.get("content-desc")), node.get("bounds"))
+              sys.exit(0)
+          if mode == "any":
+              for want in sys.argv[2].split(","):
+                  for node in nodes:
+                      text = (node.get("text") or "") + "|" + (node.get("content-desc") or "")
+                      if want and want in text and node.get("clickable") == "true":
+                          if tap(node):
+                              sys.exit(0)
+              print("no candidate tapped")
+              sys.exit(0)
           if mode == "last-clickable":
               for node in reversed(nodes):
                   if node.get("clickable") == "true" and (node.get("text") or node.get("content-desc")):
@@ -124,13 +138,15 @@ jobs:
           # Start one session through the app itself, so the row has a real countdown.
           python3 tap_ui.py contains "جهاز رقم 1"
           sleep 3
-          adb exec-out screencap -p > type-list.png
+          adb shell screencap -p /sdcard/type-list.png && adb pull /sdcard/type-list.png type-list.png
           python3 tap_ui.py exact "بدء اللعب"
           sleep 3
-          adb exec-out screencap -p > start-dialog.png
-          python3 tap_ui.py last-clickable
+          adb shell screencap -p /sdcard/start-dialog.png && adb pull /sdcard/start-dialog.png start-dialog.png
+          echo "DIALOG NODES:"
+          python3 tap_ui.py dump
+          python3 tap_ui.py any "تأكيد,ابدأ,بدء,حفظ,موافق,بدء اللعب"
           sleep 3
-          adb exec-out screencap -p > after-start.png
+          adb shell screencap -p /sdcard/after-start.png && adb pull /sdcard/after-start.png after-start.png
           adb shell input keyevent 4
           sleep 2
           adb exec-out screencap -p > devices-light.png
