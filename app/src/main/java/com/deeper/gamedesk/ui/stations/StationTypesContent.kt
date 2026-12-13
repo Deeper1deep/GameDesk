@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -17,6 +18,7 @@ import com.deeper.gamedesk.R
 import com.deeper.gamedesk.data.db.Station
 import com.deeper.gamedesk.data.db.StationType
 import com.deeper.gamedesk.ui.common.AppScreenHeader
+import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.EmptyState
 import com.deeper.gamedesk.ui.common.LoadingState
 import com.deeper.gamedesk.ui.theme.Spacing
@@ -55,6 +57,14 @@ internal fun StationTypesContent(
             AppScreenHeader(
                 title = stringResource(R.string.nav_stations),
                 subtitle = stringResource(R.string.stations_active_count, stations.size),
+                actions = {
+                    GDButton(
+                        text = stringResource(R.string.action_add_station),
+                        onClick = onAddStation,
+                        icon = Icons.Rounded.Add,
+                        compact = true,
+                    )
+                },
             )
         }
         if (groups.isEmpty()) {
