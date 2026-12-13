@@ -134,13 +134,14 @@ internal fun DeviceTypeImage(type: StationType, images: DeviceImages, modifier: 
     val context = LocalContext.current
     val version = images.customVersion(type)
     val custom by produceState<ImageBitmap?>(initialValue = null, type, version) {
-        value = if (version == null) {
+        val stored = if (version == null) {
             null
         } else {
             images.customFile(type)?.let { file ->
                 ShopLogoDecoder.decode(context.contentResolver, Uri.fromFile(file).toString(), 1024)?.asImageBitmap()
             }
         }
+        value = stored
     }
     val loaded = custom
     val bundled = BuiltInDeviceImages[type]
