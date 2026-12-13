@@ -47,6 +47,7 @@ import com.deeper.gamedesk.ui.common.StatTile
 import com.deeper.gamedesk.ui.common.StatusPill
 import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.common.label
+import com.deeper.gamedesk.ui.common.AppScreenHeader
 import com.deeper.gamedesk.ui.receipt.ReceiptActionsCard
 import com.deeper.gamedesk.ui.receipt.rememberReceiptCsvHeaders
 import com.deeper.gamedesk.ui.receipt.rememberReceiptLabels
@@ -111,6 +112,12 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                     )
                 }
             } else {
+                item {
+                    AppScreenHeader(
+                        title = stringResource(R.string.nav_reports),
+                        subtitle = rangeLabel(selection),
+                    )
+                }
                 item {
                     PeriodSelector(
                         selection = selection,
