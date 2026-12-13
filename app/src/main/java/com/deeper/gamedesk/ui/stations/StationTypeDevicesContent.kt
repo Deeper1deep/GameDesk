@@ -2,12 +2,16 @@ package com.deeper.gamedesk.ui.stations
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Icon
@@ -31,6 +35,8 @@ import com.deeper.gamedesk.ui.common.ChipOption
 import com.deeper.gamedesk.ui.common.ChoiceRow
 import com.deeper.gamedesk.ui.common.EmptyState
 import com.deeper.gamedesk.ui.common.FilterChips
+import com.deeper.gamedesk.ui.common.GDButton
+import com.deeper.gamedesk.ui.common.GDButtonStyle
 import com.deeper.gamedesk.ui.common.LoadingState
 import com.deeper.gamedesk.ui.common.SearchField
 import com.deeper.gamedesk.ui.common.label
@@ -53,10 +59,13 @@ internal fun StationTypeDevicesContent(
     stations: List<Station>,
     symbol: String,
     settled: Boolean,
+    images: DeviceImages,
     onBack: () -> Unit,
     onEdit: (Station) -> Unit,
     onStart: (Station) -> Unit,
     onAddStation: () -> Unit,
+    onChangePhoto: () -> Unit,
+    onResetPhoto: () -> Unit,
 ) {
     var query by rememberSaveable(type) { mutableStateOf("") }
     var statusFilter by rememberSaveable(type) { mutableStateOf(StationStatusFilter.ALL) }
@@ -90,6 +99,31 @@ internal fun StationTypeDevicesContent(
                     }
                 },
             )
+        }
+        item(key = "photo") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+            ) {
+                GDButton(
+                    text = stringResource(R.string.stations_change_photo),
+                    onClick = onChangePhoto,
+                    style = GDButtonStyle.OUTLINE,
+                    icon = Icons.Rounded.PhotoCamera,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                )
+                if (images.customVersion(type) != null) {
+                    GDButton(
+                        text = stringResource(R.string.stations_reset_photo),
+                        onClick = onResetPhoto,
+                        style = GDButtonStyle.OUTLINE,
+                        icon = Icons.Rounded.Delete,
+                        compact = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
         }
         if (ofType.isEmpty()) {
             item(key = "empty") {
