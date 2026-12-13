@@ -162,6 +162,12 @@ jobs:
           adb shell input tap 128 1771
           sleep 3
           adb exec-out screencap -p > reports-light.png
+          # Customers lives behind the overflow menu.
+          adb shell input tap 86 204
+          sleep 2
+          adb shell input tap 175 364
+          sleep 3
+          adb exec-out screencap -p > customers-light.png
           adb shell input tap 678 1807
           sleep 2
           adb shell am force-stop com.deeper.gamedesk
@@ -176,6 +182,11 @@ jobs:
           adb shell input tap 128 1771
           sleep 3
           adb exec-out screencap -p > reports-dark.png
+          adb shell input tap 86 204
+          sleep 2
+          adb shell input tap 175 364
+          sleep 3
+          adb exec-out screencap -p > customers-dark.png
           base64 -w0 home-dark.png > home-dark.png.b64
           base64 -w0 devices-light.png > devices-light.png.b64
           base64 -w0 devices-dark.png > devices-dark.png.b64
@@ -183,6 +194,8 @@ jobs:
           base64 -w0 home-menu.png > home-menu.png.b64
           base64 -w0 reports-light.png > reports-light.png.b64
           base64 -w0 reports-dark.png > reports-dark.png.b64
+          base64 -w0 customers-light.png > customers-light.png.b64
+          base64 -w0 customers-dark.png > customers-dark.png.b64
           ls -l home-*.png home-*.b64
           SH
           chmod +x capture.sh
@@ -208,6 +221,8 @@ jobs:
             devices-dark.png
             reports-light.png
             reports-dark.png
+            customers-light.png
+            customers-dark.png
             home-dark.png.b64
             home-light.png.b64
             home-menu.png.b64
@@ -215,12 +230,14 @@ jobs:
             devices-dark.png.b64
             reports-light.png.b64
             reports-dark.png.b64
+            customers-light.png.b64
+            customers-dark.png.b64
 
       - name: Publish the pictures on a side branch
         run: |
           git config user.name "GameDesk bot"
           git config user.email "bot@users.noreply.github.com"
           git checkout -B screenshot-home
-          git add -f home-dark.png.b64 home-light.png.b64 home-menu.png.b64 devices-light.png.b64 devices-dark.png.b64 reports-light.png.b64 reports-dark.png.b64
+          git add -f home-dark.png.b64 home-light.png.b64 home-menu.png.b64 devices-light.png.b64 devices-dark.png.b64 reports-light.png.b64 reports-dark.png.b64 customers-light.png.b64 customers-dark.png.b64
           git commit -m "Add the home screen screenshots"
           git push -f origin screenshot-home
