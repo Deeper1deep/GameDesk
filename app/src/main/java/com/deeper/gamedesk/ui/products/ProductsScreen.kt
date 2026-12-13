@@ -137,7 +137,17 @@ private fun ProductRow(
     val low = product.trackStock && product.stockQty <= product.lowStockThreshold
 
     GDCard(modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        val stockText = if (product.trackStock) {
+            stringResource(R.string.label_stock_qty, product.stockQty)
+        } else {
+            stringResource(R.string.label_stock_untracked)
+        }
+        // One compact row: name and "category • stock" on the start side, price and any warning
+        // pill on the end side, so a product no longer takes four stacked lines.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+        ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = product.name,
@@ -149,33 +159,27 @@ private fun ProductRow(
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
-                if (product.category.isNotBlank()) {
-                    Text(
-                        text = product.category,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
                 Text(
-                    text = Formatting.moneyWithSymbol(Money(product.priceMinor), symbol),
-                    style = MaterialTheme.typography.bodyLarge,
+                    text = listOf(product.category, stockText).filter { it.isNotBlank() }.joinToString(" • "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (!product.active) {
-                StatusPill(stringResource(R.string.label_product_inactive), tokens.danger)
-            } else if (low) {
-                StatusPill(stringResource(R.string.label_low_stock), tokens.warning)
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
+            ) {
+                Text(
+                    text = Formatting.moneyWithSymbol(Money(product.priceMinor), symbol),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                if (!product.active) {
+                    StatusPill(stringResource(R.string.label_product_inactive), tokens.danger)
+                } else if (low) {
+                    StatusPill(stringResource(R.string.label_low_stock), tokens.warning)
+                }
             }
         }
-        Text(
-            text = if (product.trackStock) {
-                stringResource(R.string.label_stock_qty, product.stockQty)
-            } else {
-                stringResource(R.string.label_stock_untracked)
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         if (canManage) Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             TextButton(onClick = onEdit) { Text(stringResource(R.string.action_edit)) }
             if (product.trackStock) {

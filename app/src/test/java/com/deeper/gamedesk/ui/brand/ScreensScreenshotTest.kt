@@ -13,6 +13,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.deeper.gamedesk.data.db.Supplier
+import com.deeper.gamedesk.data.db.SupplierPurchase
+import com.deeper.gamedesk.ui.suppliers.SuppliersScreen
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
 import com.deeper.gamedesk.GameDeskApp
@@ -86,6 +91,12 @@ class ScreensScreenshotTest {
             Product(name = "شيبسي", category = "سناكس", priceMinor = 1_500, stockQty = 3, lowStockThreshold = 5),
             Product(name = "قهوة", category = "مشروبات", priceMinor = 2_500, stockQty = 0, trackStock = false),
         ).forEach { db.productDao().insert(it) }
+        val supplierId = db.supplierDao().insert(
+            Supplier(name = "مورد المشروبات", phone = "01000000009", createdAt = now, updatedAt = now),
+        )
+        db.supplierPurchaseDao().insert(
+            SupplierPurchase(supplierId = supplierId, totalAmount = 250_000, paidAmount = 100_000, purchaseDate = now, createdAt = now),
+        )
         // Two live sessions so the dashboard and devices show running cards.
         container.sessions.start(ids[0], "أحمد علي", plannedMillis = 2 * 3_600_000L)
         container.sessions.start(ids[2], null)
@@ -97,13 +108,17 @@ class ScreensScreenshotTest {
     @Test fun devicesLight() = shot("devices-light", false, null) { StationsScreen() }
     @Test fun salesDark() = shot("sales-dark", true, null) { SalesScreen() }
     @Test fun salesLight() = shot("sales-light", false, null) { SalesScreen() }
+    @Test fun posDark() = shot("pos-dark", true, null, tab = "بيع مباشر") { SalesScreen() }
+    @Test fun posLight() = shot("pos-light", false, null, tab = "بيع مباشر") { SalesScreen() }
+    @Test fun suppliersDark() = shot("suppliers-dark", true, "مورد المشروبات") { SuppliersScreen() }
+    @Test fun suppliersLight() = shot("suppliers-light", false, "مورد المشروبات") { SuppliersScreen() }
     @Test fun customersDark() = shot("customers-dark", true, "أحمد علي") { CustomersScreen() }
     @Test fun reportsDark() = shot("reports-dark", true, null, "جارٍ تحميل") { ReportsScreen() }
     @Test fun reportsLight() = shot("reports-light", false, null, "جارٍ تحميل") { ReportsScreen() }
     @Test fun settingsDark() = shot("settings-dark", true, null) { SettingsScreen() }
     @Test fun settingsLight() = shot("settings-light", false, null) { SettingsScreen() }
 
-    private fun shot(name: String, dark: Boolean, waitFor: String?, waitGone: String? = null, screen: @Composable () -> Unit) {
+    private fun shot(name: String, dark: Boolean, waitFor: String?, waitGone: String? = null, tab: String? = null, screen: @Composable () -> Unit) {
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 GameDeskTheme(darkTheme = dark) {
@@ -115,6 +130,10 @@ class ScreensScreenshotTest {
             compose.waitUntil(timeoutMillis = 15_000) {
                 compose.onAllNodesWithText(waitFor).fetchSemanticsNodes().isNotEmpty()
             }
+        }
+        if (tab != null) {
+            compose.onNodeWithText(tab).performClick()
+            compose.waitForIdle()
         }
         if (waitGone != null) {
             compose.waitUntil(timeoutMillis = 20_000) {
