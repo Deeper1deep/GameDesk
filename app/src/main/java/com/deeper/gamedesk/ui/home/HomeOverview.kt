@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.ui.common.CardTone
 import com.deeper.gamedesk.ui.common.GDCard
+import com.deeper.gamedesk.ui.common.GameDeskMark
 import com.deeper.gamedesk.ui.common.ShopLogoImage
 import com.deeper.gamedesk.ui.theme.GDText
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
@@ -48,10 +49,15 @@ internal fun HomeHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md),
     ) {
-        ShopLogoImage(
-            uriString = logoUri,
-            modifier = Modifier.size(Sizes.logo).clip(MaterialTheme.shapes.medium),
-        )
+        if (logoUri != null) {
+            ShopLogoImage(
+                uriString = logoUri,
+                modifier = Modifier.size(Sizes.logo).clip(MaterialTheme.shapes.medium),
+            )
+        } else {
+            // No shop logo chosen yet: show the GameDesk mark so the header is never bare.
+            GameDeskMark(size = Sizes.logo)
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = shopName,
