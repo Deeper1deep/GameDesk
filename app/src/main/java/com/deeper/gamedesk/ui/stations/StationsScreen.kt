@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -65,7 +64,6 @@ fun StationsScreen(
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val images = rememberDeviceImages()
 
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     // A failed save is explained inside the open form, where the person is looking; a message
@@ -73,7 +71,6 @@ fun StationsScreen(
     var saveError by remember { mutableStateOf<String?>(null) }
     var selectedType by rememberSaveable { mutableStateOf<StationType?>(null) }
     var startForStationId by remember { mutableStateOf<Long?>(null) }
-    var pickingFor by rememberSaveable { mutableStateOf<StationType?>(null) }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect {
@@ -94,18 +91,6 @@ fun StationsScreen(
     }
 
     BackHandler(enabled = selectedType != null) { selectedType = null }
-
-    // The system photo picker. The picked image is copied into the app's own storage.
-    val photoFailed = stringResource(R.string.stations_photo_failed)
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        val type = pickingFor
-        pickingFor = null
-        if (uri != null && type != null) {
-            scope.launch {
-                if (!images.save(type, uri)) snackbar.showSnackbar(photoFailed)
-            }
-        }
-    }
 
     // Notifications are only needed for the "time is up" alert, so they are requested once, the
     // first time a session with a planned duration is started. Refusing never blocks the session.
@@ -133,7 +118,6 @@ fun StationsScreen(
         if (type == null) {
             DeviceListContent(
                 cards = homeState.cards,
-                images = images,
                 symbol = symbol,
                 settled = settled,
                 onOpen = { selectedType = it.type },
@@ -145,16 +129,10 @@ fun StationsScreen(
                 stations = state.stations,
                 symbol = symbol,
                 settled = settled,
-                images = images,
                 onBack = { selectedType = null },
                 onEdit = { openForm(EditTarget.Existing(it)) },
                 onStart = { startForStationId = it.id },
                 onAddStation = { openForm(EditTarget.New) },
-                onChangePhoto = {
-                    pickingFor = type
-                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-                onResetPhoto = { images.reset(type) },
             )
         }
         SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
