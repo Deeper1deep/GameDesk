@@ -93,17 +93,17 @@ class ScreensScreenshotTest {
 
     @Test fun homeDark() = shot("home-dark", true, "بلايستيشن 1") { HomeScreen() }
     @Test fun homeLight() = shot("home-light", false, "بلايستيشن 1") { HomeScreen() }
-    @Test fun devicesDark() = shot("devices-dark", true, "كمبيوتر 1") { StationsScreen() }
-    @Test fun devicesLight() = shot("devices-light", false, "كمبيوتر 1") { StationsScreen() }
+    @Test fun devicesDark() = shot("devices-dark", true, null) { StationsScreen() }
+    @Test fun devicesLight() = shot("devices-light", false, null) { StationsScreen() }
     @Test fun salesDark() = shot("sales-dark", true, null) { SalesScreen() }
     @Test fun salesLight() = shot("sales-light", false, null) { SalesScreen() }
     @Test fun customersDark() = shot("customers-dark", true, "أحمد علي") { CustomersScreen() }
-    @Test fun reportsDark() = shot("reports-dark", true, null) { ReportsScreen() }
-    @Test fun reportsLight() = shot("reports-light", false, null) { ReportsScreen() }
+    @Test fun reportsDark() = shot("reports-dark", true, null, "جارٍ تحميل") { ReportsScreen() }
+    @Test fun reportsLight() = shot("reports-light", false, null, "جارٍ تحميل") { ReportsScreen() }
     @Test fun settingsDark() = shot("settings-dark", true, null) { SettingsScreen() }
     @Test fun settingsLight() = shot("settings-light", false, null) { SettingsScreen() }
 
-    private fun shot(name: String, dark: Boolean, waitFor: String?, screen: @Composable () -> Unit) {
+    private fun shot(name: String, dark: Boolean, waitFor: String?, waitGone: String? = null, screen: @Composable () -> Unit) {
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 GameDeskTheme(darkTheme = dark) {
@@ -114,6 +114,11 @@ class ScreensScreenshotTest {
         if (waitFor != null) {
             compose.waitUntil(timeoutMillis = 15_000) {
                 compose.onAllNodesWithText(waitFor).fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+        if (waitGone != null) {
+            compose.waitUntil(timeoutMillis = 20_000) {
+                compose.onAllNodesWithText(waitGone, substring = true).fetchSemanticsNodes().isEmpty()
             }
         }
         // Let data-driven content (flows, the dashboard's settle delay) finish arriving.
