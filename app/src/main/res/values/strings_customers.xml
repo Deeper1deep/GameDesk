@@ -16,4 +16,6 @@
     <string name="customer_pick_chosen">مختار</string>
     <string name="customer_pick_search_hint">ابحث بالاسم أو الهاتف</string>
     <string name="customer_pick_empty">لا يوجد زبون بهذا الاسم أو الهاتف</string>
+    <string name="customers_count">%1$d زبون</string>
+    <string name="customers_empty_title">لا يوجد زبائن بعد</string>
 </resources>
