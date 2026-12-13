@@ -177,19 +177,14 @@ jobs:
           # Suppliers is the next row in the same overflow menu.
           adb shell input tap 86 204
           sleep 2
-          echo "MENU NODES:"
-          python3 tap_ui.py dump
-          MENU_OUT=$(python3 tap_ui.py any "الموردون,موردون")
-          echo "$MENU_OUT"
-          case "$MENU_OUT" in *tapped*) ;; *) adb shell input tap 175 545 ;; esac
+          # The overflow menu rows sit at y=363, 490 and 618 on this screen size.
+          adb shell input tap 175 490
           sleep 3
           adb exec-out screencap -p > suppliers-light.png
           # Settings is the third row of the same overflow menu.
           adb shell input tap 86 204
           sleep 2
-          SET_OUT=$(python3 tap_ui.py any "الإعدادات")
-          echo "$SET_OUT"
-          case "$SET_OUT" in *tapped*) ;; *) adb shell input tap 175 726 ;; esac
+          adb shell input tap 175 618
           sleep 3
           adb exec-out screencap -p > settings-light.png
           adb shell input tap 678 1807
@@ -213,16 +208,12 @@ jobs:
           adb exec-out screencap -p > customers-dark.png
           adb shell input tap 86 204
           sleep 2
-          MENU_OUT=$(python3 tap_ui.py any "الموردون,موردون")
-          echo "$MENU_OUT"
-          case "$MENU_OUT" in *tapped*) ;; *) adb shell input tap 175 545 ;; esac
+          adb shell input tap 175 490
           sleep 3
           adb exec-out screencap -p > suppliers-dark.png
           adb shell input tap 86 204
           sleep 2
-          SET_OUT=$(python3 tap_ui.py any "الإعدادات")
-          echo "$SET_OUT"
-          case "$SET_OUT" in *tapped*) ;; *) adb shell input tap 175 726 ;; esac
+          adb shell input tap 175 618
           sleep 3
           adb exec-out screencap -p > settings-dark.png
           base64 -w0 home-dark.png > home-dark.png.b64
