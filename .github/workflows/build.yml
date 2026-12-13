@@ -85,6 +85,14 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+      - name: Upload design-system screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameDesk-screenshots
+          path: app/build/screenshots/*.png
+          if-no-files-found: ignore
+
       - name: Upload reports on failure
         if: failure()
         uses: actions/upload-artifact@v4
