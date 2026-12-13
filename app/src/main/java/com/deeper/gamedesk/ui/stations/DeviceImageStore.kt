@@ -12,10 +12,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -133,15 +135,15 @@ fun rememberDeviceImages(): DeviceImages {
 internal fun DeviceTypeImage(type: StationType, images: DeviceImages, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val version = images.customVersion(type)
-    val custom by produceState<ImageBitmap?>(initialValue = null, type, version) {
-        val stored = if (version == null) {
+    var custom by remember(type, version) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(type, version) {
+        custom = if (version == null) {
             null
         } else {
             images.customFile(type)?.let { file ->
                 ShopLogoDecoder.decode(context.contentResolver, Uri.fromFile(file).toString(), 1024)?.asImageBitmap()
             }
         }
-        value = stored
     }
     val loaded = custom
     val bundled = BuiltInDeviceImages[type]
