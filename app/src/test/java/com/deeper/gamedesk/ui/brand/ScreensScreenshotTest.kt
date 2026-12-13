@@ -58,7 +58,7 @@ class ScreensScreenshotTest {
         get() = ApplicationProvider.getApplicationContext<GameDeskApp>().container
 
     @Before
-    fun seed() = runBlocking {
+    fun seed(): Unit = runBlocking<Unit> {
         val now = System.currentTimeMillis()
         val db = container.database
         val ids = listOf(
