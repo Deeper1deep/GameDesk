@@ -1,19 +1,17 @@
 package com.deeper.gamedesk.ui.stations
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -22,30 +20,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.data.db.Station
 import com.deeper.gamedesk.data.db.StationType
-import com.deeper.gamedesk.ui.common.AppScreenHeader
 import com.deeper.gamedesk.ui.common.CenteredContent
-import com.deeper.gamedesk.ui.common.ChipOption
-import com.deeper.gamedesk.ui.common.ChoiceRow
-import com.deeper.gamedesk.ui.common.EmptyState
-import com.deeper.gamedesk.ui.common.FilterChips
-import com.deeper.gamedesk.ui.common.LoadingState
-import com.deeper.gamedesk.ui.common.SearchField
 import com.deeper.gamedesk.ui.common.appViewModel
-import com.deeper.gamedesk.ui.common.label
+import com.deeper.gamedesk.ui.session.StartSessionDialog
 import com.deeper.gamedesk.ui.theme.Spacing
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private sealed interface EditTarget {
     data object New : EditTarget
@@ -53,38 +46,41 @@ private sealed interface EditTarget {
     data class Existing(val station: Station) : EditTarget
 }
 
-private fun sortLabelRes(sort: StationSort): Int = when (sort) {
-    StationSort.NUMBER -> R.string.stations_sort_number
-    StationSort.NAME -> R.string.stations_sort_name
-    StationSort.PRICE -> R.string.stations_sort_price
-}
-
 /**
- * Device management: the active stations with search, status and console-type filters and a sort
- * order, a card per station with a clear edit button, and the add / edit / archive flows. It shows
- * only stored facts about the stations; live session figures belong to the Home screen.
+ * The Devices tab. Its front page has one card per device type that has an active device; a card
+ * opens the list of that type, where every device can be edited, archived and used to start a
+ * session, and new devices are added. The back button (and the system back) returns to the types.
+ * Pictures on the cards can be changed from the card. Archived devices are hidden, as before.
  */
 @Composable
-fun StationsScreen(viewModel: StationsViewModel = appViewModel { StationsViewModel(it) }) {
+fun StationsScreen(
+    viewModel: StationsViewModel = appViewModel { StationsViewModel(it) },
+    sessionViewModel: StationSessionViewModel = appViewModel { StationSessionViewModel(it) },
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val customers by sessionViewModel.customers.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val images = rememberDeviceImages()
+
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     // A failed save is explained inside the open form, where the person is looking; a message
-    // that arrives with no form open goes to the snackbar as before.
+    // that arrives with no form open goes to the snackbar.
     var saveError by remember { mutableStateOf<String?>(null) }
+    var selectedType by rememberSaveable { mutableStateOf<StationType?>(null) }
+    var startForStationId by remember { mutableStateOf<Long?>(null) }
+    var pickingFor by rememberSaveable { mutableStateOf<StationType?>(null) }
+
     LaunchedEffect(viewModel) {
         viewModel.messages.collect {
             val text = context.getString(it.resId)
             if (editing != null) saveError = text else snackbar.showSnackbar(text)
         }
     }
-    val symbol = state.currencySymbol.ifBlank { stringResource(R.string.default_currency_symbol) }
-
-    var query by rememberSaveable { mutableStateOf("") }
-    var statusFilter by rememberSaveable { mutableStateOf(StationStatusFilter.ALL) }
-    var typeFilter by rememberSaveable { mutableStateOf<StationType?>(null) }
-    var sort by rememberSaveable { mutableStateOf(StationSort.NUMBER) }
+    LaunchedEffect(sessionViewModel) {
+        sessionViewModel.messages.collect { snackbar.showSnackbar(context.getString(it.resId)) }
+    }
 
     // The list comes from the local database in a blink, but the first emission is an empty
     // placeholder: until a moment has passed an empty list shows a loading state.
@@ -94,24 +90,31 @@ fun StationsScreen(viewModel: StationsViewModel = appViewModel { StationsViewMod
         settled = true
     }
 
-    val shown = remember(state.stations, query, statusFilter, typeFilter, sort) {
-        state.stations.forManagement(query, statusFilter, typeFilter, sort)
-    }
-    val summary = remember(state.stations) { state.stations.summary() }
-    val typesPresent = remember(state.stations) {
-        StationType.entries.filter { type -> state.stations.any { it.type == type } }
+    BackHandler(enabled = selectedType != null) { selectedType = null }
+
+    // The system photo picker. The picked image is copied into the app's own storage.
+    val photoFailed = stringResource(R.string.stations_photo_failed)
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val type = pickingFor
+        pickingFor = null
+        if (uri != null && type != null) {
+            scope.launch {
+                if (!images.save(type, uri)) snackbar.showSnackbar(photoFailed)
+            }
+        }
     }
 
-    val allLabel = stringResource(R.string.home_filter_all)
-    val statusOptions = listOf(
-        ChipOption(StationStatusFilter.ALL, allLabel, state.stations.size),
-        ChipOption(StationStatusFilter.AVAILABLE, stringResource(R.string.state_available), state.stations.count { StationStatusFilter.AVAILABLE.matches(it) }),
-        ChipOption(StationStatusFilter.MAINTENANCE, stringResource(R.string.state_maintenance), state.stations.count { StationStatusFilter.MAINTENANCE.matches(it) }),
-    )
-    val typeOptions = buildList<ChipOption<StationType?>> {
-        add(ChipOption(null, stringResource(R.string.stations_type_all_label), state.stations.size))
-        typesPresent.forEach { type ->
-            add(ChipOption(type, type.label(), state.stations.count { it.type == type }))
+    // Notifications are only needed for the "time is up" alert, so they are requested once, the
+    // first time a session with a planned duration is started. Refusing never blocks the session.
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    var askedForNotifications by rememberSaveable { mutableStateOf(false) }
+    fun askForNotificationsOnce() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedForNotifications &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            askedForNotifications = true
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 
@@ -120,83 +123,34 @@ fun StationsScreen(viewModel: StationsViewModel = appViewModel { StationsViewMod
         editing = target
     }
 
+    val symbol = state.currencySymbol.ifBlank { stringResource(R.string.default_currency_symbol) }
+
     CenteredContent {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            // Room under the last card for the add button and the bottom bar.
-            contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.lg, top = Spacing.lg, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
-        ) {
-            item(key = "header") {
-                AppScreenHeader(
-                    title = stringResource(R.string.nav_stations),
-                    subtitle = stringResource(R.string.stations_active_count, state.stations.size),
-                )
-            }
-            if (state.stations.isEmpty()) {
-                item(key = "empty") {
-                    if (!settled) {
-                        LoadingState()
-                    } else {
-                        EmptyState(
-                            icon = Icons.Rounded.SportsEsports,
-                            title = stringResource(R.string.stations_empty_title),
-                            message = stringResource(R.string.stations_empty_message),
-                            actionLabel = stringResource(R.string.action_add_station),
-                            onAction = { openForm(EditTarget.New) },
-                        )
-                    }
-                }
-            } else {
-                item(key = "summary") { StationsSummaryCard(summary = summary) }
-                item(key = "search") {
-                    SearchField(
-                        query = query,
-                        onQueryChange = { query = it },
-                        placeholder = stringResource(R.string.stations_search_hint),
-                    )
-                }
-                item(key = "filters") {
-                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        FilterLabel(stringResource(R.string.stations_filter_status))
-                        FilterChips(options = statusOptions, selected = statusFilter, onSelect = { statusFilter = it })
-                        if (typesPresent.size > 1) {
-                            FilterLabel(stringResource(R.string.stations_filter_type))
-                            FilterChips(options = typeOptions, selected = typeFilter, onSelect = { typeFilter = it })
-                        }
-                        FilterLabel(stringResource(R.string.stations_sort_label))
-                        ChoiceRow(
-                            options = StationSort.entries,
-                            selected = sort,
-                            label = { stringResource(sortLabelRes(it)) },
-                            onSelect = { sort = it },
-                        )
-                    }
-                }
-                if (shown.isEmpty()) {
-                    item(key = "no-results") {
-                        EmptyState(
-                            icon = Icons.Rounded.Search,
-                            title = stringResource(R.string.stations_no_results_title),
-                            message = stringResource(R.string.stations_no_results_message),
-                            actionLabel = stringResource(R.string.stations_clear_filters),
-                            onAction = {
-                                query = ""
-                                statusFilter = StationStatusFilter.ALL
-                                typeFilter = null
-                            },
-                        )
-                    }
-                } else {
-                    items(shown, key = { it.id }) { station ->
-                        StationManagementCard(
-                            station = station,
-                            symbol = symbol,
-                            onEdit = { openForm(EditTarget.Existing(station)) },
-                        )
-                    }
-                }
-            }
+        val type = selectedType
+        if (type == null) {
+            StationTypesContent(
+                stations = state.stations,
+                settled = settled,
+                images = images,
+                onOpenType = { selectedType = it },
+                onChangePhoto = {
+                    pickingFor = it
+                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onResetPhoto = { images.reset(it) },
+                onAddStation = { openForm(EditTarget.New) },
+            )
+        } else {
+            StationTypeDevicesContent(
+                type = type,
+                stations = state.stations,
+                symbol = symbol,
+                settled = settled,
+                onBack = { selectedType = null },
+                onEdit = { openForm(EditTarget.Existing(it)) },
+                onStart = { startForStationId = it.id },
+                onAddStation = { openForm(EditTarget.New) },
+            )
         }
         ExtendedFloatingActionButton(
             onClick = { openForm(EditTarget.New) },
@@ -223,6 +177,7 @@ fun StationsScreen(viewModel: StationsViewModel = appViewModel { StationsViewMod
             onDismiss = { editing = null },
             symbol = symbol,
             errorMessage = saveError,
+            initialType = selectedType,
         )
         is EditTarget.Existing -> StationEditDialog(
             station = target.station,
@@ -240,13 +195,18 @@ fun StationsScreen(viewModel: StationsViewModel = appViewModel { StationsViewMod
             errorMessage = saveError,
         )
     }
-}
 
-@Composable
-private fun FilterLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    val startStation = state.stations.firstOrNull { it.id == startForStationId }
+    if (startStation != null) {
+        StartSessionDialog(
+            stationName = startStation.name,
+            customers = customers,
+            onConfirm = { customerId, name, plannedMinutes ->
+                if (plannedMinutes != null) askForNotificationsOnce()
+                sessionViewModel.start(startStation.id, customerId, name, plannedMinutes)
+                startForStationId = null
+            },
+            onDismiss = { startForStationId = null },
+        )
+    }
 }
