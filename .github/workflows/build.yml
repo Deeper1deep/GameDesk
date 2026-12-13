@@ -34,6 +34,17 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
+      # Resolve every dependency (including the Robolectric runtime jar) before the tests start,
+      # retrying transient network failures. Tests themselves are never retried or skipped.
+      - name: Resolve dependencies (with retry)
+        run: |
+          for attempt in 1 2 3; do
+            if ./gradlew --no-daemon prepareRobolectricJars; then exit 0; fi
+            echo "Dependency resolution failed (attempt $attempt), retrying in 30s"
+            sleep 30
+          done
+          exit 1
+
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 

@@ -873,7 +873,7 @@ class GameDeskMigrationTest {
         // must fail the suite instead of shipping untested.
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val dir = GameDeskDatabase::class.java.canonicalName
-        val files = assets.list(dir)?.sortedBy { it.removeSuffix(".json").toIntOrNull() ?: Int.MAX_VALUE }.orEmpty()
+        val files = assets.list(requireNotNull(dir))?.sortedBy { it.removeSuffix(".json").toIntOrNull() ?: Int.MAX_VALUE }.orEmpty()
         assertEquals(
             listOf(
                 "1.json", "2.json", "3.json", "4.json", "5.json",

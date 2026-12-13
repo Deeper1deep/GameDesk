@@ -27,6 +27,7 @@ data class SupplierListUiState(
 )
 
 /** The suppliers list: search, archived toggle, add/edit/archive, one balance per row. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SupplierListViewModel(container: AppContainer) : ViewModel() {
     private val repo = container.suppliers
 

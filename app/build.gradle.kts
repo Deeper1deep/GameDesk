@@ -140,3 +140,31 @@ dependencies {
     androidTestImplementation(libs.androidx.test.uiautomator)
 }
 
+
+// ---- Robolectric runtime jar, resolved by Gradle instead of by the test JVM ----------------
+// Robolectric normally downloads android-all-instrumented itself, at test time, with no retry:
+// one dropped connection fails every Robolectric test at once (CI run 49096416620 lost 412 tests
+// this way although the code was fine). Gradle resolves the same jar through its cache with
+// retries, and Robolectric then runs in offline mode against the resolved copy. The version
+// must match the SDK that robolectric 4.14.1 selects for targetSdk 35.
+val robolectricAndroidAll: Configuration by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+
+dependencies {
+    robolectricAndroidAll("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+}
+
+val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
+
+val prepareRobolectricJars by tasks.registering(Copy::class) {
+    from(robolectricAndroidAll)
+    into(robolectricDepsDir)
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(prepareRobolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricDepsDir.get().asFile.absolutePath)
+}
