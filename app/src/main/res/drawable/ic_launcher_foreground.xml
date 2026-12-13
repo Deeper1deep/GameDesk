@@ -1,19 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  GameDesk mark: a "G" ring (a timer dial) with a "D" set inside it, and a small live-status dot
+  in the ring's opening. Everything sits inside the 66dp adaptive-icon safe zone (centre 54,54).
+  Editable sources live in /brand.
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Game controller body -->
+    <!-- G ring with its crossbar -->
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M38,40 L70,40 A10,10 0 0 1 80,50 L80,58 A10,10 0 0 1 70,68 L38,68 A10,10 0 0 1 28,58 L28,50 A10,10 0 0 1 38,40 Z" />
-    <!-- D-pad -->
+        android:pathData="M71.24,39.54 A22.5,22.5 0 1 0 76.5,54 L64,54"
+        android:strokeColor="#FFF5F7FC"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- D -->
     <path
-        android:fillColor="#FF5B3DF5"
-        android:pathData="M39,52.5 L50,52.5 L50,55.5 L39,55.5 Z M43,48 L46,48 L46,60 L43,60 Z" />
-    <!-- Buttons -->
+        android:fillColor="#FF26C6DA"
+        android:pathData="M41,44 L49,44 A10,10 0 0 1 49,64 L41,64 Z" />
+    <!-- Live dot -->
     <path
-        android:fillColor="#FF5B3DF5"
-        android:pathData="M62.5,50 A2.5,2.5 0 1 0 67.5,50 A2.5,2.5 0 1 0 62.5,50 Z M68.5,57 A2.5,2.5 0 1 0 73.5,57 A2.5,2.5 0 1 0 68.5,57 Z" />
+        android:fillColor="#FFF5F7FC"
+        android:pathData="M75.1,43.5 m-2.8,0 a2.8,2.8 0 1 0 5.6,0 a2.8,2.8 0 1 0 -5.6,0" />
 </vector>

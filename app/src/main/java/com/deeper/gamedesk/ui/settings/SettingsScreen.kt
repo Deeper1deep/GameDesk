@@ -65,6 +65,7 @@ import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.GDButtonStyle
 import com.deeper.gamedesk.ui.common.GDCard
+import com.deeper.gamedesk.ui.common.GameDeskLockup
 import com.deeper.gamedesk.ui.common.ShopLogoImage
 import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.common.auditLabel
@@ -271,6 +272,9 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
             }
             item {
                 AuditCard(state = state)
+            }
+            item {
+                AboutCard()
             }
         }
         SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
@@ -1163,4 +1167,29 @@ private fun BackupPasswordField(
         },
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+/** About GameDesk: the brand lockup, a one-line description and the installed version. */
+@Composable
+private fun AboutCard() {
+    val context = LocalContext.current
+    val version = remember(context) { installedVersion(context) }
+    GDCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            SectionTitle(stringResource(R.string.settings_section_about))
+            GameDeskLockup()
+            Text(
+                text = stringResource(R.string.about_tagline),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (version.versionName.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.about_version, version.versionName, version.versionCode),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
 }

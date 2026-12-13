@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextAlign
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.GDButtonStyle
+import com.deeper.gamedesk.ui.common.GameDeskLockup
 import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
 import com.deeper.gamedesk.ui.theme.Spacing
@@ -57,6 +58,7 @@ private fun SignInForm(viewModel: StaffAuthViewModel, onRecover: () -> Unit) {
             .verticalScroll(rememberScrollState())
             .padding(Spacing.lg),
     ) {
+        GameDeskLockup(modifier = Modifier.padding(bottom = Spacing.xl))
         Text(
             text = stringResource(R.string.staff_sign_in_title),
             style = MaterialTheme.typography.titleLarge,

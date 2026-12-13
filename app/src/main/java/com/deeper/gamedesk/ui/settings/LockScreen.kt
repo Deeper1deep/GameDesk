@@ -23,6 +23,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.ui.common.GDButton
+import com.deeper.gamedesk.ui.common.GameDeskLockup
 import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
 import com.deeper.gamedesk.ui.theme.Spacing
@@ -58,6 +59,7 @@ fun LockScreen(
             .fillMaxSize()
             .padding(Spacing.lg),
     ) {
+        GameDeskLockup(modifier = Modifier.padding(bottom = Spacing.xl))
         Text(
             text = stringResource(R.string.lock_title),
             style = MaterialTheme.typography.titleLarge,

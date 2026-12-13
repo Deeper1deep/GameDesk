@@ -153,7 +153,9 @@ val robolectricAndroidAll: Configuration by configurations.creating {
 }
 
 dependencies {
+    // SDK 35 (the default, from targetSdk) and SDK 33 (SupplierScreensTest pins @Config(sdk = [33])).
     robolectricAndroidAll("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
+    robolectricAndroidAll("org.robolectric:android-all-instrumented:13-robolectric-9030017-i7")
 }
 
 val robolectricDepsDir = layout.buildDirectory.dir("robolectric-deps")
