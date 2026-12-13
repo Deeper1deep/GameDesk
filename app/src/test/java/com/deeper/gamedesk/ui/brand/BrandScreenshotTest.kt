@@ -1,6 +1,7 @@
 package com.deeper.gamedesk.ui.brand
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,11 +15,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onRoot
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.deeper.gamedesk.ui.common.EmptyState
@@ -51,7 +50,7 @@ import org.robolectric.annotation.GraphicsMode
 class BrandScreenshotTest {
 
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun darkShowcase() = capture(dark = true, name = "design-system-dark")
@@ -66,7 +65,15 @@ class BrandScreenshotTest {
             }
         }
         compose.waitForIdle()
-        val bitmap: Bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        // PixelCopy (captureToImage) never completes under Robolectric, so draw the window's view
+        // tree into a bitmap directly.
+        val view = compose.activity.window.decorView
+        val bitmap = Bitmap.createBitmap(
+            view.width.coerceAtLeast(1),
+            view.height.coerceAtLeast(1),
+            Bitmap.Config.ARGB_8888,
+        )
+        view.draw(Canvas(bitmap))
         assertTrue("render is empty", bitmap.width > 0 && bitmap.height > 0)
 
         // A blank or single-colour render means nothing was drawn.
