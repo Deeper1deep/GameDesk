@@ -115,7 +115,8 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                 item {
                     AppScreenHeader(
                         title = stringResource(R.string.nav_reports),
-                        subtitle = rangeLabel(selection),
+                        // The range itself is the navigator below, so the header names the period.
+                        subtitle = stringResource(selection.mode.labelRes()),
                     )
                 }
                 item {
