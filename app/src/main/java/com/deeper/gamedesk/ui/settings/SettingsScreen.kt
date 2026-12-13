@@ -58,6 +58,7 @@ import com.deeper.gamedesk.data.auth.AuthenticationMode
 import com.deeper.gamedesk.data.backup.EncryptedBackup
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.ShopSettings
+import com.deeper.gamedesk.ui.components.AppScreenHeader
 import com.deeper.gamedesk.data.db.enabledMethods
 import com.deeper.gamedesk.ui.common.ChoiceRow
 import com.deeper.gamedesk.ui.common.Formatting
@@ -177,6 +178,12 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
                 .fillMaxSize()
                 .padding(Spacing.lg),
         ) {
+            item(key = "header") {
+                AppScreenHeader(
+                    title = stringResource(R.string.nav_settings),
+                    subtitle = state.settings.shopName.takeIf { it.isNotBlank() },
+                )
+            }
             item {
                 ShopCard(
                     settings = state.settings,
