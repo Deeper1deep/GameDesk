@@ -34,6 +34,7 @@ import com.deeper.gamedesk.data.db.Station
 import com.deeper.gamedesk.data.db.StationType
 import com.deeper.gamedesk.ui.common.CenteredContent
 import com.deeper.gamedesk.ui.common.appViewModel
+import com.deeper.gamedesk.ui.home.HomeViewModel
 import com.deeper.gamedesk.ui.session.StartSessionDialog
 import com.deeper.gamedesk.ui.theme.Spacing
 import kotlinx.coroutines.delay
@@ -55,8 +56,11 @@ private sealed interface EditTarget {
 fun StationsScreen(
     viewModel: StationsViewModel = appViewModel { StationsViewModel(it) },
     sessionViewModel: StationSessionViewModel = appViewModel { StationSessionViewModel(it) },
+    homeViewModel: HomeViewModel = appViewModel { HomeViewModel(it) },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // The same live cards the dashboard draws: a running session's time on the row is real.
+    val homeState by homeViewModel.state.collectAsStateWithLifecycle()
     val customers by sessionViewModel.customers.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -127,16 +131,12 @@ fun StationsScreen(
     CenteredContent {
         val type = selectedType
         if (type == null) {
-            StationTypesContent(
-                stations = state.stations,
-                settled = settled,
+            DeviceListContent(
+                cards = homeState.cards,
                 images = images,
-                onOpenType = { selectedType = it },
-                onChangePhoto = {
-                    pickingFor = it
-                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                },
-                onResetPhoto = { images.reset(it) },
+                symbol = symbol,
+                settled = settled,
+                onOpen = { selectedType = it.type },
                 onAddStation = { openForm(EditTarget.New) },
             )
         } else {
@@ -145,10 +145,16 @@ fun StationsScreen(
                 stations = state.stations,
                 symbol = symbol,
                 settled = settled,
+                images = images,
                 onBack = { selectedType = null },
                 onEdit = { openForm(EditTarget.Existing(it)) },
                 onStart = { startForStationId = it.id },
                 onAddStation = { openForm(EditTarget.New) },
+                onChangePhoto = {
+                    pickingFor = type
+                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onResetPhoto = { images.reset(type) },
             )
         }
         SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
