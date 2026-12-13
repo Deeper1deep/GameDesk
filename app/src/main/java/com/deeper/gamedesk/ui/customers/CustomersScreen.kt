@@ -176,11 +176,6 @@ private fun CustomerRow(
                         color = scheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = stringResource(R.string.label_customer_points, customer.points),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                )
             }
             StatusPill(text = customer.points.toString(), color = pointsColor)
             Icon(
