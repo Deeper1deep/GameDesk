@@ -31,7 +31,7 @@ import com.deeper.gamedesk.ui.theme.Spacing
 /**
  * The GameDesk brand mark: a "G" ring (a timer dial) with a "D" set inside it and a live-status
  * dot in the ring's opening. It is drawn from the same geometry as the launcher icon
- * (res/drawable/ic_launcher_foreground.xml and /brand/*.svg), on a 56-unit grid.
+ * (res/drawable/ic_launcher_foreground.xml and the SVG sources in the brand folder), on a 56-unit grid.
  *
  * This is the app's own identity. The shop owner's customisable logo is a different thing and is
  * shown by [ShopLogoImage]. The mark is a symbol, so it is never mirrored in RTL.
