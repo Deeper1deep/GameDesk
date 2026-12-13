@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home dashboard -->
+    <string name="home_money_title">ملخص اليوم</string>
+    <string name="home_collected_note">المحصّل هو المبلغ الذي دخل الدرج فعلًا، وقد يختلف عن الإيرادات.</string>
+    <string name="home_status_title">حالة الأجهزة</string>
+    <string name="home_stations_title">الأجهزة</string>
+    <string name="home_stations_count">%1$d جهاز</string>
+    <string name="home_filter_all">الكل</string>
+    <string name="home_filter_empty">لا توجد أجهزة في هذه الحالة الآن.</string>
+    <string name="home_empty_title">ابدأ بإضافة أول جهاز</string>
+    <string name="home_empty_message">أضف أجهزتك وحدّد سعر الساعة لكل جهاز، وبعدها تبدأ الجلسات من هنا مباشرة.</string>
+    <string name="home_card_play_charge">وقت اللعب</string>
+    <string name="home_card_products">المنتجات</string>
+    <string name="home_card_bill_total">الحساب حتى الآن</string>
+</resources>

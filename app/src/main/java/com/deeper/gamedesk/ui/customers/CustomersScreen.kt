@@ -12,14 +12,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.People
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,13 +29,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.data.db.Customer
+import com.deeper.gamedesk.ui.common.AppScreenHeader
+import com.deeper.gamedesk.ui.common.EmptyState
+import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.GDCard
+import com.deeper.gamedesk.ui.common.SearchField
+import com.deeper.gamedesk.ui.common.StatusPill
 import com.deeper.gamedesk.ui.common.appViewModel
+import com.deeper.gamedesk.ui.theme.GameDeskTokens
 import com.deeper.gamedesk.ui.theme.Spacing
 
 private sealed interface EditTarget {
@@ -45,6 +48,11 @@ private sealed interface EditTarget {
     data class Existing(val customer: Customer) : EditTarget
 }
 
+/**
+ * The customers list: a header with the count, a search box, one card per customer with their
+ * points, and the add button under the list. Tapping a card opens the same edit form as before;
+ * archiving stays inside that form.
+ */
 @Composable
 fun CustomersScreen(viewModel: CustomersViewModel = appViewModel { CustomersViewModel(it) }) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -54,49 +62,66 @@ fun CustomersScreen(viewModel: CustomersViewModel = appViewModel { CustomersView
         viewModel.messages.collect { snackbar.showSnackbar(context.getString(it.resId)) }
     }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
+    val tokens = GameDeskTokens.colors
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            OutlinedTextField(
-                value = state.query,
-                onValueChange = { viewModel.setQuery(it) },
-                label = { Text(stringResource(R.string.field_customer_search)) },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.lg, vertical = Spacing.md),
-            )
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(
                     start = Spacing.lg,
                     end = Spacing.lg,
-                    bottom = 96.dp,
+                    top = Spacing.lg,
+                    bottom = Spacing.md,
                 ),
-                verticalArrangement = Arrangement.spacedBy(Spacing.md),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
+                item(key = "header") {
+                    AppScreenHeader(
+                        title = stringResource(R.string.nav_customers),
+                        subtitle = stringResource(R.string.customers_count, state.customers.size),
+                    )
+                }
+                item(key = "search") {
+                    SearchField(
+                        query = state.query,
+                        onQueryChange = { viewModel.setQuery(it) },
+                        placeholder = stringResource(R.string.field_customer_search),
+                    )
+                }
                 if (state.customers.isEmpty()) {
-                    item {
-                        Text(
-                            text = stringResource(R.string.customers_empty),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge,
+                    item(key = "empty") {
+                        EmptyState(
+                            icon = Icons.Rounded.People,
+                            title = stringResource(R.string.customers_empty_title),
+                            message = stringResource(R.string.customers_empty),
+                            actionLabel = stringResource(R.string.action_add_customer),
+                            onAction = { editing = EditTarget.New },
+                        )
+                    }
+                } else {
+                    items(state.customers, key = { it.id }) { customer ->
+                        CustomerRow(
+                            customer = customer,
+                            pointsColor = tokens.success,
+                            onOpen = { editing = EditTarget.Existing(customer) },
                         )
                     }
                 }
-                items(state.customers, key = { it.id }) { customer ->
-                    CustomerRow(customer, onEdit = { editing = EditTarget.Existing(customer) })
-                }
+            }
+            // The empty state already offers the same action, so the pinned button only shows
+            // once there is a list to sit under.
+            if (state.customers.isNotEmpty()) {
+                GDButton(
+                    text = stringResource(R.string.action_add_customer),
+                    onClick = { editing = EditTarget.New },
+                    icon = Icons.Rounded.Add,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm, bottom = Spacing.lg),
+                )
             }
         }
-        ExtendedFloatingActionButton(
-            onClick = { editing = EditTarget.New },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(Spacing.lg),
-            icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-            text = { Text(stringResource(R.string.action_add_customer)) },
-        )
         SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
     }
 
@@ -117,37 +142,47 @@ fun CustomersScreen(viewModel: CustomersViewModel = appViewModel { CustomersView
     }
 }
 
+/** One customer: name, phone, note and their points, with the whole card opening the form. */
 @Composable
-private fun CustomerRow(customer: Customer, onEdit: () -> Unit) {
-    GDCard(modifier = Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f)) {
+private fun CustomerRow(
+    customer: Customer,
+    pointsColor: androidx.compose.ui.graphics.Color,
+    onOpen: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    GDCard(modifier = Modifier.fillMaxWidth(), onClick = onOpen) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 Text(
                     text = customer.name,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    color = scheme.onSurface,
                 )
                 if (!customer.phone.isNullOrBlank()) {
                     Text(
                         text = customer.phone,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = scheme.onSurfaceVariant,
                     )
                 }
                 if (!customer.note.isNullOrBlank()) {
                     Text(
                         text = customer.note,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = stringResource(R.string.label_customer_points, customer.points),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold,
-                )
             }
-            TextButton(onClick = onEdit) { Text(stringResource(R.string.action_edit)) }
+            StatusPill(text = customer.points.toString(), color = pointsColor)
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowLeft,
+                contentDescription = null,
+                tint = scheme.onSurfaceVariant,
+            )
         }
     }
 }

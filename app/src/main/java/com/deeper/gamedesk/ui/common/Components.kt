@@ -1,75 +1,130 @@
 package com.deeper.gamedesk.ui.common
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
 import com.deeper.gamedesk.ui.theme.Sizes
 import com.deeper.gamedesk.ui.theme.Spacing
 
-/** The app's standard card: dark surface, thin border, generous padding. */
-@Composable
+/** How a card sits on the screen. Only [LIVE] is colourful: it marks something happening now. */
+enum class CardTone { SURFACE, RAISED, OUTLINED, LIVE }
 
+/** The app's standard card: a themed surface, a hairline border, consistent padding. */
+@Composable
 fun GDCard(
     modifier: Modifier = Modifier,
+    tone: CardTone = CardTone.SURFACE,
+    onClick: (() -> Unit)? = null,
+    contentPadding: Dp = Spacing.lg,
+    spacing: Dp = Spacing.md,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Card(
+    val scheme = MaterialTheme.colorScheme
+    val tokens = GameDeskTokens.colors
+    val container = when (tone) {
+        CardTone.SURFACE -> scheme.surface
+        CardTone.RAISED -> scheme.surfaceVariant
+        CardTone.OUTLINED -> Color.Transparent
+        CardTone.LIVE -> tokens.liveWash.compositeOver(scheme.surface)
+    }
+    val border = when (tone) {
+        CardTone.RAISED -> null
+        CardTone.LIVE -> BorderStroke(1.dp, scheme.primary.copy(alpha = 0.55f))
+        else -> BorderStroke(1.dp, tokens.cardBorder)
+    }
+    val tappable = if (onClick != null) {
+        Modifier.clickable(role = Role.Button, onClick = onClick)
+    } else {
+        Modifier
+    }
+    Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, GameDeskTokens.colors.cardBorder),
+        color = container,
+        contentColor = scheme.onSurface,
+        border = border,
     ) {
         Column(
-            modifier = Modifier.padding(Spacing.lg),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(tappable)
+                .padding(contentPadding),
+            verticalArrangement = Arrangement.spacedBy(spacing),
             content = content,
         )
     }
 }
 
+/** A small round dot. Never the only signal of a state: it always sits next to a text label. */
+@Composable
+fun StatusIndicator(color: Color, modifier: Modifier = Modifier, size: Dp = Sizes.statusDot) {
+    Spacer(modifier = modifier.size(size).clip(CircleShape).background(color))
+}
+
 /** A small rounded label for a status (available, running, paused...). */
 @Composable
 fun StatusPill(text: String, color: Color, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(50),
-        color = color.copy(alpha = 0.16f),
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.10f))
+            .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
-        Text(
-            text = text,
-            color = color,
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(horizontal = Spacing.md, vertical = Spacing.xs),
-        )
-
+        StatusIndicator(color = color)
+        Text(text = text, color = color, style = MaterialTheme.typography.labelLarge)
     }
 }
 
-enum class GDButtonStyle { PRIMARY, SECONDARY, DANGER }
+enum class GDButtonStyle { PRIMARY, SECONDARY, DANGER, OUTLINE, TEXT }
 
-/** A big, easy-to-hit button for use during a busy shift. */
+/**
+ * A big, easy-to-hit button for use during a busy shift. While [loading] it shows a spinner and
+ * ignores taps, so a slow save can never be sent twice.
+ */
 @Composable
 fun GDButton(
     text: String,
@@ -77,35 +132,80 @@ fun GDButton(
     modifier: Modifier = Modifier,
     style: GDButtonStyle = GDButtonStyle.PRIMARY,
     enabled: Boolean = true,
+    icon: ImageVector? = null,
+    loading: Boolean = false,
+    compact: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val colors = when (style) {
-        GDButtonStyle.PRIMARY -> ButtonDefaults.buttonColors(
-            containerColor = scheme.primary,
-            contentColor = scheme.onPrimary,
-        )
-        GDButtonStyle.SECONDARY -> ButtonDefaults.buttonColors(
-            containerColor = scheme.primaryContainer,
-            contentColor = scheme.onPrimaryContainer,
-        )
-        GDButtonStyle.DANGER -> ButtonDefaults.buttonColors(
-            containerColor = GameDeskTokens.colors.danger,
-            contentColor = Color.White,
+    val tokens = GameDeskTokens.colors
+    val shape = MaterialTheme.shapes.medium
+    val sized = modifier.heightIn(min = if (compact) Sizes.compactButtonHeight else Sizes.primaryButtonHeight)
+    val guardedClick: () -> Unit = { if (!loading) onClick() }
+    val label: @Composable RowScope.() -> Unit = {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(Sizes.iconSm),
+                strokeWidth = 2.dp,
+                color = LocalContentColor.current,
+            )
+            Spacer(modifier = Modifier.width(Spacing.sm))
+        } else if (icon != null) {
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(Sizes.iconSm))
+            Spacer(modifier = Modifier.width(Spacing.sm))
+        }
+        Text(
+            text = text,
+            style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
         )
     }
-    Button(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = Sizes.primaryButtonHeight),
-
-        enabled = enabled,
-        shape = MaterialTheme.shapes.medium,
-        colors = colors,
-    ) {
-        Text(text = text, style = MaterialTheme.typography.titleMedium)
+    when (style) {
+        GDButtonStyle.PRIMARY, GDButtonStyle.SECONDARY, GDButtonStyle.DANGER -> {
+            val container = when (style) {
+                GDButtonStyle.PRIMARY -> scheme.primary
+                GDButtonStyle.SECONDARY -> scheme.primaryContainer
+                else -> tokens.dangerSolid
+            }
+            val content = when (style) {
+                GDButtonStyle.PRIMARY -> scheme.onPrimary
+                GDButtonStyle.SECONDARY -> scheme.onPrimaryContainer
+                else -> Color.White
+            }
+            Button(
+                onClick = guardedClick,
+                modifier = sized,
+                enabled = enabled,
+                shape = shape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = container,
+                    contentColor = content,
+                    disabledContainerColor = scheme.onSurface.copy(alpha = 0.12f),
+                    disabledContentColor = scheme.onSurface.copy(alpha = 0.38f),
+                ),
+                content = label,
+            )
+        }
+        GDButtonStyle.OUTLINE -> OutlinedButton(
+            onClick = guardedClick,
+            modifier = sized,
+            enabled = enabled,
+            shape = shape,
+            border = BorderStroke(1.dp, if (enabled) scheme.outline else scheme.onSurface.copy(alpha = 0.12f)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.onSurface),
+            content = label,
+        )
+        GDButtonStyle.TEXT -> TextButton(
+            onClick = guardedClick,
+            modifier = sized,
+            enabled = enabled,
+            shape = shape,
+            colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentText),
+            content = label,
+        )
     }
 }
 
-/** A labelled number on the dashboard. */
+/** A labelled number on a screen. Kept for compact summaries; [MetricCard] adds an icon. */
 @Composable
 fun StatTile(
     label: String,
@@ -114,7 +214,7 @@ fun StatTile(
     caption: String? = null,
     accent: Color = MaterialTheme.colorScheme.onSurface,
 ) {
-    GDCard(modifier = modifier) {
+    GDCard(modifier = modifier, tone = CardTone.RAISED, contentPadding = Spacing.md, spacing = Spacing.xs) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelLarge,
@@ -129,7 +229,6 @@ fun StatTile(
         if (caption != null) {
             Text(
                 text = caption,
-
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -147,15 +246,28 @@ fun <T> ChoiceRow(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scheme = MaterialTheme.colorScheme
     Row(
         modifier = modifier.horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
         options.forEach { option ->
+            val isSelected = option == selected
             FilterChip(
-                selected = option == selected,
+                selected = isSelected,
                 onClick = { onSelect(option) },
-                label = { Text(text = label(option)) },
+                label = { Text(text = label(option), style = MaterialTheme.typography.labelLarge) },
+                leadingIcon = if (isSelected) {
+                    { Icon(imageVector = Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(Sizes.iconSm)) }
+                } else {
+                    null
+                },
+                shape = MaterialTheme.shapes.small,
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = scheme.primaryContainer,
+                    selectedLabelColor = scheme.onPrimaryContainer,
+                    selectedLeadingIconColor = scheme.onPrimaryContainer,
+                ),
             )
         }
     }

@@ -89,4 +89,6 @@
     <string name="dialog_payment_confirm">تأكيد تسجيل الدفعة</string>
     <string name="dialog_payment_confirm_message">تأكيد تسجيل دفعة بقيمة %1$s للمورد %2$s؟</string>
     <string name="action_back">رجوع</string>
+    <string name="suppliers_count">%1$d مورد</string>
+    <string name="suppliers_empty_title">لا يوجد موردون بعد</string>
 </resources>
