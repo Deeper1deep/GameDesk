@@ -177,7 +177,7 @@ private fun CustomerRow(
                     )
                 }
             }
-            StatusPill(text = customer.points.toString(), color = pointsColor)
+            StatusPill(text = stringResource(R.string.label_customer_points, customer.points), color = pointsColor)
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,

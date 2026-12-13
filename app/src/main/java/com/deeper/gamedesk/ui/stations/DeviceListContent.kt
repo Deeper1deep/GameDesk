@@ -179,9 +179,9 @@ private fun DeviceListRow(
     val scheme = MaterialTheme.colorScheme
     val (stateText, stateColor) = when (card.state) {
         CardState.AVAILABLE -> stringResource(R.string.state_available) to tokens.success
-        CardState.RUNNING -> stringResource(R.string.devices_state_running) to tokens.success
+        CardState.RUNNING -> stringResource(R.string.devices_state_running) to tokens.accentText
         CardState.PAUSED -> stringResource(R.string.devices_state_stopped) to tokens.warning
-        CardState.MAINTENANCE -> stringResource(R.string.state_maintenance) to tokens.accentText
+        CardState.MAINTENANCE -> stringResource(R.string.state_maintenance) to tokens.danger
     }
     val tone = when (card.state) {
         CardState.RUNNING -> CardTone.LIVE
@@ -213,13 +213,18 @@ private fun DeviceListRow(
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs),
             ) {
                 Text(
+                    text = card.station.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = scheme.onSurface,
+                )
+                Text(
                     text = stringResource(
                         R.string.station_number_and_type,
                         card.station.number,
                         card.station.type.label(),
                     ),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = scheme.onSurface,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = scheme.onSurfaceVariant,
                 )
                 Text(
                     text = stringResource(
