@@ -58,8 +58,8 @@ import com.deeper.gamedesk.data.auth.AuthenticationMode
 import com.deeper.gamedesk.data.backup.EncryptedBackup
 import com.deeper.gamedesk.data.db.PaymentMethod
 import com.deeper.gamedesk.data.db.ShopSettings
-import com.deeper.gamedesk.ui.components.AppScreenHeader
 import com.deeper.gamedesk.data.db.enabledMethods
+import com.deeper.gamedesk.ui.common.AppScreenHeader
 import com.deeper.gamedesk.ui.common.ChoiceRow
 import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.GDButton
