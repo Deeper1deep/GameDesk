@@ -50,6 +50,7 @@ import com.deeper.gamedesk.ui.theme.Spacing
  * Add (station == null) or edit a station, in a bottom sheet. A station with an open session
  * cannot go to maintenance or be archived. Problems are shown on the field they belong to, once the
  * person tries to save; [errorMessage] is a reason the save was refused, shown at the top.
+ * [initialType] preselects the console type of a new station (the type whose list it was added from).
  */
 @Composable
 fun StationEditDialog(
@@ -61,10 +62,11 @@ fun StationEditDialog(
     onDismiss: () -> Unit,
     symbol: String = "",
     errorMessage: String? = null,
+    initialType: StationType? = null,
 ) {
     var numberText by remember { mutableStateOf((station?.number ?: suggestedNumber).toString()) }
     var name by remember { mutableStateOf(station?.name ?: "") }
-    var type by remember { mutableStateOf(station?.type ?: StationType.PS4) }
+    var type by remember { mutableStateOf(station?.type ?: initialType ?: StationType.PS4) }
     var rateText by remember {
         mutableStateOf(
             station?.let { Formatting.money(Money(it.hourlyRateMinor)).replace(",", "") }
