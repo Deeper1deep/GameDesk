@@ -9,6 +9,7 @@ import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.DebtRow
 import com.deeper.gamedesk.data.db.GameDeskDatabase
 import com.deeper.gamedesk.data.db.ProductSold
+import com.deeper.gamedesk.data.db.RecentPayment
 import com.deeper.gamedesk.data.db.StationPerformance
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -89,6 +90,12 @@ class ReportRepository(
     suspend fun topProducts(fromWall: Long, toWall: Long, limit: Int = 10): Outcome<List<ProductSold>> {
         if (!auth.allowed(AppPermission.VIEW_REPORTS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         return Outcome.Ok(dao.topProducts(fromWall, toWall, limit))
+    }
+
+    /** The latest money received, newest first. */
+    suspend fun recentPayments(limit: Int = 5): Outcome<List<RecentPayment>> {
+        if (!auth.allowed(AppPermission.VIEW_REPORTS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
+        return Outcome.Ok(dao.recentPayments(limit))
     }
 
     /** Everything still owed to the shop, newest first. */

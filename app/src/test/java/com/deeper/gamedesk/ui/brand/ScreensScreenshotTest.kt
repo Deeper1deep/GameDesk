@@ -3,10 +3,17 @@ package com.deeper.gamedesk.ui.brand
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import com.deeper.gamedesk.billing.SessionStatus
+import com.deeper.gamedesk.billing.RoundingPolicy
+import com.deeper.gamedesk.data.db.Payment
+import com.deeper.gamedesk.data.db.PaymentMethod
+import com.deeper.gamedesk.data.db.Sale
+import com.deeper.gamedesk.data.db.SaleItem
+import com.deeper.gamedesk.data.db.Session
+import com.deeper.gamedesk.ui.navigation.AppRoot
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -97,13 +104,47 @@ class ScreensScreenshotTest {
         db.supplierPurchaseDao().insert(
             SupplierPurchase(supplierId = supplierId, totalAmount = 250_000, paidAmount = 100_000, purchaseDate = now, createdAt = now),
         )
+        // A week of history so the charts, recent payments and best sellers have something to draw.
+        listOf(6_000L, 9_500L, 4_000L, 12_000L, 8_000L, 15_000L, 7_000L).forEachIndexed { index, amount ->
+            val at = now - (6 - index) * 86_400_000L
+            val sessionId = db.sessionDao().insert(
+                Session(
+                    stationId = ids[index % 4],
+                    customerName = if (index % 2 == 0) "منى حسن" else null,
+                    status = SessionStatus.COMPLETED,
+                    hourlyRateMinor = 4_000,
+                    roundingPolicy = RoundingPolicy.PER_MINUTE_NEAREST,
+                    minimumChargeMinor = 0,
+                    startedAtWall = at - 3_600_000L,
+                    accumulatedMillis = 3_600_000L,
+                    endedAtWall = at,
+                    playChargeMinor = amount,
+                    totalMinor = amount,
+                ),
+            )
+            db.paymentDao().insertIgnore(
+                Payment(sessionId = sessionId, amountMinor = amount, method = PaymentMethod.CASH, paidAtWall = at, idempotencyKey = "shot-$index"),
+            )
+        }
+        val saleId = db.saleDao().insert(Sale(createdAtWall = now, totalMinor = 4_500))
+        db.saleDao().insertItems(listOf(SaleItem(saleId = saleId, productId = 2, productName = "شيبسي", unitPriceMinor = 1_500, quantity = 3)))
         // Two live sessions so the dashboard and devices show running cards.
         container.sessions.start(ids[0], "أحمد علي", plannedMillis = 2 * 3_600_000L)
         container.sessions.start(ids[2], null)
     }
 
-    @Test fun homeDark() = shot("home-dark", true, "بلايستيشن 1") { HomeScreen() }
-    @Test fun homeLight() = shot("home-light", false, "بلايستيشن 1") { HomeScreen() }
+    @Test @Config(qualifiers = "w411dp-h2200dp-xhdpi")
+    fun homeDark() = shot("home-dark", true, "آخر المدفوعات") { HomeScreen(onOpenSales = {}, onOpenStations = {}, onOpenCustomers = {}, onOpenReports = {}) }
+
+    @Test @Config(qualifiers = "w411dp-h2200dp-xhdpi")
+    fun homeLight() = shot("home-light", false, "آخر المدفوعات") { HomeScreen(onOpenSales = {}, onOpenStations = {}, onOpenCustomers = {}, onOpenReports = {}) }
+
+    @Test @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun shellDark() = shot("shell-dark", true, "الصالة الآن") { AppRoot() }
+
+    @Test @Config(qualifiers = "w900dp-h900dp-xhdpi")
+    fun devicesTablet() = shot("devices-tablet", true, "بلايستيشن 1") { StationsScreen() }
+
     @Test fun devicesDark() = shot("devices-dark", true, null) { StationsScreen() }
     @Test fun devicesLight() = shot("devices-light", false, null) { StationsScreen() }
     @Test fun salesDark() = shot("sales-dark", true, null) { SalesScreen() }
@@ -113,7 +154,8 @@ class ScreensScreenshotTest {
     @Test fun suppliersDark() = shot("suppliers-dark", true, "مورد المشروبات") { SuppliersScreen() }
     @Test fun suppliersLight() = shot("suppliers-light", false, "مورد المشروبات") { SuppliersScreen() }
     @Test fun customersDark() = shot("customers-dark", true, "أحمد علي") { CustomersScreen() }
-    @Test fun reportsDark() = shot("reports-dark", true, null, "جارٍ تحميل") { ReportsScreen() }
+    @Test @Config(qualifiers = "w411dp-h2200dp-xhdpi")
+    fun reportsDark() = shot("reports-dark", true, null, "جارٍ تحميل") { ReportsScreen() }
     @Test fun reportsLight() = shot("reports-light", false, null, "جارٍ تحميل") { ReportsScreen() }
     @Test fun settingsDark() = shot("settings-dark", true, null) { SettingsScreen() }
     @Test fun settingsLight() = shot("settings-light", false, null) { SettingsScreen() }
@@ -122,7 +164,8 @@ class ScreensScreenshotTest {
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 GameDeskTheme(darkTheme = dark) {
-                    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { screen() }
+                    // A Surface, like the app's Scaffold, so default text and icons get the theme's colour.
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { screen() }
                 }
             }
         }

@@ -1,5 +1,9 @@
 package com.deeper.gamedesk.ui.reports
 
+import androidx.compose.ui.unit.dp
+import com.deeper.gamedesk.ui.common.Bar
+import com.deeper.gamedesk.ui.common.BarChart
+import com.deeper.gamedesk.ui.common.ShareBar
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -130,6 +134,42 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                     )
                 }
                 item { FiguresSection(report, symbol) }
+                if (state.daily.any { it.minor > 0 }) {
+                    item {
+                        GDCard(modifier = Modifier.fillMaxWidth()) {
+                            SectionTitle(stringResource(R.string.report_section_trend))
+                            BarChart(
+                                bars = state.daily.map { day ->
+                                    val label = day.date.dayOfMonth.toString()
+                                    Bar(day.minor, label, "${day.date} ${money(day.minor)}")
+                                },
+                                color = GameDeskTokens.colors.chart[0],
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                height = 120.dp,
+                            )
+                        }
+                    }
+                }
+                if (report.playRevenue.isPositive || report.productsRevenue.isPositive) {
+                    item {
+                        val peak = maxOf(report.playRevenue.minor, report.productsRevenue.minor, 1L).toFloat()
+                        GDCard(modifier = Modifier.fillMaxWidth()) {
+                            SectionTitle(stringResource(R.string.report_section_sources))
+                            ShareBar(
+                                label = stringResource(R.string.report_play_revenue),
+                                value = money(report.playRevenue.minor),
+                                fraction = report.playRevenue.minor / peak,
+                                color = GameDeskTokens.colors.chart[0],
+                            )
+                            ShareBar(
+                                label = stringResource(R.string.report_products_revenue),
+                                value = money(report.productsRevenue.minor),
+                                fraction = report.productsRevenue.minor / peak,
+                                color = GameDeskTokens.colors.chart[1],
+                            )
+                        }
+                    }
+                }
                 item { BreakdownCard(report, symbol) }
                 if (report.openSessions > 0) {
                     item {
@@ -162,8 +202,14 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                     item {
                         GDCard(modifier = Modifier.fillMaxWidth()) {
                             SectionTitle(stringResource(R.string.report_section_collected))
+                            val peak = methods.maxOf { it.second.minor }.coerceAtLeast(1L).toFloat()
                             methods.forEach { (method, amount) ->
-                                KeyValue(method.label(), Formatting.moneyWithSymbol(amount, symbol))
+                                ShareBar(
+                                    label = method.label(),
+                                    value = Formatting.moneyWithSymbol(amount, symbol),
+                                    fraction = amount.minor / peak,
+                                    color = GameDeskTokens.colors.chart[2],
+                                )
                             }
                         }
                     }
@@ -173,22 +219,19 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                     item {
                         GDCard(modifier = Modifier.fillMaxWidth()) {
                             SectionTitle(stringResource(R.string.report_section_stations))
+                            val peak = state.stations.maxOf { it.revenueMinor }.coerceAtLeast(1L).toFloat()
                             state.stations.forEach { station ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(station.name, fontWeight = FontWeight.Bold)
-                                        Text(
-                                            text = stringResource(
-                                                R.string.report_station_line,
-                                                station.sessionsCount,
-                                                Formatting.duration(station.activeMillis),
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Text(money(station.revenueMinor), fontWeight = FontWeight.Bold)
-                                }
+                                ShareBar(
+                                    label = station.name,
+                                    value = money(station.revenueMinor),
+                                    supporting = stringResource(
+                                        R.string.report_station_line,
+                                        station.sessionsCount,
+                                        Formatting.duration(station.activeMillis),
+                                    ),
+                                    fraction = station.revenueMinor / peak,
+                                    color = GameDeskTokens.colors.chart[0],
+                                )
                             }
                         }
                     }
@@ -198,18 +241,15 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                     item {
                         GDCard(modifier = Modifier.fillMaxWidth()) {
                             SectionTitle(stringResource(R.string.report_section_products))
+                            val peak = state.topProducts.maxOf { it.quantity }.coerceAtLeast(1).toFloat()
                             state.topProducts.forEach { product ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(product.name, fontWeight = FontWeight.Bold)
-                                        Text(
-                                            text = stringResource(R.string.report_product_line, product.quantity),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                    Text(money(product.amountMinor), fontWeight = FontWeight.Bold)
-                                }
+                                ShareBar(
+                                    label = product.name,
+                                    value = money(product.amountMinor),
+                                    supporting = stringResource(R.string.report_product_line, product.quantity),
+                                    fraction = product.quantity / peak,
+                                    color = GameDeskTokens.colors.chart[1],
+                                )
                             }
                         }
                     }

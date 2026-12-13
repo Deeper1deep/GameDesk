@@ -1,5 +1,8 @@
 package com.deeper.gamedesk.ui.suppliers
 
+import com.deeper.gamedesk.ui.common.Monogram
+import com.deeper.gamedesk.ui.theme.GameDeskTokens
+import com.deeper.gamedesk.ui.theme.Spacing
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,9 +35,10 @@ fun SupplierCard(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Monogram(supplier.name)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = supplier.name,
@@ -59,7 +63,7 @@ fun SupplierCard(
                 Text(
                     text = stringResource(R.string.label_supplier_balance, CurrencyUtils.format(balanceMinor)),
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = if (balanceMinor > 0) GameDeskTokens.colors.warning else MaterialTheme.colorScheme.onSurface,
                 )
             }
         }

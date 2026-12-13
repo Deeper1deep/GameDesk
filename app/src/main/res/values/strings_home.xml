@@ -13,4 +13,13 @@
     <string name="home_card_play_charge">وقت اللعب</string>
     <string name="home_card_products">المنتجات</string>
     <string name="home_card_bill_total">الحساب حتى الآن</string>
+    <string name="home_revenue_month">إيراد الأجهزة هذا الشهر</string>
+    <string name="home_week_title">إيراد الأجهزة في آخر 7 أيام</string>
+    <string name="home_floor_title">الصالة الآن</string>
+    <string name="home_floor_occupancy">%1$d من %2$d جهاز مشغول</string>
+    <string name="home_action_sell">بيع مباشر</string>
+    <string name="home_low_stock">%1$d منتج مخزونه منخفض</string>
+    <string name="home_recent_title">آخر المدفوعات</string>
+    <string name="home_recent_sale">بيع مباشر</string>
+    <string name="home_best_title">الأكثر مبيعًا هذا الشهر</string>
 </resources>

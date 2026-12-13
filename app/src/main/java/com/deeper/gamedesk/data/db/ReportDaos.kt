@@ -40,8 +40,28 @@ data class DebtRow(
     val paidMinor: Long,
 )
 
+/** One recorded (not voided) payment, newest first, with where it came from. */
+data class RecentPayment(
+    val id: Long,
+    val amountMinor: Long,
+    val method: PaymentMethod,
+    val paidAtWall: Long,
+    /** The device of a session payment; null for a stand-alone sale. */
+    val stationName: String?,
+    val customerName: String?,
+)
+
 @Dao
 interface ReportDao {
+    @Query(
+        "SELECT p.id AS id, p.amountMinor AS amountMinor, p.method AS method, p.paidAtWall AS paidAtWall, " +
+            "st.name AS stationName, COALESCE(s.customerName, a.customerName) AS customerName FROM payments p " +
+            "LEFT JOIN sessions s ON s.id = p.sessionId LEFT JOIN stations st ON st.id = s.stationId " +
+            "LEFT JOIN sales a ON a.id = p.saleId " +
+            "WHERE p.voidedAtWall IS NULL ORDER BY p.paidAtWall DESC, p.id DESC LIMIT :limit",
+    )
+    suspend fun recentPayments(limit: Int): List<RecentPayment>
+
     @Query(
         "SELECT COUNT(*) AS sessionsCount, COALESCE(SUM(playChargeMinor), 0) AS playMinor, " +
             "COALESCE(SUM(totalMinor), 0) AS totalMinor, COALESCE(SUM(discountMinor), 0) AS discountMinor, " +

@@ -13,6 +13,8 @@ import com.deeper.gamedesk.data.AppContainer
 import com.deeper.gamedesk.data.auth.AppPermission
 import com.deeper.gamedesk.data.db.Customer
 import com.deeper.gamedesk.data.db.PaymentMethod
+import com.deeper.gamedesk.data.db.ProductSold
+import com.deeper.gamedesk.data.db.RecentPayment
 import com.deeper.gamedesk.data.db.Product
 import com.deeper.gamedesk.data.db.Session
 import com.deeper.gamedesk.data.db.SessionItem
@@ -28,6 +30,7 @@ import com.deeper.gamedesk.receipt.ReceiptModel
 import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.UiMessage
 import com.deeper.gamedesk.ui.common.messageRes
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -43,6 +46,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -92,6 +96,23 @@ data class HomeUiState(
     /** Presentation gates; the repositories enforce APPLY_DISCOUNT / VOID_SALE. */
     val canDiscount: Boolean = true,
     val canVoid: Boolean = true,
+)
+
+data class DayRevenue(val date: LocalDate, val minor: Long)
+
+/**
+ * History for the dashboard. It needs VIEW_REPORTS, so [allowed] is false for a cashier and the
+ * dashboard then shows only today's live figures. Revenue here means the same thing as the
+ * "revenue today" figure above it (finished device sessions), so the two can never disagree.
+ */
+data class HomeInsights(
+    val allowed: Boolean = false,
+    /** The last seven business days, oldest first; the last one is today. */
+    val week: List<DayRevenue> = emptyList(),
+    val monthMinor: Long = 0L,
+    val recent: List<RecentPayment> = emptyList(),
+    /** Best-selling products of this month. */
+    val bestSellers: List<ProductSold> = emptyList(),
 )
 
 class HomeViewModel(private val container: AppContainer) : ViewModel() {
@@ -154,6 +175,34 @@ class HomeViewModel(private val container: AppContainer) : ViewModel() {
                 openingCashMinor = opening,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val insights: StateFlow<HomeInsights> = combine(
+        today,
+        container.auth.state,
+        container.reports.observeChanges(),
+    ) { range, auth, _ -> range to auth.can(AppPermission.VIEW_REPORTS) }
+        .mapLatest { (range, allowed) -> if (allowed) loadInsights(range.from, range.to) else HomeInsights() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeInsights())
+
+    private suspend fun loadInsights(todayFrom: Long, todayTo: Long): HomeInsights {
+        val zone = ZoneId.systemDefault()
+        val date = BusinessDay.dateOf(todayFrom, zone)
+        val week = (6 downTo 0).map { back ->
+            val day = date.minusDays(back.toLong())
+            val from = BusinessDay.startOf(day, zone)
+            val to = BusinessDay.endExclusiveOf(day, zone)
+            DayRevenue(day, container.sessions.observeRevenueBetween(from, to).first())
+        }
+        val monthFrom = BusinessDay.startOf(date.withDayOfMonth(1), zone)
+        return HomeInsights(
+            allowed = true,
+            week = week,
+            monthMinor = container.sessions.observeRevenueBetween(monthFrom, todayTo).first(),
+            recent = (container.reports.recentPayments(5) as? Outcome.Ok)?.value ?: emptyList(),
+            bestSellers = (container.reports.topProducts(monthFrom, todayTo, 3) as? Outcome.Ok)?.value ?: emptyList(),
+        )
+    }
 
     /** The receipt of the session that just finished, shown until dismissed. */
     private val _receipt = MutableStateFlow<ReceiptModel?>(null)

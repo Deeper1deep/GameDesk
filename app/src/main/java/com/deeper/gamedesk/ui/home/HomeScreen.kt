@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,7 +40,6 @@ import com.deeper.gamedesk.ui.common.CenteredContent
 import com.deeper.gamedesk.ui.common.ChipOption
 import com.deeper.gamedesk.ui.common.EmptyState
 import com.deeper.gamedesk.ui.common.FilterChips
-import com.deeper.gamedesk.ui.common.FinancialHeroCard
 import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.LoadingState
 import com.deeper.gamedesk.ui.common.SectionHeader
@@ -53,6 +54,8 @@ import com.deeper.gamedesk.ui.session.PaymentDialog
 import com.deeper.gamedesk.ui.session.SessionItemsDialog
 import com.deeper.gamedesk.ui.session.StartSessionDialog
 import com.deeper.gamedesk.ui.theme.Spacing
+import com.deeper.gamedesk.ui.theme.WindowClass
+import com.deeper.gamedesk.ui.theme.rememberWindowClass
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -77,10 +80,14 @@ private fun currentBusinessDate(): LocalDate =
 fun HomeScreen(
     viewModel: HomeViewModel = appViewModel { HomeViewModel(it) },
     onOpenStations: (() -> Unit)? = null,
+    onOpenSales: (() -> Unit)? = null,
+    onOpenCustomers: (() -> Unit)? = null,
+    onOpenReports: (() -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val receipt by viewModel.receipt.collectAsStateWithLifecycle()
     val products by viewModel.products.collectAsStateWithLifecycle()
+    val insights by viewModel.insights.collectAsStateWithLifecycle()
     val customers by viewModel.customers.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -147,6 +154,15 @@ fun HomeScreen(
         ChipOption(HomeFilter.MAINTENANCE, stringResource(R.string.state_maintenance), state.cards.countFor(HomeFilter.MAINTENANCE)),
     )
 
+    val liveCards = visibleCards.filter { it.session != null }
+    val idleCards = visibleCards.filter { it.session == null }
+    val columns = when (rememberWindowClass()) {
+        WindowClass.COMPACT -> 2
+        WindowClass.MEDIUM -> 3
+        WindowClass.EXPANDED -> 4
+    }
+    val lowStock = products.count { it.trackStock && it.stockQty <= it.lowStockThreshold }
+
     CenteredContent {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -168,13 +184,14 @@ fun HomeScreen(
             // Revenue is what the shop earned; collected is what actually reached the drawer.
             // They are two figures with two labels and are never added together.
             item(key = "money") {
-                FinancialHeroCard(
-                    title = stringResource(R.string.home_money_title),
-                    primaryLabel = stringResource(R.string.home_revenue_today),
-                    primaryValue = Formatting.moneyWithSymbol(Money(state.summary.revenueTodayMinor), symbol),
-                    secondaryLabel = stringResource(R.string.home_collected_today),
-                    secondaryValue = Formatting.moneyWithSymbol(Money(state.summary.collectedTodayMinor), symbol),
-                    footnote = stringResource(R.string.home_collected_note),
+                RevenuePanel(summary = state.summary, insights = insights, symbol = symbol)
+            }
+            item(key = "actions") {
+                QuickActions(
+                    onSell = onOpenSales,
+                    onDevices = onOpenStations,
+                    onCustomers = onOpenCustomers,
+                    onReports = onOpenReports,
                 )
             }
             item(key = "opening") {
@@ -211,11 +228,14 @@ fun HomeScreen(
                     }
                 }
             } else {
-                item(key = "status") { StationStatusOverview(summary = state.summary) }
                 item(key = "stations-header") {
                     SectionHeader(
-                        title = stringResource(R.string.home_stations_title),
-                        supporting = stringResource(R.string.home_stations_count, state.cards.size),
+                        title = stringResource(R.string.home_floor_title),
+                        supporting = stringResource(
+                            R.string.home_floor_occupancy,
+                            state.summary.running + state.summary.paused,
+                            state.summary.total,
+                        ),
                     )
                 }
                 item(key = "filters") {
@@ -229,20 +249,43 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                } else {
-                    items(visibleCards, key = { it.station.id }) { card ->
-                        StationCardView(
-                            card = card,
-                            symbol = symbol,
-                            onStart = { startForStationId = card.station.id },
-                            onPause = { card.session?.let { viewModel.pause(it.id) } },
-                            onResume = { card.session?.let { viewModel.resume(it.id) } },
-                            onFinish = { finishForStationId = card.station.id },
-                            onExtend = { extendForStationId = card.station.id },
-                            onItems = { itemsForStationId = card.station.id },
-                        )
+                }
+                // Devices being played come first, with their full timer and bill.
+                items(liveCards, key = { it.station.id }) { card ->
+                    StationCardView(
+                        card = card,
+                        symbol = symbol,
+                        onStart = { startForStationId = card.station.id },
+                        onPause = { card.session?.let { viewModel.pause(it.id) } },
+                        onResume = { card.session?.let { viewModel.resume(it.id) } },
+                        onFinish = { finishForStationId = card.station.id },
+                        onExtend = { extendForStationId = card.station.id },
+                        onItems = { itemsForStationId = card.station.id },
+                    )
+                }
+                // Free and out-of-order devices are compact tiles, so the whole floor fits a glance.
+                items(idleCards.chunked(columns), key = { row -> "idle-" + row.first().station.id }) { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                        row.forEach { card ->
+                            IdleStationTile(
+                                card = card,
+                                symbol = symbol,
+                                onStart = { startForStationId = card.station.id },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(columns - row.size) { Spacer(modifier = Modifier.weight(1f)) }
                     }
                 }
+            }
+            if (lowStock > 0) {
+                item(key = "low-stock") { LowStockNotice(count = lowStock, onOpen = onOpenSales) }
+            }
+            if (insights.recent.isNotEmpty()) {
+                item(key = "recent") { RecentPaymentsCard(payments = insights.recent, symbol = symbol) }
+            }
+            if (insights.bestSellers.isNotEmpty()) {
+                item(key = "best") { BestSellersCard(products = insights.bestSellers, symbol = symbol) }
             }
         }
         SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))

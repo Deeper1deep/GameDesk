@@ -58,6 +58,13 @@ internal object Palette {
     val LightInfo = Color(0xFF1D4ED8)
     val LightDangerSolid = Color(0xFFB91C1C)
 
+    // ---- Money panel: the one deep-violet surface of the app, identical in both themes ----
+    val HeroTop = Color(0xFF4527C9)
+    val HeroBottom = Color(0xFF1D1452)
+    val HeroText = Color(0xFFFFFFFF)
+    val HeroTextSoft = Color(0xFFD5CEFF)
+    val HeroAccent = Color(0xFF5CE1F0)
+
     // ---- Chart series (distinct hues, each readable on its theme's card surface) ----------
     val DarkChart = listOf(
         Color(0xFF8B73FF),

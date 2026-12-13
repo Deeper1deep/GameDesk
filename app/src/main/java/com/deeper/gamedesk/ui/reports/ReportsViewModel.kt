@@ -36,11 +36,16 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 
+/** Sales of one day of a multi-day period. */
+data class DayTotal(val date: LocalDate, val minor: Long)
+
 data class ReportsUiState(
     val loaded: Boolean = false,
     val selection: PeriodSelection? = null,
     val today: LocalDate = LocalDate.of(1970, 1, 1),
     val report: PeriodReport? = null,
+    /** Day-by-day sales for periods of 2 to 31 days; empty otherwise. */
+    val daily: List<DayTotal> = emptyList(),
     val stations: List<StationPerformance> = emptyList(),
     val topProducts: List<ProductSold> = emptyList(),
     /** Everything still owed to the shop, whatever the selected period. */
@@ -117,6 +122,7 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
             // Without VIEW_REPORTS the tab is hidden and these reads refuse;
             // the empty state is only a fallback, never fabricated figures.
             report = (container.reports.report(from, to) as? Outcome.Ok)?.value,
+            daily = dailyTotals(sel),
             stations = (container.reports.stationPerformance(from, to) as? Outcome.Ok)?.value
                 ?: emptyList(),
             topProducts = (container.reports.topProducts(from, to) as? Outcome.Ok)?.value
@@ -137,6 +143,19 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
             shopName = settings.shopName,
             paymentMethods = settings.enabledMethods(),
         )
+    }
+
+    /** Same figure as "total sales", one day at a time. Days that have not started are left out. */
+    private suspend fun dailyTotals(sel: PeriodSelection): List<DayTotal> {
+        val last = if (sel.endDate.isAfter(today())) today() else sel.endDate
+        val days = generateSequence(sel.startDate) { it.plusDays(1) }.takeWhile { !it.isAfter(last) }.take(32).toList()
+        if (days.size !in 2..31) return emptyList()
+        return days.map { day ->
+            val from = BusinessDay.startOf(day, zone())
+            val to = BusinessDay.endExclusiveOf(day, zone())
+            val report = (container.reports.report(from, to) as? Outcome.Ok)?.value
+            DayTotal(day, report?.totalSales?.minor ?: 0L)
+        }
     }
 
     fun setMode(mode: PeriodMode) {

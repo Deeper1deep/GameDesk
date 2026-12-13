@@ -1,5 +1,6 @@
 package com.deeper.gamedesk.ui.customers
 
+import com.deeper.gamedesk.ui.common.Monogram
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -156,6 +157,7 @@ private fun CustomerRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
+            Monogram(customer.name)
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 Text(
                     text = customer.name,

@@ -1,5 +1,10 @@
 package com.deeper.gamedesk.ui.stations
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.text.style.TextOverflow
+import com.deeper.gamedesk.ui.common.SearchField
+import com.deeper.gamedesk.ui.theme.WindowClass
+import com.deeper.gamedesk.ui.theme.rememberWindowClass
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -73,10 +77,16 @@ internal fun DeviceListContent(
     onAddStation: () -> Unit,
 ) {
     var filter by rememberSaveable { mutableStateOf(DeviceFilter.ALL) }
+    var query by rememberSaveable { mutableStateOf("") }
+    val columns = when (rememberWindowClass()) {
+        WindowClass.COMPACT -> 2
+        WindowClass.MEDIUM -> 3
+        WindowClass.EXPANDED -> 4
+    }
 
     val active = remember(cards) { cards.filter { !it.station.archived } }
-    val shown = remember(active, filter) {
-        active.filter { card -> filter.matches(card) }.sortedWith(
+    val shown = remember(active, filter, query) {
+        active.filter { card -> filter.matches(card) && card.station.matchesQuery(query) }.sortedWith(
             compareBy<StationCard>(
                 { StationTypeDisplayOrder.indexOf(it.station.type) },
                 { it.station.number },
@@ -120,6 +130,13 @@ internal fun DeviceListContent(
                     subtitle = stringResource(R.string.devices_count, active.size),
                 )
             }
+            item(key = "search") {
+                SearchField(
+                    query = query,
+                    onQueryChange = { query = it },
+                    placeholder = stringResource(R.string.field_device_search),
+                )
+            }
             item(key = "filters") {
                 FilterChips(options = options, selected = filter, onSelect = { filter = it })
             }
@@ -144,16 +161,25 @@ internal fun DeviceListContent(
                         title = stringResource(R.string.stations_no_results_title),
                         message = stringResource(R.string.stations_no_results_message),
                         actionLabel = stringResource(R.string.home_filter_all),
-                        onAction = { filter = DeviceFilter.ALL },
+                        onAction = {
+                            filter = DeviceFilter.ALL
+                            query = ""
+                        },
                     )
                 }
             } else {
-                items(shown, key = { it.station.id }) { card ->
-                    DeviceListRow(
-                        card = card,
-                        symbol = symbol,
-                        onClick = { onOpen(card.station) },
-                    )
+                items(shown.chunked(columns), key = { row -> row.first().station.id }) { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        row.forEach { card ->
+                            DeviceTile(
+                                card = card,
+                                symbol = symbol,
+                                onClick = { onOpen(card.station) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        repeat(columns - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                    }
                 }
             }
         }
@@ -168,12 +194,19 @@ internal fun DeviceListContent(
     }
 }
 
-/** One device: name, hourly price, the live time of an open session, and its state pill. */
+private fun Station.matchesQuery(query: String): Boolean {
+    val wanted = query.trim()
+    return wanted.isEmpty() || name.contains(wanted, ignoreCase = true) ||
+        number.toString() == wanted || type.name.contains(wanted, ignoreCase = true)
+}
+
+/** One device: its state, name, type and price, and the live time of an open session. */
 @Composable
-private fun DeviceListRow(
+private fun DeviceTile(
     card: StationCard,
     symbol: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val tokens = GameDeskTokens.colors
     val scheme = MaterialTheme.colorScheme
@@ -197,57 +230,38 @@ private fun DeviceListRow(
     }
 
     GDCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier,
         onClick = onClick,
         tone = tone,
         contentPadding = Spacing.md,
         spacing = Spacing.sm,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-            ) {
-                Text(
-                    text = card.station.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = scheme.onSurface,
-                )
-                Text(
-                    text = stringResource(
-                        R.string.station_number_and_type,
-                        card.station.number,
-                        card.station.type.label(),
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                )
-                Text(
-                    text = stringResource(
-                        R.string.label_rate_per_hour,
-                        Formatting.moneyWithSymbol(Money(card.station.hourlyRateMinor), symbol),
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = scheme.onSurfaceVariant,
-                )
-                if (card.session != null) {
-                    Text(
-                        text = Formatting.duration(remaining ?: card.activeMillis),
-                        style = GDText.timerCompact,
-                        color = timerColor,
-                    )
-                }
-            }
-            StatusPill(text = stateText, color = stateColor)
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = scheme.onSurfaceVariant,
-            )
-        }
+        StatusPill(text = stateText, color = stateColor)
+        Text(
+            text = card.station.name,
+            style = MaterialTheme.typography.titleMedium,
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = stringResource(R.string.station_number_and_type, card.station.number, card.station.type.label()),
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+        )
+        Text(
+            text = stringResource(
+                R.string.label_rate_per_hour,
+                Formatting.moneyWithSymbol(Money(card.station.hourlyRateMinor), symbol),
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = scheme.onSurfaceVariant,
+        )
+        // Always present so tiles in a row keep the same height.
+        Text(
+            text = if (card.session != null) Formatting.duration(remaining ?: card.activeMillis) else "--:--:--",
+            style = GDText.timerCompact,
+            color = if (card.session != null) timerColor else tokens.cardBorder,
+        )
     }
 }

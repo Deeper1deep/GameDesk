@@ -29,6 +29,8 @@
     <string name="report_open_sessions">جلسات مفتوحة حاليًا: %1$d (تُحسب في اليوم الذي تنتهي فيه)</string>
 
     <!-- Sections -->
+    <string name="report_section_trend">المبيعات يومًا بيوم</string>
+    <string name="report_section_sources">مصادر الدخل</string>
     <string name="report_section_collected">المحصّل حسب طريقة الدفع</string>
     <string name="report_section_stations">أداء الأجهزة</string>
     <string name="report_station_line">%1$d جلسة • %2$s</string>

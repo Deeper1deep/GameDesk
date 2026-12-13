@@ -1,5 +1,6 @@
 package com.deeper.gamedesk.ui.products
 
+import com.deeper.gamedesk.ui.common.Monogram
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -148,6 +149,7 @@ private fun ProductRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
+            Monogram(product.name)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = product.name,

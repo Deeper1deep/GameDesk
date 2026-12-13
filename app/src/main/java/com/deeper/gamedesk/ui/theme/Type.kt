@@ -2,17 +2,29 @@ package com.deeper.gamedesk.ui.theme
 
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.sp
+import com.deeper.gamedesk.R
 
 /**
  * Arabic letters must never get extra letter spacing: it breaks the joining between letters.
- * Line heights are generous (about 1.5x) because Arabic marks need the room. The system font is
- * used on purpose: it needs no download and always has Arabic glyphs.
+ * Line heights are generous (about 1.5x) because Arabic marks need the room. The brand face is
+ * IBM Plex Sans Arabic (OFL, see /licenses), bundled so it works offline and looks the same on
+ * every phone; its Latin glyphs and even-width digits come from the same family.
  */
+val BrandFont = FontFamily(
+    Font(R.font.plex_arabic_regular, FontWeight.Normal),
+    Font(R.font.plex_arabic_medium, FontWeight.Medium),
+    Font(R.font.plex_arabic_semibold, FontWeight.SemiBold),
+    Font(R.font.plex_arabic_bold, FontWeight.Bold),
+    Font(R.font.plex_arabic_bold, FontWeight.ExtraBold),
+)
+
 private fun style(size: Int, line: Int, weight: FontWeight) = TextStyle(
+    fontFamily = BrandFont,
     fontSize = size.sp,
     lineHeight = line.sp,
     fontWeight = weight,
@@ -44,11 +56,11 @@ val GameDeskTypography = Typography(
 )
 
 /**
- * Styles for numbers. Money uses tabular figures so columns line up; timers use a monospaced face
+ * Styles for numbers. Money uses tabular figures so columns line up; timers use the same even-width digits
  * and are always left-to-right, so "12:05:09" never flips inside right-to-left text.
  */
 object GDText {
-    private val figures = TextStyle(letterSpacing = 0.sp, fontFeatureSettings = "tnum")
+    private val figures = TextStyle(fontFamily = BrandFont, letterSpacing = 0.sp, fontFeatureSettings = "tnum")
 
     /** The one big financial number of a screen. */
     val figureHero = figures.copy(fontSize = 34.sp, lineHeight = 44.sp, fontWeight = FontWeight.ExtraBold)
@@ -65,7 +77,8 @@ object GDText {
         lineHeight = 48.sp,
 
         fontWeight = FontWeight.Bold,
-        fontFamily = FontFamily.Monospace,
+        fontFamily = BrandFont,
+        fontFeatureSettings = "tnum",
         letterSpacing = 0.sp,
         textDirection = TextDirection.Ltr,
     )

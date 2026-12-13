@@ -35,7 +35,7 @@
 
     <string name="home_running">قيد الاستخدام</string>
     <string name="home_paused">متوقفة مؤقتًا</string>
-    <string name="home_revenue_today">إيرادات اليوم</string>
+    <string name="home_revenue_today">إيراد الأجهزة اليوم</string>
     <string name="home_collected_today">المحصّل اليوم</string>
     <string name="home_no_stations">لا توجد أجهزة بعد. أضف أول جهاز من تبويب الأجهزة.</string>
 
