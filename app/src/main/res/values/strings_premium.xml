@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_vs_average">مقارنة بمتوسط الأيام السابقة</string>
+    <string name="home_idle_title">أجهزة جاهزة</string>
+    <string name="home_live_title">جلسات جارية</string>
+    <string name="pos_total_label">الإجمالي</string>
+    <string name="pos_checkout">إتمام الدفع</string>
+    <string name="pos_cart_idle">السلة فارغة</string>
+    <string name="pos_cart_idle_hint">اضغط على منتج لإضافته</string>
+    <string name="pos_add_to_cart">إضافة %1$s إلى السلة</string>
+    <string name="reports_empty_title">لا توجد بيانات في هذه الفترة</string>
+    <string name="reports_empty_message">جرّب فترة أخرى، أو ابدأ جلسة أو عملية بيع لتظهر الأرقام هنا.</string>
+    <string name="devices_type_header">%1$s • %2$d</string>
+</resources>

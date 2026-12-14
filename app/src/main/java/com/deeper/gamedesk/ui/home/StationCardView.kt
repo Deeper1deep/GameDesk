@@ -6,44 +6,45 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.ui.common.CardTone
+import com.deeper.gamedesk.ui.common.DeviceGlyphTile
 import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.GDButtonStyle
 import com.deeper.gamedesk.ui.common.GDCard
-import com.deeper.gamedesk.ui.common.KeyValueRow
-import com.deeper.gamedesk.ui.common.SessionTimer
-import com.deeper.gamedesk.ui.common.StatusPill
+import com.deeper.gamedesk.ui.common.SquareIconAction
+import com.deeper.gamedesk.ui.common.StateLabel
+import com.deeper.gamedesk.ui.common.TimerTone
 import com.deeper.gamedesk.ui.common.label
 import com.deeper.gamedesk.ui.common.timerTone
+import com.deeper.gamedesk.ui.theme.GDText
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
-import com.deeper.gamedesk.ui.theme.Sizes
 import com.deeper.gamedesk.ui.theme.Spacing
 
 /**
- * One station on the dashboard. The card adapts to the station's state and only offers the actions
- * that make sense in it: a free station can start, a running one can pause or finish, a paused one
- * can resume or finish, and one in maintenance offers nothing.
+ * A device with a session, drawn compactly: identity and live timer on top, the running bill in a
+ * single strip, and one row of actions. The card only offers what makes sense in its state: a
+ * running one can pause or finish, a paused one can resume or finish. Products can be added to any
+ * open session, and a planned session can also be extended.
  */
 @Composable
 internal fun StationCardView(
@@ -71,85 +72,77 @@ internal fun StationCardView(
         else -> CardTone.SURFACE
     }
     val session = card.session
+    val remaining = card.remainingMillis
+    val timerTone = timerTone(remaining, paused = card.state == CardState.PAUSED)
+    val timerColor = when (timerTone) {
+        TimerTone.NORMAL -> scheme.onSurface
+        TimerTone.WARNING, TimerTone.PAUSED -> tokens.warning
+        TimerTone.DONE, TimerTone.OVERTIME -> tokens.danger
+        TimerTone.IDLE -> scheme.onSurfaceVariant
+    }
+    // An open session counts up; a planned one counts down, then shows the overtime with a plus.
+    val timerText = when {
+        remaining == null -> Formatting.duration(card.activeMillis)
+        remaining >= 0 -> Formatting.duration(remaining)
+        else -> "+" + Formatting.duration(-remaining)
+    }
+    val timerLabel = when {
+        remaining == null -> R.string.label_elapsed
+        remaining > 0 -> R.string.label_time_left
+        card.state == CardState.RUNNING && remaining < 0 -> R.string.label_overtime
+        else -> R.string.label_time_up
+    }
 
-    GDCard(modifier = modifier.fillMaxWidth(), tone = tone) {
+    GDCard(
+        modifier = modifier.fillMaxWidth(),
+        tone = tone,
+        contentPadding = Spacing.md,
+        spacing = Spacing.md,
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
+            DeviceGlyphTile(type = card.station.type, tint = stateColor)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = card.station.name,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                val customer = session?.customerName
                 Text(
-                    text = stringResource(R.string.station_number_and_type, card.station.number, card.station.type.label()),
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = if (!customer.isNullOrBlank()) customer else card.station.type.label(),
+                    style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                StateLabel(text = stateText, color = stateColor)
             }
-            StatusPill(text = stateText, color = stateColor)
+            if (session != null) {
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = timerText,
+                        style = GDText.timerCompact.copy(textDirection = TextDirection.Ltr),
+                        color = timerColor,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = stringResource(timerLabel),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        textAlign = TextAlign.End,
+                    )
+                }
+            }
         }
 
         if (session != null) {
-            StationTimer(card)
-            val customer = session.customerName
-            if (!customer.isNullOrBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    Icon(
-                        imageVector = Icons.Rounded.Person,
-                        contentDescription = null,
-                        tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.size(Sizes.iconSm),
-                    )
-                    Text(text = customer, style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
-                }
-            }
-            Text(
-                text = stringResource(
-                    R.string.label_rate_per_hour,
-                    Formatting.moneyWithSymbol(Money(session.hourlyRateMinor), symbol),
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-            )
-            // The running bill: play time plus the products added so far.
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.small)
-                    .background(scheme.surfaceVariant)
-                    .padding(Spacing.md),
-                verticalArrangement = Arrangement.spacedBy(Spacing.xs),
-            ) {
-                KeyValueRow(
-                    label = stringResource(R.string.home_card_play_charge),
-                    value = Formatting.moneyWithSymbol(Money(card.playChargeMinor), symbol),
-                )
-                if (card.itemsMinor > 0) {
-                    KeyValueRow(
-                        label = stringResource(R.string.home_card_products),
-                        value = Formatting.moneyWithSymbol(Money(card.itemsMinor), symbol),
-                    )
-                }
-                HorizontalDivider(color = tokens.cardBorder)
-                KeyValueRow(
-                    label = stringResource(R.string.home_card_bill_total),
-                    value = Formatting.moneyWithSymbol(Money(card.playChargeMinor + card.itemsMinor), symbol),
-                    emphasized = true,
-                )
-            }
-        } else if (card.state != CardState.MAINTENANCE) {
-            Text(
-                text = stringResource(
-                    R.string.label_rate_per_hour,
-                    Formatting.moneyWithSymbol(Money(card.station.hourlyRateMinor), symbol),
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = scheme.onSurfaceVariant,
-            )
+            BillStrip(card = card, symbol = symbol)
         }
 
         when (card.state) {
@@ -159,124 +152,96 @@ internal fun StationCardView(
                 icon = Icons.Rounded.PlayArrow,
                 modifier = Modifier.fillMaxWidth(),
             )
-            CardState.RUNNING -> Row(
+            CardState.RUNNING, CardState.PAUSED -> Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-            ) {
-                GDButton(
-                    text = stringResource(R.string.action_pause),
-                    onClick = onPause,
-                    style = GDButtonStyle.SECONDARY,
-                    icon = Icons.Rounded.Pause,
-                    modifier = Modifier.weight(1f),
-                )
-                GDButton(
-                    text = stringResource(R.string.action_finish),
-                    onClick = onFinish,
-                    style = GDButtonStyle.DANGER,
-                    icon = Icons.Rounded.Stop,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            CardState.PAUSED -> Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-            ) {
-                GDButton(
-                    text = stringResource(R.string.action_resume),
-                    onClick = onResume,
-                    icon = Icons.Rounded.PlayArrow,
-                    modifier = Modifier.weight(1f),
-                )
-                GDButton(
-                    text = stringResource(R.string.action_finish),
-                    onClick = onFinish,
-                    style = GDButtonStyle.DANGER,
-                    icon = Icons.Rounded.Stop,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            CardState.MAINTENANCE -> Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Build,
-                    contentDescription = null,
-                    tint = tokens.danger,
-                    modifier = Modifier.size(Sizes.iconSm),
-                )
-                Text(
-                    text = stringResource(R.string.station_in_maintenance),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.danger,
-                )
-            }
-        }
-
-        // Products can be added to any open session. A planned session can also be extended: while
-        // it runs, while it is paused, and after it stopped at its planned end.
-        val canExtend = session != null && card.plannedMillis != null
-        if (session != null) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(Spacing.md),
-            ) {
-                GDButton(
-                    text = stringResource(R.string.action_add_products),
-                    onClick = onItems,
-                    style = GDButtonStyle.OUTLINE,
-                    icon = Icons.Rounded.ShoppingCart,
-                    compact = true,
-                    modifier = Modifier.weight(1f),
-                )
-                if (canExtend) {
+                if (card.state == CardState.RUNNING) {
                     GDButton(
-                        text = stringResource(R.string.action_extend),
-                        onClick = onExtend,
-                        style = GDButtonStyle.OUTLINE,
-                        icon = Icons.Rounded.Schedule,
+                        text = stringResource(R.string.action_pause),
+                        onClick = onPause,
+                        style = GDButtonStyle.SECONDARY,
+                        icon = Icons.Rounded.Pause,
+                        compact = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    GDButton(
+                        text = stringResource(R.string.action_resume),
+                        onClick = onResume,
+                        icon = Icons.Rounded.PlayArrow,
                         compact = true,
                         modifier = Modifier.weight(1f),
                     )
                 }
+                GDButton(
+                    text = stringResource(R.string.action_finish),
+                    onClick = onFinish,
+                    style = GDButtonStyle.DANGER,
+                    icon = Icons.Rounded.Stop,
+                    compact = true,
+                    modifier = Modifier.weight(1f),
+                )
+                SquareIconAction(
+                    icon = Icons.Rounded.ShoppingCart,
+                    label = stringResource(R.string.action_add_products),
+                    onClick = onItems,
+                )
+                if (card.plannedMillis != null) {
+                    SquareIconAction(
+                        icon = Icons.Rounded.Schedule,
+                        label = stringResource(R.string.action_extend),
+                        onClick = onExtend,
+                    )
+                }
             }
+            CardState.MAINTENANCE -> Unit
         }
     }
 }
 
-/**
- * The big timer of a station with a session. An open-ended session counts up. A session with a
- * planned duration counts DOWN, turns amber in the last minutes and red when the time is over,
- * then shows the overtime with a plus sign. The elapsed time stays visible underneath.
- */
+/** The running bill in one strip: what makes it up on the start side, the total on the end side. */
 @Composable
-private fun StationTimer(card: StationCard) {
-    val remaining = card.remainingMillis
-    val tone = timerTone(remaining, paused = card.state == CardState.PAUSED)
-
-    if (remaining == null) {
-        SessionTimer(
-            text = Formatting.duration(card.activeMillis),
-            tone = tone,
-            label = stringResource(R.string.label_elapsed),
-        )
-        return
+private fun BillStrip(card: StationCard, symbol: String) {
+    val scheme = MaterialTheme.colorScheme
+    fun money(minor: Long) = Formatting.moneyWithSymbol(Money(minor), symbol)
+    val session = card.session ?: return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .background(scheme.surfaceVariant.copy(alpha = 0.7f))
+            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = stringResource(R.string.label_rate_per_hour, money(session.hourlyRateMinor)),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.home_card_play_charge) + " " + money(card.playChargeMinor) +
+                    if (card.itemsMinor > 0) " • " + stringResource(R.string.home_card_products) + " " + money(card.itemsMinor) else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 2,
+            )
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = stringResource(R.string.home_card_bill_total),
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+            )
+            Text(
+                text = money(card.playChargeMinor + card.itemsMinor),
+                style = GDText.figureSmall,
+                color = scheme.onSurface,
+                maxLines = 1,
+            )
+        }
     }
-
-    val labelRes = when {
-        remaining > 0 -> R.string.label_time_left
-        card.state == CardState.RUNNING && remaining < 0 -> R.string.label_overtime
-        else -> R.string.label_time_up
-    }
-    SessionTimer(
-        text = if (remaining >= 0) Formatting.duration(remaining) else "+" + Formatting.duration(-remaining),
-        tone = tone,
-        label = stringResource(labelRes),
-    )
-    Text(
-        text = stringResource(R.string.label_elapsed) + ": " + Formatting.duration(card.activeMillis),
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
 }

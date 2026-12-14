@@ -71,10 +71,13 @@ fun GDCard(
         CardTone.OUTLINED -> Color.Transparent
         CardTone.LIVE -> tokens.liveWash.compositeOver(scheme.surface)
     }
+    val light = isLightSurface()
+    // Depth, not outlines: dark surfaces separate by tone alone, light ones by a whisper of shadow.
     val border = when (tone) {
         CardTone.RAISED -> null
         CardTone.LIVE -> BorderStroke(1.dp, scheme.primary.copy(alpha = 0.55f))
-        else -> BorderStroke(1.dp, tokens.cardBorder)
+        CardTone.SURFACE -> if (light) BorderStroke(1.dp, tokens.cardBorder.copy(alpha = 0.55f)) else null
+        CardTone.OUTLINED -> BorderStroke(1.dp, tokens.cardBorder)
     }
     val tappable = if (onClick != null) {
         Modifier.clickable(role = Role.Button, onClick = onClick)
@@ -87,6 +90,7 @@ fun GDCard(
         color = container,
         contentColor = scheme.onSurface,
         border = border,
+        shadowElevation = if (light && tone == CardTone.SURFACE) 1.dp else 0.dp,
     ) {
         Column(
             modifier = Modifier
@@ -112,12 +116,12 @@ fun StatusPill(text: String, color: Color, modifier: Modifier = Modifier) {
         modifier = modifier
             .clip(CircleShape)
             .background(color.copy(alpha = 0.10f))
-            .padding(horizontal = Spacing.md, vertical = Spacing.xs),
+            .padding(horizontal = 10.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        StatusIndicator(color = color)
-        Text(text = text, color = color, style = MaterialTheme.typography.labelLarge)
+        StatusIndicator(color = color, size = 7.dp)
+        Text(text = text, color = color, style = MaterialTheme.typography.labelMedium)
     }
 }
 

@@ -48,15 +48,17 @@ fun <T> FilterChips(
                             Text(
                                 text = option.count.toString(),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                color = if (isSelected) scheme.onPrimary else scheme.onSurfaceVariant,
                             )
                         }
                     }
                 },
-                shape = MaterialTheme.shapes.small,
+                shape = androidx.compose.foundation.shape.CircleShape,
+                border = null,
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = scheme.primaryContainer,
-                    selectedLabelColor = scheme.onPrimaryContainer,
+                    containerColor = scheme.surfaceVariant.copy(alpha = 0.7f),
+                    selectedContainerColor = scheme.primary,
+                    selectedLabelColor = scheme.onPrimary,
                 ),
             )
         }

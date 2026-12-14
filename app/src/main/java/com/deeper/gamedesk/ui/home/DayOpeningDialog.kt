@@ -2,6 +2,19 @@ package com.deeper.gamedesk.ui.home
 
 import com.deeper.gamedesk.ui.common.AppSheet
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.deeper.gamedesk.ui.theme.GameDeskTokens
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,32 +49,42 @@ fun DayOpeningCard(
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    GDCard(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpen),
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+            .clickable(role = Role.Button, onClick = onOpen)
+            .heightIn(min = 52.dp)
+            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
     ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.day_opening_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+        Icon(
+            imageVector = Icons.Rounded.Payments,
+            contentDescription = null,
+            tint = GameDeskTokens.colors.accentText,
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            text = stringResource(R.string.day_opening_title),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = if (openingCashMinor == null) {
+                stringResource(R.string.day_opening_not_recorded)
+            } else {
+                stringResource(
+                    R.string.day_opening_recorded,
+                    Formatting.moneyWithSymbol(Money(openingCashMinor), symbol),
                 )
-                Text(
-                    text = if (openingCashMinor == null) {
-                        stringResource(R.string.day_opening_not_recorded)
-                    } else {
-                        stringResource(
-                            R.string.day_opening_recorded,
-                            Formatting.moneyWithSymbol(Money(openingCashMinor), symbol),
-                        )
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.End,
+        )
     }
 }
 

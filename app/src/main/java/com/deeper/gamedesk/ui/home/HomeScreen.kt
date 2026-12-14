@@ -156,11 +156,6 @@ fun HomeScreen(
 
     val liveCards = visibleCards.filter { it.session != null }
     val idleCards = visibleCards.filter { it.session == null }
-    val columns = when (rememberWindowClass()) {
-        WindowClass.COMPACT -> 2
-        WindowClass.MEDIUM -> 3
-        WindowClass.EXPANDED -> 4
-    }
     val lowStock = products.count { it.trackStock && it.stockQty <= it.lowStockThreshold }
 
     CenteredContent {
@@ -184,10 +179,10 @@ fun HomeScreen(
             // Revenue is what the shop earned; collected is what actually reached the drawer.
             // They are two figures with two labels and are never added together.
             item(key = "money") {
-                RevenuePanel(summary = state.summary, insights = insights, symbol = symbol)
-            }
-            item(key = "actions") {
-                QuickActions(
+                RevenuePanel(
+                    summary = state.summary,
+                    insights = insights,
+                    symbol = symbol,
                     onSell = onOpenSales,
                     onDevices = onOpenStations,
                     onCustomers = onOpenCustomers,
@@ -263,18 +258,15 @@ fun HomeScreen(
                         onItems = { itemsForStationId = card.station.id },
                     )
                 }
-                // Free and out-of-order devices are compact tiles, so the whole floor fits a glance.
-                items(idleCards.chunked(columns), key = { row -> "idle-" + row.first().station.id }) { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                        row.forEach { card ->
-                            IdleStationTile(
-                                card = card,
-                                symbol = symbol,
-                                onStart = { startForStationId = card.station.id },
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                        repeat(columns - row.size) { Spacer(modifier = Modifier.weight(1f)) }
+                // Free and out-of-order devices share one quiet panel, one row each, so the whole
+                // floor fits a glance and an odd number of devices never leaves a gap.
+                if (idleCards.isNotEmpty()) {
+                    item(key = "idle") {
+                        IdleDevicesPanel(
+                            cards = idleCards,
+                            symbol = symbol,
+                            onStart = { startForStationId = it.station.id },
+                        )
                     }
                 }
             }

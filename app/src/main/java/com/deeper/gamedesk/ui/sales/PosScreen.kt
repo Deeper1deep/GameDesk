@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -38,7 +39,7 @@ import com.deeper.gamedesk.ui.theme.Spacing
 import kotlinx.coroutines.delay
 
 // Product cards never get narrower than this: two across on a phone, more on a tablet.
-private val ProductCardMinWidth = Spacing.xxl * 5
+private val ProductCardMinWidth = 136.dp
 
 // Room under the last product for the cart bar and the bottom navigation bar.
 private val BottomClearance = Spacing.xxl * 4
@@ -142,15 +143,6 @@ fun PosScreen(
                             FilterChips(options = options, selected = activeCategory, onSelect = { category = it })
                         }
                     }
-                    if (lines.isEmpty()) {
-                        item(key = "hint", span = { GridItemSpan(maxLineSpan) }) {
-                            Text(
-                                text = stringResource(R.string.pos_hint_tap),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
                     if (visible.isEmpty()) {
                         item(key = "no-results", span = { GridItemSpan(maxLineSpan) }) {
                             EmptyState(
@@ -176,11 +168,15 @@ fun PosScreen(
                     }
                 }
             }
-            if (lines.isNotEmpty()) {
+            if (state.products.isNotEmpty()) {
                 PosCartBar(
                     itemCount = lines.itemCount(),
-                    subtotalText = Formatting.moneyWithSymbol(subtotal, symbol),
+                    totalText = Formatting.moneyWithSymbol(if (cartQuote.valid) cartQuote.total else subtotal, symbol),
                     onOpen = { showCart = true },
+                    onCheckout = {
+                        viewModel.clearError()
+                        showPayment = true
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(Spacing.lg),

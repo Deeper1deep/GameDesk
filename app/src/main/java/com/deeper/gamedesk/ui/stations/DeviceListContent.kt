@@ -1,5 +1,17 @@
 package com.deeper.gamedesk.ui.stations
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.deeper.gamedesk.ui.common.DeviceGlyph
+import com.deeper.gamedesk.ui.common.DeviceGlyphTile
+import com.deeper.gamedesk.ui.common.ListPanel
+import com.deeper.gamedesk.ui.common.PanelDivider
+import com.deeper.gamedesk.ui.common.StateLabel
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.ui.text.style.TextOverflow
 import com.deeper.gamedesk.ui.common.SearchField
@@ -78,11 +90,6 @@ internal fun DeviceListContent(
 ) {
     var filter by rememberSaveable { mutableStateOf(DeviceFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }
-    val columns = when (rememberWindowClass()) {
-        WindowClass.COMPACT -> 2
-        WindowClass.MEDIUM -> 3
-        WindowClass.EXPANDED -> 4
-    }
 
     val active = remember(cards) { cards.filter { !it.station.archived } }
     val shown = remember(active, filter, query) {
@@ -168,17 +175,29 @@ internal fun DeviceListContent(
                     )
                 }
             } else {
-                items(shown.chunked(columns), key = { row -> row.first().station.id }) { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                        row.forEach { card ->
-                            DeviceTile(
-                                card = card,
-                                symbol = symbol,
-                                onClick = { onOpen(card.station) },
-                                modifier = Modifier.weight(1f),
-                            )
+                // One panel per device type: rows, not boxes, so any count of devices stays balanced.
+                shown.groupBy { it.station.type }.forEach { (type, group) ->
+                    item(key = "type-" + type.name) {
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.xs),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                            ) {
+                                DeviceGlyph(type = type, tint = GameDeskTokens.colors.accentText, size = 20.dp)
+                                Text(
+                                    text = stringResource(R.string.devices_type_header, type.label(), group.size),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            ListPanel {
+                                group.forEachIndexed { index, card ->
+                                    if (index > 0) PanelDivider()
+                                    DeviceRow(card = card, symbol = symbol, onClick = { onOpen(card.station) })
+                                }
+                            }
                         }
-                        repeat(columns - row.size) { Spacer(modifier = Modifier.weight(1f)) }
                     }
                 }
             }
@@ -200,13 +219,15 @@ private fun Station.matchesQuery(query: String): Boolean {
         number.toString() == wanted || type.name.contains(wanted, ignoreCase = true)
 }
 
-/** One device: its state, name, type and price, and the live time of an open session. */
+/**
+ * One device as a row: its glyph tinted by state, name and price, and on the end the live time of an
+ * open session (or just the state). A running row also gets a faint wash so the busy ones stand out.
+ */
 @Composable
-private fun DeviceTile(
+private fun DeviceRow(
     card: StationCard,
     symbol: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val tokens = GameDeskTokens.colors
     val scheme = MaterialTheme.colorScheme
@@ -216,11 +237,6 @@ private fun DeviceTile(
         CardState.PAUSED -> stringResource(R.string.devices_state_stopped) to tokens.warning
         CardState.MAINTENANCE -> stringResource(R.string.state_maintenance) to tokens.danger
     }
-    val tone = when (card.state) {
-        CardState.RUNNING -> CardTone.LIVE
-        CardState.MAINTENANCE -> CardTone.OUTLINED
-        else -> CardTone.SURFACE
-    }
     val remaining = card.remainingMillis
     val timerColor = when (timerTone(remaining, paused = card.state == CardState.PAUSED)) {
         TimerTone.NORMAL -> scheme.onSurface
@@ -228,40 +244,47 @@ private fun DeviceTile(
         TimerTone.DONE, TimerTone.OVERTIME -> tokens.danger
         TimerTone.IDLE -> scheme.onSurfaceVariant
     }
-
-    GDCard(
-        modifier = modifier,
-        onClick = onClick,
-        tone = tone,
-        contentPadding = Spacing.md,
-        spacing = Spacing.sm,
+    val live = card.state == CardState.RUNNING
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (live) tokens.liveWash else Color.Transparent)
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 68.dp)
+            .padding(horizontal = Spacing.md, vertical = Spacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
     ) {
-        StatusPill(text = stateText, color = stateColor)
-        Text(
-            text = card.station.name,
-            style = MaterialTheme.typography.titleMedium,
-            color = scheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = stringResource(R.string.station_number_and_type, card.station.number, card.station.type.label()),
-            style = MaterialTheme.typography.bodySmall,
-            color = scheme.onSurfaceVariant,
-        )
-        Text(
-            text = stringResource(
-                R.string.label_rate_per_hour,
-                Formatting.moneyWithSymbol(Money(card.station.hourlyRateMinor), symbol),
-            ),
-            style = MaterialTheme.typography.bodySmall,
-            color = scheme.onSurfaceVariant,
-        )
-        // Always present so tiles in a row keep the same height.
-        Text(
-            text = if (card.session != null) Formatting.duration(remaining ?: card.activeMillis) else "--:--:--",
-            style = GDText.timerCompact,
-            color = if (card.session != null) timerColor else tokens.cardBorder,
-        )
+        DeviceGlyphTile(type = card.station.type, tint = stateColor)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = card.station.name,
+                style = MaterialTheme.typography.titleSmall,
+                color = scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "#" + card.station.number + " • " + stringResource(
+                    R.string.label_rate_per_hour,
+                    Formatting.moneyWithSymbol(Money(card.station.hourlyRateMinor), symbol),
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            if (card.session != null) {
+                Text(
+                    text = Formatting.duration(remaining ?: card.activeMillis),
+                    style = GDText.timerCompact.copy(fontSize = 18.sp, lineHeight = 24.sp),
+                    color = timerColor,
+                    maxLines = 1,
+                )
+            }
+            StateLabel(text = stateText, color = stateColor)
+        }
     }
 }

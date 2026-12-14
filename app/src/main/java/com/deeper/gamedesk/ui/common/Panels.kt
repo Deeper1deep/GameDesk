@@ -122,18 +122,25 @@ fun IconBadge(icon: ImageVector, modifier: Modifier = Modifier) {
 
 /** A row that opens another page. */
 @Composable
-fun NavRow(icon: ImageVector, title: String, supporting: String, onClick: () -> Unit) {
+fun NavRow(
+    icon: ImageVector,
+    title: String,
+    supporting: String,
+    onClick: () -> Unit,
+    tint: androidx.compose.ui.graphics.Color = GameDeskTokens.colors.accentText,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 60.dp)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = Spacing.md, vertical = Spacing.md),
+            .padding(horizontal = Spacing.md, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md),
     ) {
-        IconBadge(icon)
+        TintedIcon(icon = icon, tint = tint)
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
             Text(
                 text = supporting,
                 style = MaterialTheme.typography.bodySmall,
@@ -143,7 +150,7 @@ fun NavRow(icon: ImageVector, title: String, supporting: String, onClick: () -> 
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = GameDeskTokens.colors.accentText,
+            tint = GameDeskTokens.colors.textMuted,
         )
     }
 }

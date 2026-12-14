@@ -50,20 +50,15 @@ internal fun HomeHeader(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = shopName,
-                style = MaterialTheme.typography.labelLarge,
-                color = GameDeskTokens.colors.accentText,
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = stringResource(R.string.nav_home),
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.semantics { heading() },
             )
             Text(
                 text = dateText,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

@@ -1,6 +1,21 @@
 package com.deeper.gamedesk.ui.reports
 
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import com.deeper.gamedesk.ui.common.EmptyState
+import com.deeper.gamedesk.ui.common.ListPanel
+import com.deeper.gamedesk.ui.common.PanelDivider
+import com.deeper.gamedesk.ui.common.SegmentedControl
+import com.deeper.gamedesk.ui.common.StateLabel
+import com.deeper.gamedesk.ui.common.TrendChart
+import com.deeper.gamedesk.ui.theme.GDText
 import com.deeper.gamedesk.ui.common.Bar
 import com.deeper.gamedesk.ui.common.BarChart
 import com.deeper.gamedesk.ui.common.ShareBar
@@ -133,18 +148,31 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                         onShift = { direction -> viewModel.shift(direction) },
                     )
                 }
-                item { FiguresSection(report, symbol) }
-                if (state.daily.any { it.minor > 0 }) {
+                val noData = report.totalSales.minor == 0L && report.collected.minor == 0L &&
+                    report.expenses.minor == 0L && report.sessionsCount == 0
+                if (noData) {
                     item {
-                        GDCard(modifier = Modifier.fillMaxWidth()) {
-                            SectionTitle(stringResource(R.string.report_section_trend))
-                            BarChart(
-                                bars = state.daily.map { day ->
-                                    val label = day.date.dayOfMonth.toString()
-                                    Bar(day.minor, label, "${day.date} ${money(day.minor)}")
+                        EmptyState(
+                            icon = Icons.Rounded.BarChart,
+                            title = stringResource(R.string.reports_empty_title),
+                            message = stringResource(R.string.reports_empty_message),
+                        )
+                    }
+                } else {
+                    item { FiguresSection(report, symbol) }
+                }
+                if (state.daily.size >= 2 && state.daily.any { it.minor > 0 }) {
+                    item {
+                        ReportPanel(stringResource(R.string.report_section_trend)) {
+                            val step = if (state.daily.size <= 7) 1 else (state.daily.size + 5) / 6
+                            TrendChart(
+                                values = state.daily.map { it.minor },
+                                labels = state.daily.mapIndexed { index, day ->
+                                    if (index % step == 0) day.date.dayOfMonth.toString() else ""
                                 },
                                 color = GameDeskTokens.colors.chart[0],
                                 labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                spoken = state.daily.joinToString("، ") { "${it.date} ${money(it.minor)}" },
                                 height = 120.dp,
                             )
                         }
@@ -153,8 +181,7 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                 if (report.playRevenue.isPositive || report.productsRevenue.isPositive) {
                     item {
                         val peak = maxOf(report.playRevenue.minor, report.productsRevenue.minor, 1L).toFloat()
-                        GDCard(modifier = Modifier.fillMaxWidth()) {
-                            SectionTitle(stringResource(R.string.report_section_sources))
+                        ReportPanel(stringResource(R.string.report_section_sources)) {
                             ShareBar(
                                 label = stringResource(R.string.report_play_revenue),
                                 value = money(report.playRevenue.minor),
@@ -170,7 +197,7 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                         }
                     }
                 }
-                item { BreakdownCard(report, symbol) }
+                if (!noData) item { BreakdownCard(report, symbol) }
                 if (report.openSessions > 0) {
                     item {
                         Text(
@@ -200,8 +227,7 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                 }
                 if (methods.isNotEmpty()) {
                     item {
-                        GDCard(modifier = Modifier.fillMaxWidth()) {
-                            SectionTitle(stringResource(R.string.report_section_collected))
+                        ReportPanel(stringResource(R.string.report_section_collected)) {
                             val peak = methods.maxOf { it.second.minor }.coerceAtLeast(1L).toFloat()
                             methods.forEach { (method, amount) ->
                                 ShareBar(
@@ -217,8 +243,7 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
 
                 if (state.stations.isNotEmpty()) {
                     item {
-                        GDCard(modifier = Modifier.fillMaxWidth()) {
-                            SectionTitle(stringResource(R.string.report_section_stations))
+                        ReportPanel(stringResource(R.string.report_section_stations)) {
                             val peak = state.stations.maxOf { it.revenueMinor }.coerceAtLeast(1L).toFloat()
                             state.stations.forEach { station ->
                                 ShareBar(
@@ -239,8 +264,7 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
 
                 if (state.topProducts.isNotEmpty()) {
                     item {
-                        GDCard(modifier = Modifier.fillMaxWidth()) {
-                            SectionTitle(stringResource(R.string.report_section_products))
+                        ReportPanel(stringResource(R.string.report_section_products)) {
                             val peak = state.topProducts.maxOf { it.quantity }.coerceAtLeast(1).toFloat()
                             state.topProducts.forEach { product ->
                                 ShareBar(
@@ -415,6 +439,24 @@ private fun KeyValue(
     }
 }
 
+/** A titled panel for one analysis block: a quiet surface, a heading, then its content. */
+@Composable
+private fun ReportPanel(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    ListPanel {
+        Column(
+            modifier = Modifier.padding(Spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(Spacing.md),
+        ) {
+            SectionTitle(title)
+            content()
+        }
+    }
+}
+
+/**
+ * Date filtering in two quiet steps: a segmented control for the kind of period, and below it a
+ * navigator that shows the exact range with previous / next arrows.
+ */
 @Composable
 private fun PeriodSelector(
     selection: PeriodSelection,
@@ -422,8 +464,9 @@ private fun PeriodSelector(
     onMode: (PeriodMode) -> Unit,
     onShift: (Int) -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        ChoiceRow(
+        SegmentedControl(
             options = PeriodMode.entries,
             selected = selection.mode,
             label = { stringResource(it.labelRes()) },
@@ -439,7 +482,7 @@ private fun PeriodSelector(
             }
             Text(
                 text = rangeLabel(selection),
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
             )
             IconButton(onClick = { onShift(1) }, enabled = selection.canGoForward(today)) {
@@ -449,73 +492,77 @@ private fun PeriodSelector(
     }
 }
 
+/**
+ * The figures of the period as one hierarchy: total sales as the lead number, how much of it has
+ * been collected as a bar, the three flows (collected, outstanding, expenses) side by side, and the
+ * cash positions as quiet rows underneath.
+ */
 @Composable
 private fun FiguresSection(report: PeriodReport, symbol: String) {
     val tokens = GameDeskTokens.colors
+    val scheme = MaterialTheme.colorScheme
     fun text(money: Money) = Formatting.moneyWithSymbol(money, symbol)
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            StatTile(
-                label = stringResource(R.string.report_total_sales),
-                value = text(report.totalSales),
-                modifier = Modifier.weight(1f),
-            )
-            StatTile(
-                label = stringResource(R.string.report_collected),
-                value = text(report.collected),
-                accent = tokens.success,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            StatTile(
-                label = stringResource(R.string.report_outstanding),
-                value = text(report.outstanding),
-                accent = tokens.warning,
-                modifier = Modifier.weight(1f),
-            )
-            StatTile(
-                label = stringResource(R.string.report_expenses),
-                value = text(report.expenses),
-                accent = tokens.danger,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            StatTile(
-                label = stringResource(R.string.report_net_cash),
-                value = text(report.netCashFlow),
-                modifier = Modifier.weight(1f),
-            )
-            StatTile(
-                label = stringResource(R.string.report_expected_cash),
-                value = text(report.expectedCash),
-                modifier = Modifier.weight(1f),
-            )
-        }
-        if (report.tips.isPositive) {
+    val total = report.totalSales.minor
+    val collectedShare = if (total > 0) (report.collected.minor.toFloat() / total).coerceIn(0f, 1f) else 0f
+    ListPanel {
+        Column(modifier = Modifier.padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+            Column {
+                Text(
+                    text = stringResource(R.string.report_total_sales),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurfaceVariant,
+                )
+                Text(text = text(report.totalSales), style = GDText.figureHero, color = scheme.onSurface, maxLines = 1)
+            }
+            if (total > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 8.dp, max = 8.dp)
+                        .clip(MaterialTheme.shapes.extraSmall)
+                        .background(scheme.surfaceVariant),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(collectedShare)
+                            .heightIn(min = 8.dp, max = 8.dp)
+                            .background(tokens.success),
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                StatTile(
-                    label = stringResource(R.string.report_tips),
-                    value = text(report.tips),
-                    accent = tokens.success,
-                    modifier = Modifier.weight(1f),
-                )
-                StatTile(
-                    label = stringResource(R.string.report_total_revenue),
-                    value = text(report.totalRevenue),
-                    modifier = Modifier.weight(1f),
-                )
+                FlowFigure(stringResource(R.string.report_collected), text(report.collected), tokens.success, Modifier.weight(1f))
+                FlowFigure(stringResource(R.string.report_outstanding), text(report.outstanding), tokens.warning, Modifier.weight(1f))
+                FlowFigure(stringResource(R.string.report_expenses), text(report.expenses), tokens.danger, Modifier.weight(1f))
+            }
+        }
+        PanelDivider(inset = 0.dp)
+        Column(
+            modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.md),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            KeyValue(stringResource(R.string.report_net_cash), text(report.netCashFlow), bold = true)
+            KeyValue(stringResource(R.string.report_expected_cash), text(report.expectedCash))
+            if (report.tips.isPositive) {
+                KeyValue(stringResource(R.string.report_tips), text(report.tips), valueColor = tokens.success)
+                KeyValue(stringResource(R.string.report_total_revenue), text(report.totalRevenue), bold = true)
             }
         }
     }
 }
 
 @Composable
+private fun FlowFigure(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        StateLabel(text = label, color = color)
+        Text(text = value, style = GDText.figureSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+    }
+}
+
+@Composable
 private fun BreakdownCard(report: PeriodReport, symbol: String) {
     fun text(money: Money) = Formatting.moneyWithSymbol(money, symbol)
-    GDCard(modifier = Modifier.fillMaxWidth()) {
-        SectionTitle(stringResource(R.string.report_section_breakdown))
+    ReportPanel(stringResource(R.string.report_section_breakdown)) {
         KeyValue(stringResource(R.string.report_play_revenue), text(report.playRevenue))
         KeyValue(stringResource(R.string.report_products_revenue), text(report.productsRevenue))
         if (report.discounts.isPositive) {

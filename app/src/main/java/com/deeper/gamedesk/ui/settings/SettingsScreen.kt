@@ -97,6 +97,10 @@ import com.deeper.gamedesk.update.UpdateInfo
 import com.deeper.gamedesk.update.UpdateInstaller
 import com.deeper.gamedesk.update.UpdateUiState
 import com.deeper.gamedesk.update.reduce
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import com.deeper.gamedesk.ui.common.PanelDivider
+import com.deeper.gamedesk.ui.common.SegmentedControl
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -205,20 +209,24 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
         }
         when (page) {
             SettingsPage.MAIN -> {
-                item(key = "shop-summary") { ShopSummary(state.settings) }
                 item(key = "shop") {
                     Group(stringResource(R.string.settings_section_shop), contentPadding = 0.dp, spacing = 0.dp) {
+                        Box(modifier = Modifier.padding(Spacing.md)) { ShopSummary(state.settings) }
+                        PanelDivider(inset = 0.dp)
                         NavRow(
                             icon = Icons.Rounded.Storefront,
                             title = stringResource(R.string.settings_hub_shop),
                             supporting = stringResource(R.string.settings_hub_shop_note),
                             onClick = { loadFields(); page = SettingsPage.SHOP },
+                            tint = GameDeskTokens.colors.accentText,
                         )
+                        PanelDivider(inset = 64.dp)
                         NavRow(
                             icon = Icons.Rounded.Payments,
                             title = stringResource(R.string.settings_hub_billing),
                             supporting = stringResource(R.string.settings_hub_billing_note),
                             onClick = { loadFields(); page = SettingsPage.BILLING },
+                            tint = GameDeskTokens.colors.success,
                         )
                     }
                 }
@@ -240,12 +248,15 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
                             supporting = state.auth.staffName
                                 ?: stringResource(R.string.settings_hub_accounts_note),
                             onClick = { page = SettingsPage.TEAM },
+                            tint = GameDeskTokens.colors.info,
                         )
+                        PanelDivider(inset = 64.dp)
                         NavRow(
                             icon = Icons.Rounded.History,
                             title = stringResource(R.string.settings_section_audit),
                             supporting = stringResource(R.string.settings_hub_audit_note),
                             onClick = { page = SettingsPage.AUDIT },
+                            tint = GameDeskTokens.colors.warning,
                         )
                     }
                 }
@@ -262,14 +273,17 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
                                     title = stringResource(R.string.settings_section_backup),
                                     supporting = stringResource(R.string.settings_hub_backup_note),
                                     onClick = { page = SettingsPage.BACKUP },
+                                    tint = MaterialTheme.colorScheme.secondary,
                                 )
                             }
+                            if (canBackup && canSync) PanelDivider(inset = 64.dp)
                             if (canSync) {
                                 NavRow(
                                     icon = Icons.Rounded.Sync,
                                     title = stringResource(R.string.sync_title),
                                     supporting = stringResource(R.string.settings_hub_sync_note),
                                     onClick = { page = SettingsPage.SYNC },
+                                    tint = GameDeskTokens.colors.info,
                                 )
                             }
                         }
@@ -614,48 +628,22 @@ private fun PaymentMethodsCard(settings: ShopSettings, onToggle: (PaymentMethod)
 
 @Composable
 private fun AppearanceCard(mode: ThemeMode, onMode: (ThemeMode) -> Unit) {
-    GDCard(modifier = Modifier.fillMaxWidth()) {
-        SectionTitle(stringResource(R.string.settings_theme_mode))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-        ) {
-            ThemeChoice(
-                text = stringResource(R.string.theme_mode_light),
-                selected = mode == ThemeMode.LIGHT,
-                onClick = { onMode(ThemeMode.LIGHT) },
-                modifier = Modifier.weight(1f),
-            )
-            ThemeChoice(
-                text = stringResource(R.string.theme_mode_dark),
-                selected = mode == ThemeMode.DARK,
-                onClick = { onMode(ThemeMode.DARK) },
-                modifier = Modifier.weight(1f),
-            )
-            ThemeChoice(
-                text = stringResource(R.string.theme_mode_system),
-                selected = mode == ThemeMode.SYSTEM,
-                onClick = { onMode(ThemeMode.SYSTEM) },
-                modifier = Modifier.weight(1f),
-            )
-        }
+    Group(stringResource(R.string.settings_theme_mode)) {
+        SegmentedControl(
+            options = listOf(ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.SYSTEM),
+            selected = mode,
+            label = {
+                stringResource(
+                    when (it) {
+                        ThemeMode.LIGHT -> R.string.theme_mode_light
+                        ThemeMode.DARK -> R.string.theme_mode_dark
+                        ThemeMode.SYSTEM -> R.string.theme_mode_system
+                    },
+                )
+            },
+            onSelect = onMode,
+        )
     }
-}
-
-/** One of the three appearance choices; the picked one is filled, the others outlined. */
-@Composable
-private fun ThemeChoice(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    GDButton(
-        text = text,
-        onClick = onClick,
-        style = if (selected) GDButtonStyle.PRIMARY else GDButtonStyle.SECONDARY,
-        modifier = modifier,
-    )
 }
 
 /**
@@ -791,6 +779,7 @@ private fun BackupCard(
                 GDButton(
                     text = stringResource(R.string.settings_backup_import),
                     onClick = onImport,
+                    style = GDButtonStyle.DANGER,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
