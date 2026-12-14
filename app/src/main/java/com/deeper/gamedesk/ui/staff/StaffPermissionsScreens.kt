@@ -1,5 +1,6 @@
 package com.deeper.gamedesk.ui.staff
 
+import com.deeper.gamedesk.ui.theme.GameDeskTokens
 import androidx.compose.material3.HorizontalDivider
 import com.deeper.gamedesk.ui.common.BackHeader
 import com.deeper.gamedesk.ui.common.PageColumn
