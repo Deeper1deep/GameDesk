@@ -1,39 +1,44 @@
 package com.deeper.gamedesk.ui.settings
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Sync
+import com.deeper.gamedesk.ui.common.AppSheet
+import com.deeper.gamedesk.ui.common.AppConfirmDialog
+import com.deeper.gamedesk.ui.common.PageColumn
+import com.deeper.gamedesk.ui.common.BackHeader
+import com.deeper.gamedesk.ui.common.Group
+import com.deeper.gamedesk.ui.common.NavRow
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,6 +82,7 @@ import com.deeper.gamedesk.ui.sync.SyncSettingsSection
 import com.deeper.gamedesk.ui.staff.StaffActivationScreen
 import com.deeper.gamedesk.ui.staff.StaffManageScreen
 import com.deeper.gamedesk.ui.staff.StaffManageUiState
+import com.deeper.gamedesk.ui.theme.GameDeskTokens
 import com.deeper.gamedesk.ui.theme.Spacing
 import com.deeper.gamedesk.ui.theme.ThemeMode
 import com.deeper.gamedesk.ui.theme.ThemePreference
@@ -89,7 +95,6 @@ import com.deeper.gamedesk.update.UpdateChecker
 import com.deeper.gamedesk.update.UpdateEvent
 import com.deeper.gamedesk.update.UpdateInfo
 import com.deeper.gamedesk.update.UpdateInstaller
-import com.deeper.gamedesk.update.UpdateResult
 import com.deeper.gamedesk.update.UpdateUiState
 import com.deeper.gamedesk.update.reduce
 import java.time.LocalDate
@@ -101,6 +106,7 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewModel(it) }) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+    BackHandler(enabled = page != SettingsPage.MAIN) { page = SettingsPage.MAIN }
     when (page) {
         SettingsPage.ACTIVATE -> {
             StaffActivationScreen(
@@ -113,7 +119,7 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
             StaffManageScreen(onBack = { page = SettingsPage.MAIN })
             return
         }
-        SettingsPage.MAIN -> Unit
+        else -> Unit
     }
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -121,21 +127,26 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
         viewModel.messages.collect { snackbar.showSnackbar(context.getString(it.resId)) }
     }
 
-    // Editable copies of the text fields, filled from the stored settings once they arrive.
-    var initialized by remember { mutableStateOf(false) }
+    // Editable copies of the stored values. They are refilled every time a form page is opened,
+    // so leaving a page without saving drops what was typed there instead of saving it later
+    // from another page.
+    var initialized by rememberSaveable { mutableStateOf(false) }
     var shopName by rememberSaveable { mutableStateOf("") }
     var symbol by rememberSaveable { mutableStateOf("") }
     var defaultRateText by rememberSaveable { mutableStateOf("") }
     var minimumText by rememberSaveable { mutableStateOf("") }
-    var rounding by remember { mutableStateOf(RoundingPolicy.PER_MINUTE_NEAREST) }
+    var rounding by rememberSaveable { mutableStateOf(RoundingPolicy.PER_MINUTE_NEAREST) }
+    fun loadFields() {
+        val s = state.settings
+        shopName = s.shopName
+        symbol = s.currencySymbol
+        defaultRateText = s.defaultHourlyRateMinor?.let { Formatting.money(Money(it)).replace(",", "") } ?: ""
+        minimumText = if (s.minimumChargeMinor > 0) Formatting.money(Money(s.minimumChargeMinor)).replace(",", "") else ""
+        rounding = s.roundingPolicy
+    }
     LaunchedEffect(state.settings) {
         if (!initialized) {
-            val s = state.settings
-            shopName = s.shopName
-            symbol = s.currencySymbol
-            defaultRateText = s.defaultHourlyRateMinor?.let { Formatting.money(Money(it)).replace(",", "") } ?: ""
-            minimumText = if (s.minimumChargeMinor > 0) Formatting.money(Money(s.minimumChargeMinor)).replace(",", "") else ""
-            rounding = s.roundingPolicy
+            loadFields()
             initialized = true
         }
     }
@@ -173,21 +184,102 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
     val defaultRate = if (defaultRateText.isBlank()) Money.ZERO else Money.parseWholeMajor(defaultRateText)
     val minimum = if (minimumText.isBlank()) Money.ZERO else Money.parseWholeMajor(minimumText)
     val moneyValid = defaultRate != null && minimum != null
+    val save = {
+        viewModel.saveBasics(
+            shopName,
+            symbol,
+            defaultRate?.takeIf { defaultRateText.isNotBlank() },
+            minimum ?: Money.ZERO,
+            rounding,
+        )
+    }
+    val back = { page = SettingsPage.MAIN }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(Spacing.lg),
-        ) {
-            item(key = "header") {
-                AppScreenHeader(
-                    title = stringResource(R.string.nav_settings),
-                    subtitle = state.settings.shopName.takeIf { it.isNotBlank() },
-                )
+    PageColumn(snackbar = snackbar) {
+        item(key = "header-$page") {
+            if (page == SettingsPage.MAIN) {
+                AppScreenHeader(title = stringResource(R.string.nav_settings))
+            } else {
+                BackHeader(title = stringResource(page.title), onBack = back)
             }
-            item {
+        }
+        when (page) {
+            SettingsPage.MAIN -> {
+                item(key = "shop-summary") { ShopSummary(state.settings) }
+                item(key = "shop") {
+                    Group(stringResource(R.string.settings_section_shop), contentPadding = 0.dp, spacing = 0.dp) {
+                        NavRow(
+                            icon = Icons.Rounded.Storefront,
+                            title = stringResource(R.string.settings_hub_shop),
+                            supporting = stringResource(R.string.settings_hub_shop_note),
+                            onClick = { loadFields(); page = SettingsPage.SHOP },
+                        )
+                        NavRow(
+                            icon = Icons.Rounded.Payments,
+                            title = stringResource(R.string.settings_hub_billing),
+                            supporting = stringResource(R.string.settings_hub_billing_note),
+                            onClick = { loadFields(); page = SettingsPage.BILLING },
+                        )
+                    }
+                }
+                item(key = "appearance") {
+                    var themeMode by remember { mutableStateOf(ThemePreference.mode.value) }
+                    AppearanceCard(
+                        mode = themeMode,
+                        onMode = { picked ->
+                            themeMode = picked
+                            ThemePreference.set(context, picked)
+                        },
+                    )
+                }
+                item(key = "team") {
+                    Group(stringResource(R.string.settings_hub_team), contentPadding = 0.dp, spacing = 0.dp) {
+                        NavRow(
+                            icon = Icons.Rounded.Badge,
+                            title = stringResource(R.string.settings_hub_accounts),
+                            supporting = state.auth.staffName
+                                ?: stringResource(R.string.settings_hub_accounts_note),
+                            onClick = { page = SettingsPage.TEAM },
+                        )
+                        NavRow(
+                            icon = Icons.Rounded.History,
+                            title = stringResource(R.string.settings_section_audit),
+                            supporting = stringResource(R.string.settings_hub_audit_note),
+                            onClick = { page = SettingsPage.AUDIT },
+                        )
+                    }
+                }
+                val canBackup = state.auth.can(AppPermission.BACKUP_EXPORT) ||
+                    state.auth.can(AppPermission.BACKUP_IMPORT)
+                // Sync configuration is owner territory, like PIN management.
+                val canSync = state.auth.can(AppPermission.MANAGE_STAFF)
+                if (canBackup || canSync) {
+                    item(key = "data") {
+                        Group(stringResource(R.string.settings_hub_data), contentPadding = 0.dp, spacing = 0.dp) {
+                            if (canBackup) {
+                                NavRow(
+                                    icon = Icons.Rounded.Backup,
+                                    title = stringResource(R.string.settings_section_backup),
+                                    supporting = stringResource(R.string.settings_hub_backup_note),
+                                    onClick = { page = SettingsPage.BACKUP },
+                                )
+                            }
+                            if (canSync) {
+                                NavRow(
+                                    icon = Icons.Rounded.Sync,
+                                    title = stringResource(R.string.sync_title),
+                                    supporting = stringResource(R.string.settings_hub_sync_note),
+                                    onClick = { page = SettingsPage.SYNC },
+                                )
+                            }
+                        }
+                    }
+                }
+                item(key = "update") { UpdateCard() }
+                item(key = "about") { AboutCard() }
+            }
+
+            SettingsPage.SHOP -> item(key = "shop-form") {
                 ShopCard(
                     settings = state.settings,
                     shopName = shopName,
@@ -196,124 +288,91 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
                     onSymbol = { symbol = it },
                     onChooseLogo = { logoLauncher.launch(arrayOf("image/*")) },
                     onRemoveLogo = viewModel::clearLogo,
+                    saveEnabled = moneyValid,
+                    onSave = save,
                 )
             }
-            item {
-                BillingCard(
-                    defaultRateText = defaultRateText,
-                    onDefaultRate = { defaultRateText = it },
-                    minimumText = minimumText,
-                    onMinimum = { minimumText = it },
-                    rounding = rounding,
-                    onRounding = { rounding = it },
-                    moneyValid = moneyValid,
-                    onSave = {
-                        viewModel.saveBasics(
-                            shopName,
-                            symbol,
-                            defaultRate?.takeIf { defaultRateText.isNotBlank() },
-                            minimum ?: Money.ZERO,
-                            rounding,
+
+            SettingsPage.BILLING -> {
+                item(key = "billing-form") {
+                    BillingCard(
+                        defaultRateText = defaultRateText,
+                        onDefaultRate = { defaultRateText = it },
+                        minimumText = minimumText,
+                        onMinimum = { minimumText = it },
+                        rounding = rounding,
+                        onRounding = { rounding = it },
+                        moneyValid = moneyValid,
+                        onSave = save,
+                    )
+                }
+                item(key = "methods") {
+                    PaymentMethodsCard(settings = state.settings, onToggle = viewModel::toggleMethod)
+                }
+            }
+
+            SettingsPage.TEAM -> {
+                item(key = "staff") {
+                    StaffCard(
+                        state = state,
+                        onActivate = { page = SettingsPage.ACTIVATE },
+                        onManage = { page = SettingsPage.STAFF },
+                        onLogout = viewModel::logout,
+                    )
+                }
+                // PIN management is owner territory in staff mode (the PIN is the
+                // recovery route); legacy mode keeps it exactly as before.
+                if (state.auth.can(AppPermission.MANAGE_STAFF)) {
+                    item(key = "pin") {
+                        SecurityCard(
+                            pinSet = state.settings.pinHash != null,
+                            staffMode = state.auth.mode == AuthenticationMode.STAFF_ACCOUNTS,
+                            onAction = { pinDialog = it },
                         )
-                    },
-                )
-            }
-            item {
-                PaymentMethodsCard(settings = state.settings, onToggle = viewModel::toggleMethod)
-            }
-            item {
-                val context = LocalContext.current
-                var themeMode by remember { mutableStateOf(ThemePreference.mode.value) }
-                AppearanceCard(
-                    mode = themeMode,
-                    onMode = { picked ->
-                        themeMode = picked
-                        ThemePreference.set(context, picked)
-                    },
-                )
-            }
-            item {
-                StaffCard(
-                    state = state,
-                    onActivate = { page = SettingsPage.ACTIVATE },
-                    onManage = { page = SettingsPage.STAFF },
-                    onLogout = viewModel::logout,
-                )
-            }
-            // PIN management is owner territory in staff mode (the PIN is the
-            // recovery route); legacy mode keeps it exactly as before.
-            if (state.auth.can(AppPermission.MANAGE_STAFF)) {
-                item {
-                    SecurityCard(
-                        pinSet = state.settings.pinHash != null,
-                        staffMode = state.auth.mode == AuthenticationMode.STAFF_ACCOUNTS,
-                        onAction = { pinDialog = it },
-                    )
+                    }
                 }
             }
-            if (state.auth.can(AppPermission.BACKUP_EXPORT) ||
-                state.auth.can(AppPermission.BACKUP_IMPORT)
-            ) {
-                item {
-                    BackupCard(
-                        canExport = state.auth.can(AppPermission.BACKUP_EXPORT),
-                        canImport = state.auth.can(AppPermission.BACKUP_IMPORT),
-                        onExport = { exportChoice = true },
-                        onImport = { importLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
-                    )
-                }
+
+            SettingsPage.AUDIT -> item(key = "audit") { AuditCard(state = state) }
+
+            SettingsPage.BACKUP -> item(key = "backup") {
+                BackupCard(
+                    canExport = state.auth.can(AppPermission.BACKUP_EXPORT),
+                    canImport = state.auth.can(AppPermission.BACKUP_IMPORT),
+                    onExport = { exportChoice = true },
+                    onImport = { importLauncher.launch(arrayOf("application/json", "text/*", "application/octet-stream")) },
+                )
             }
-            // Sync configuration is owner territory, like PIN management.
-            if (state.auth.can(AppPermission.MANAGE_STAFF)) {
-                item {
-                    SyncSettingsSection()
-                }
+
+            SettingsPage.SYNC -> {
+                if (state.auth.can(AppPermission.MANAGE_STAFF)) item(key = "sync") { SyncSettingsSection() }
             }
-            item {
-                UpdateCard()
-            }
-            item {
-                AuditCard(state = state)
-            }
-            item {
-                AboutCard()
-            }
+
+            SettingsPage.ACTIVATE, SettingsPage.STAFF -> Unit
         }
-        SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
     }
 
     if (exportChoice) {
-        AlertDialog(
-            onDismissRequest = { exportChoice = false },
-            title = { Text(stringResource(R.string.settings_backup_export)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                    GDButton(
-                        text = stringResource(R.string.backup_export_plain),
-                        onClick = {
-                            exportChoice = false
-                            exportLauncher.launch("gamedesk-backup-${LocalDate.now()}.json")
-                        },
-                        style = GDButtonStyle.SECONDARY,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    GDButton(
-                        text = stringResource(R.string.backup_export_protected),
-                        onClick = {
-                            exportChoice = false
-                            exportPasswordDialog = true
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+        AppSheet(
+            title = stringResource(R.string.settings_backup_export),
+            onDismiss = { exportChoice = false },
+            primaryLabel = stringResource(R.string.backup_export_protected),
+            onPrimary = {
+                exportChoice = false
+                exportPasswordDialog = true
             },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { exportChoice = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
-        )
+            secondaryLabel = null,
+        ) {
+            GDButton(
+                text = stringResource(R.string.backup_export_plain),
+                onClick = {
+                    exportChoice = false
+                    exportLauncher.launch("gamedesk-backup-${LocalDate.now()}.json")
+                },
+                style = GDButtonStyle.SECONDARY,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 
     if (exportPasswordDialog) {
@@ -329,20 +388,13 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
 
     when (importPrompt) {
         SettingsViewModel.ImportPrompt.CONFIRM_PLAIN -> {
-            AlertDialog(
-                onDismissRequest = viewModel::cancelImport,
-                title = { Text(stringResource(R.string.backup_confirm_title)) },
-                text = { Text(stringResource(R.string.backup_confirm_text)) },
-                confirmButton = {
-                    TextButton(onClick = viewModel::confirmPlainImport) {
-                        Text(stringResource(R.string.action_import))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = viewModel::cancelImport) {
-                        Text(stringResource(R.string.action_cancel))
-                    }
-                },
+            AppConfirmDialog(
+                title = stringResource(R.string.backup_confirm_title),
+                message = stringResource(R.string.backup_confirm_text),
+                confirmLabel = stringResource(R.string.action_import),
+                onConfirm = viewModel::confirmPlainImport,
+                onDismiss = viewModel::cancelImport,
+                destructive = true,
             )
         }
         SettingsViewModel.ImportPrompt.ENTER_PASSWORD -> {
@@ -368,7 +420,40 @@ fun SettingsScreen(viewModel: SettingsViewModel = appViewModel { SettingsViewMod
 
 private enum class PinDialogKind { SET, CHANGE, REMOVE }
 
-private enum class SettingsPage { MAIN, ACTIVATE, STAFF }
+private enum class SettingsPage(@StringRes val title: Int) {
+    MAIN(R.string.nav_settings),
+    SHOP(R.string.settings_hub_shop),
+    BILLING(R.string.settings_hub_billing),
+    TEAM(R.string.settings_hub_accounts),
+    AUDIT(R.string.settings_section_audit),
+    BACKUP(R.string.settings_section_backup),
+    SYNC(R.string.sync_title),
+    ACTIVATE(R.string.staff_activate_title),
+    STAFF(R.string.staff_manage_title),
+}
+
+/** The shop at a glance: its own logo (kept exactly as the owner chose it) and name. */
+@Composable
+private fun ShopSummary(settings: ShopSettings) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        ShopLogoImage(uriString = settings.logoUri, modifier = Modifier.size(64.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = settings.shopName.ifBlank { stringResource(R.string.settings_hub_unnamed) },
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Text(
+                text = "${stringResource(R.string.settings_currency)}: ${settings.currencySymbol}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
 
 @Composable
 private fun SectionTitle(text: String) {
@@ -389,10 +474,11 @@ private fun ShopCard(
     onSymbol: (String) -> Unit,
     onChooseLogo: () -> Unit,
     onRemoveLogo: () -> Unit,
+    saveEnabled: Boolean,
+    onSave: () -> Unit,
 ) {
     GDCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            SectionTitle(stringResource(R.string.settings_section_shop))
             OutlinedTextField(
                 value = shopName,
                 onValueChange = onShopName,
@@ -411,10 +497,7 @@ private fun ShopCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Spacing.md),
             ) {
-                ShopLogoImage(
-                    uriString = settings.logoUri,
-                    modifier = Modifier.size(72.dp),
-                )
+                ShopLogoImage(uriString = settings.logoUri, modifier = Modifier.size(72.dp))
                 Text(
                     text = stringResource(
                         if (settings.logoUri != null) R.string.settings_logo_set else R.string.settings_logo_none,
@@ -423,11 +506,29 @@ private fun ShopCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onChooseLogo) { Text(stringResource(R.string.settings_logo_choose)) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                GDButton(
+                    text = stringResource(R.string.settings_logo_choose),
+                    onClick = onChooseLogo,
+                    style = GDButtonStyle.OUTLINE,
+                    compact = true,
+                )
                 if (settings.logoUri != null) {
-                    TextButton(onClick = onRemoveLogo) { Text(stringResource(R.string.settings_logo_remove)) }
+                    GDButton(
+                        text = stringResource(R.string.settings_logo_remove),
+                        onClick = onRemoveLogo,
+                        style = GDButtonStyle.TEXT,
+                        compact = true,
+                    )
                 }
             }
+            GDButton(
+                text = stringResource(R.string.action_save),
+                onClick = onSave,
+                enabled = saveEnabled,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -604,21 +705,15 @@ private fun StaffCard(
         }
     }
     if (confirmLogout) {
-        AlertDialog(
-            onDismissRequest = { confirmLogout = false },
-            title = { Text(stringResource(R.string.staff_logout)) },
-            text = { Text(stringResource(R.string.staff_logout_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmLogout = false
-                    onLogout()
-                }) { Text(stringResource(R.string.staff_logout)) }
+        AppConfirmDialog(
+            title = stringResource(R.string.staff_logout),
+            message = stringResource(R.string.staff_logout_confirm),
+            confirmLabel = stringResource(R.string.staff_logout),
+            onConfirm = {
+                confirmLogout = false
+                onLogout()
             },
-            dismissButton = {
-                TextButton(onClick = { confirmLogout = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            },
+            onDismiss = { confirmLogout = false },
         )
     }
 }
@@ -676,7 +771,6 @@ private fun BackupCard(
 ) {
     GDCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            SectionTitle(stringResource(R.string.settings_section_backup))
             Text(
                 text = stringResource(R.string.settings_backup_note),
                 style = MaterialTheme.typography.bodySmall,
@@ -890,7 +984,6 @@ private fun openInBrowser(context: Context, url: String) {
 private fun AuditCard(state: SettingsUiState) {
     GDCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            SectionTitle(stringResource(R.string.settings_section_audit))
             if (state.audit.isEmpty()) {
                 Text(
                     text = stringResource(R.string.audit_empty),
@@ -898,17 +991,18 @@ private fun AuditCard(state: SettingsUiState) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                state.audit.forEach { event ->
-                    Column {
+                state.audit.forEachIndexed { index, event ->
+                    if (index > 0) HorizontalDivider(color = GameDeskTokens.colors.cardBorder)
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                         val actorName = event.actorStaffId?.let { state.staffNames[it] }
                             ?: stringResource(R.string.audit_actor_unknown)
                         Text(
-                            text = "${Formatting.dateTime(event.atWall)} — ${event.action.auditLabel()}",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = event.action.auditLabel(),
+                            style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = actorName,
+                            text = "$actorName • ${Formatting.dateTime(event.atWall)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -943,46 +1037,34 @@ private fun PinDialog(
         PinDialogKind.REMOVE -> current.isNotBlank()
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                stringResource(
-                    when (kind) {
-                        PinDialogKind.SET -> R.string.settings_pin_set_action
-                        PinDialogKind.CHANGE -> R.string.settings_pin_change
-                        PinDialogKind.REMOVE -> R.string.settings_pin_remove
-                    },
-                ),
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                if (kind != PinDialogKind.SET) {
-                    PinField(current, { current = it }, R.string.settings_pin_current)
-                }
-                if (kind != PinDialogKind.REMOVE) {
-                    PinField(pin, { pin = it }, R.string.settings_pin_new)
-                    PinField(confirm, { confirm = it }, R.string.settings_pin_confirm)
-                }
+    AppSheet(
+        title = stringResource(
+            when (kind) {
+                PinDialogKind.SET -> R.string.settings_pin_set_action
+                PinDialogKind.CHANGE -> R.string.settings_pin_change
+                PinDialogKind.REMOVE -> R.string.settings_pin_remove
+            },
+        ),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(R.string.action_save),
+        primaryEnabled = ready,
+        destructive = kind == PinDialogKind.REMOVE,
+        onPrimary = {
+            when (kind) {
+                PinDialogKind.SET -> onSet(pin, confirm)
+                PinDialogKind.CHANGE -> onChange(current, pin, confirm)
+                PinDialogKind.REMOVE -> onRemove(current)
             }
         },
-        confirmButton = {
-            TextButton(
-                enabled = ready,
-                onClick = {
-                    when (kind) {
-                        PinDialogKind.SET -> onSet(pin, confirm)
-                        PinDialogKind.CHANGE -> onChange(current, pin, confirm)
-                        PinDialogKind.REMOVE -> onRemove(current)
-                    }
-                },
-            ) { Text(stringResource(R.string.action_save)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
+    ) {
+        if (kind != PinDialogKind.SET) {
+            PinField(current, { current = it }, R.string.settings_pin_current)
+        }
+        if (kind != PinDialogKind.REMOVE) {
+            PinField(pin, { pin = it }, R.string.settings_pin_new)
+            PinField(confirm, { confirm = it }, R.string.settings_pin_confirm)
+        }
+    }
 }
 
 @Composable
@@ -1020,62 +1102,51 @@ private fun ExportPasswordDialog(
         onDismiss()
     }
 
-    AlertDialog(
-        onDismissRequest = ::close,
-        title = { Text(stringResource(R.string.backup_export_protected)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                BackupPasswordField(
-                    value = password,
-                    onChange = { password = it; errorRes = null },
-                    labelRes = R.string.backup_password_label,
-                )
-                BackupPasswordField(
-                    value = confirmation,
-                    onChange = { confirmation = it; errorRes = null },
-                    labelRes = R.string.backup_password_confirm_label,
-                )
-                errorRes?.let { res ->
-                    Text(
-                        text = stringResource(res),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
+    AppSheet(
+        title = stringResource(R.string.backup_export_protected),
+        onDismiss = ::close,
+        primaryLabel = stringResource(R.string.settings_backup_export),
+        onPrimary = {
+            when (EncryptedBackup.validateNewPassword(password, confirmation)) {
+                EncryptedBackup.PasswordProblem.EMPTY -> errorRes = R.string.backup_password_empty
+                EncryptedBackup.PasswordProblem.MISMATCH -> errorRes = R.string.backup_password_mismatch
+                null -> {
+                    val confirmed = password
+                    password = ""
+                    confirmation = ""
+                    onConfirmed(confirmed)
                 }
-                Text(
-                    text = stringResource(R.string.backup_password_forgotten_warning),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = stringResource(R.string.backup_encryption_limitation_warning),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    when (EncryptedBackup.validateNewPassword(password, confirmation)) {
-                        EncryptedBackup.PasswordProblem.EMPTY ->
-                            errorRes = R.string.backup_password_empty
-                        EncryptedBackup.PasswordProblem.MISMATCH ->
-                            errorRes = R.string.backup_password_mismatch
-                        null -> {
-                            val confirmed = password
-                            password = ""
-                            confirmation = ""
-                            onConfirmed(confirmed)
-                        }
-                    }
-                },
-            ) { Text(stringResource(R.string.settings_backup_export)) }
-        },
-        dismissButton = {
-            TextButton(onClick = ::close) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
+    ) {
+        BackupPasswordField(
+            value = password,
+            onChange = { password = it; errorRes = null },
+            labelRes = R.string.backup_password_label,
+        )
+        BackupPasswordField(
+            value = confirmation,
+            onChange = { confirmation = it; errorRes = null },
+            labelRes = R.string.backup_password_confirm_label,
+        )
+        errorRes?.let { res ->
+            Text(
+                text = stringResource(res),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        Text(
+            text = stringResource(R.string.backup_password_forgotten_warning),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = stringResource(R.string.backup_encryption_limitation_warning),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 /**
@@ -1096,43 +1167,34 @@ private fun RestorePasswordDialog(
         onDismiss()
     }
 
-    AlertDialog(
-        onDismissRequest = ::close,
-        title = { Text(stringResource(R.string.backup_confirm_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                Text(
-                    text = stringResource(R.string.backup_confirm_text),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                BackupPasswordField(
-                    value = password,
-                    onChange = { password = it },
-                    labelRes = R.string.backup_restore_password_label,
-                )
-                errorRes?.let { res ->
-                    Text(
-                        text = stringResource(res),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
+    AppSheet(
+        title = stringResource(R.string.backup_confirm_title),
+        onDismiss = ::close,
+        primaryLabel = stringResource(R.string.backup_restore_action),
+        onPrimary = {
+            val entered = password
+            password = ""
+            onRestore(entered)
         },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    val entered = password
-                    password = ""
-                    onRestore(entered)
-                },
-            ) { Text(stringResource(R.string.backup_restore_action)) }
-        },
-        dismissButton = {
-            TextButton(onClick = ::close) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
+    ) {
+        Text(
+            text = stringResource(R.string.backup_confirm_text),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        BackupPasswordField(
+            value = password,
+            onChange = { password = it },
+            labelRes = R.string.backup_restore_password_label,
+        )
+        errorRes?.let { res ->
+            Text(
+                text = stringResource(res),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
 }
 
 /** Obscured password field with a working visibility toggle. */

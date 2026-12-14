@@ -3,11 +3,10 @@ package com.deeper.gamedesk.ui.sync
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -20,6 +19,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.data.sync.DeviceRole
 import com.deeper.gamedesk.data.sync.SyncPhase
+import com.deeper.gamedesk.ui.common.AppConfirmDialog
+import com.deeper.gamedesk.ui.common.AppSheet
 import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.GDButtonStyle
@@ -50,10 +51,6 @@ fun SyncSettingsSection(viewModel: SyncViewModel = appViewModel { SyncViewModel(
 
     GDCard(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-            Text(
-                text = stringResource(R.string.sync_title),
-                style = MaterialTheme.typography.titleMedium,
-            )
             Text(
                 text = stringResource(R.string.sync_description),
                 style = MaterialTheme.typography.bodySmall,
@@ -269,141 +266,101 @@ fun SyncSettingsSection(viewModel: SyncViewModel = appViewModel { SyncViewModel(
     }
 
     confirmRole?.let { role ->
-        AlertDialog(
-            onDismissRequest = { confirmRole = null },
-            title = { Text(stringResource(R.string.sync_enable)) },
-            text = {
-                Text(
-                    stringResource(
-                        if (role == DeviceRole.PRIMARY) {
-                            R.string.sync_enable_primary_confirm
-                        } else {
-                            R.string.sync_enable_mirror_confirm
-                        },
-                    ),
-                )
+        AppConfirmDialog(
+            title = stringResource(R.string.sync_enable),
+            message = stringResource(
+                if (role == DeviceRole.PRIMARY) {
+                    R.string.sync_enable_primary_confirm
+                } else {
+                    R.string.sync_enable_mirror_confirm
+                },
+            ),
+            confirmLabel = stringResource(R.string.sync_confirm),
+            dismissLabel = stringResource(R.string.sync_cancel),
+            onConfirm = {
+                viewModel.configure(role, label)
+                confirmRole = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.configure(role, label)
-                    confirmRole = null
-                }) { Text(stringResource(R.string.sync_confirm)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmRole = null }) {
-                    Text(stringResource(R.string.sync_cancel))
-                }
-            },
+            onDismiss = { confirmRole = null },
         )
     }
 
     if (confirmDisable) {
-        AlertDialog(
-            onDismissRequest = { confirmDisable = false },
-            title = { Text(stringResource(R.string.sync_disable)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    Text(stringResource(R.string.sync_disable_confirm))
-                    if (config?.authorityRole == DeviceRole.MIRROR.name) {
-                        Text(stringResource(R.string.sync_disable_mirror_note))
-                    }
-                }
+        val disable = stringResource(R.string.sync_disable_confirm)
+        val mirrorNote = stringResource(R.string.sync_disable_mirror_note)
+        AppConfirmDialog(
+            title = stringResource(R.string.sync_disable),
+            message = if (config?.authorityRole == DeviceRole.MIRROR.name) "$disable\n\n$mirrorNote" else disable,
+            confirmLabel = stringResource(R.string.sync_disable),
+            dismissLabel = stringResource(R.string.sync_cancel),
+            destructive = true,
+            onConfirm = {
+                viewModel.setEnabled(false)
+                confirmDisable = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.setEnabled(false)
-                    confirmDisable = false
-                }) { Text(stringResource(R.string.sync_disable)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDisable = false }) {
-                    Text(stringResource(R.string.sync_cancel))
-                }
-            },
+            onDismiss = { confirmDisable = false },
         )
     }
 
     if (confirmReturnPrimary) {
-        AlertDialog(
-            onDismissRequest = { confirmReturnPrimary = false },
-            title = { Text(stringResource(R.string.sync_return_primary)) },
-            text = { Text(stringResource(R.string.sync_return_primary_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.returnToPrimary()
-                    confirmReturnPrimary = false
-                }) { Text(stringResource(R.string.sync_confirm)) }
+        AppConfirmDialog(
+            title = stringResource(R.string.sync_return_primary),
+            message = stringResource(R.string.sync_return_primary_confirm),
+            confirmLabel = stringResource(R.string.sync_confirm),
+            dismissLabel = stringResource(R.string.sync_cancel),
+            onConfirm = {
+                viewModel.returnToPrimary()
+                confirmReturnPrimary = false
             },
-            dismissButton = {
-                TextButton(onClick = { confirmReturnPrimary = false }) {
-                    Text(stringResource(R.string.sync_cancel))
-                }
-            },
+            onDismiss = { confirmReturnPrimary = false },
         )
     }
 
     unpairTarget?.let { peerId ->
-        AlertDialog(
-            onDismissRequest = { unpairTarget = null },
-            title = { Text(stringResource(R.string.sync_unpair)) },
-            text = { Text(stringResource(R.string.sync_unpair_confirm)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.unpair(peerId)
-                    unpairTarget = null
-                }) { Text(stringResource(R.string.sync_unpair)) }
+        AppConfirmDialog(
+            title = stringResource(R.string.sync_unpair),
+            message = stringResource(R.string.sync_unpair_confirm),
+            confirmLabel = stringResource(R.string.sync_unpair),
+            dismissLabel = stringResource(R.string.sync_cancel),
+            destructive = true,
+            onConfirm = {
+                viewModel.unpair(peerId)
+                unpairTarget = null
             },
-            dismissButton = {
-                TextButton(onClick = { unpairTarget = null }) {
-                    Text(stringResource(R.string.sync_cancel))
-                }
-            },
+            onDismiss = { unpairTarget = null },
         )
     }
 
     // Six-digit authentication string: shown on both devices, confirmed on both.
     if (status.phase == SyncPhase.PAIRING_CONFIRM && status.pairingCode != null) {
-        AlertDialog(
-            onDismissRequest = { viewModel.cancelPairing() },
-            title = { Text(stringResource(R.string.sync_pair_new)) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                    Text(stringResource(R.string.sync_pair_instructions))
-                    Text(
-                        text = status.pairingCode,
-                        style = MaterialTheme.typography.displayMedium,
-                    )
-                    status.peerLabel?.let { Text(it) }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { viewModel.confirmPairing(true) }) {
-                    Text(stringResource(R.string.sync_code_matches))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.cancelPairing() }) {
-                    Text(stringResource(R.string.sync_cancel_pairing))
-                }
-            },
-        )
+        AppSheet(
+            title = stringResource(R.string.sync_pair_new),
+            onDismiss = { viewModel.cancelPairing() },
+            primaryLabel = stringResource(R.string.sync_code_matches),
+            onPrimary = { viewModel.confirmPairing(true) },
+            secondaryLabel = stringResource(R.string.sync_cancel_pairing),
+            swipeToDismiss = false,
+        ) {
+            Text(stringResource(R.string.sync_pair_instructions))
+            Text(
+                text = status.pairingCode,
+                style = MaterialTheme.typography.displayMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            status.peerLabel?.let { Text(it) }
+        }
     }
 
     if (state.awaitingOverwriteConfirm) {
-        AlertDialog(
-            onDismissRequest = { viewModel.cancelOverwrite() },
-            title = { Text(stringResource(R.string.sync_conflict_title)) },
-            text = { Text(stringResource(R.string.sync_conflict_message)) },
-            confirmButton = {
-                TextButton(onClick = { viewModel.confirmOverwrite() }) {
-                    Text(stringResource(R.string.sync_conflict_replace))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { viewModel.cancelOverwrite() }) {
-                    Text(stringResource(R.string.sync_conflict_keep))
-                }
-            },
+        AppConfirmDialog(
+            title = stringResource(R.string.sync_conflict_title),
+            message = stringResource(R.string.sync_conflict_message),
+            confirmLabel = stringResource(R.string.sync_conflict_replace),
+            dismissLabel = stringResource(R.string.sync_conflict_keep),
+            destructive = true,
+            onConfirm = { viewModel.confirmOverwrite() },
+            onDismiss = { viewModel.cancelOverwrite() },
         )
     }
 }

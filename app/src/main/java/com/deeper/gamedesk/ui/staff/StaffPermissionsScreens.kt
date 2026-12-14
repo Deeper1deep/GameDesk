@@ -1,26 +1,20 @@
 package com.deeper.gamedesk.ui.staff
 
+import androidx.compose.material3.HorizontalDivider
+import com.deeper.gamedesk.ui.common.BackHeader
+import com.deeper.gamedesk.ui.common.PageColumn
+import com.deeper.gamedesk.ui.common.SwitchRow
 import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -32,7 +26,6 @@ import com.deeper.gamedesk.data.auth.BuiltInRoles
 import com.deeper.gamedesk.data.db.Staff
 import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.GDCard
-import com.deeper.gamedesk.ui.theme.Spacing
 
 /** Arabic label for each permission in the catalogue. */
 @StringRes
@@ -72,86 +65,57 @@ fun StaffPermissionsScreen(
     val current = state.staff.firstOrNull { it.id == member.id } ?: member
     val roleName = state.roles.firstOrNull { it.id == current.roleId }?.name ?: ""
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(Spacing.lg),
-        ) {
-            item {
-                PermissionsHeader(
-                    title = stringResource(R.string.staff_permissions_title),
-                    onBack = onBack,
+    PageColumn(snackbar = snackbar) {
+        item { BackHeader(title = stringResource(R.string.staff_permissions_title), onBack = onBack) }
+        item {
+            GDCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = current.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "${current.phone} — $roleName",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            item {
-                GDCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = current.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = "${current.phone} — $roleName",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            items(AppPermission.entries.toList(), key = { it.name }) { permission ->
-                val override = state.override(current.id, permission)
-                val effective = state.effective(current, permission)
-                GDCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(permission.labelRes()),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = stringResource(
-                                    if (override != null) {
-                                        R.string.staff_permission_source_override
-                                    } else {
-                                        R.string.staff_permission_source_role
-                                    },
-                                ),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = effective,
-                            onCheckedChange = { granted ->
-                                viewModel.setStaffOverride(current.id, permission, granted)
+        }
+        item {
+            GDCard(modifier = Modifier.fillMaxWidth()) {
+                AppPermission.entries.forEachIndexed { index, permission ->
+                    if (index > 0) HorizontalDivider(color = GameDeskTokens.colors.cardBorder)
+                    val override = state.override(current.id, permission)
+                    SwitchRow(
+                        title = stringResource(permission.labelRes()),
+                        supporting = stringResource(
+                            if (override != null) {
+                                R.string.staff_permission_source_override
+                            } else {
+                                R.string.staff_permission_source_role
                             },
-                        )
-                    }
+                        ),
+                        checked = state.effective(current, permission),
+                        onCheckedChange = { granted ->
+                            viewModel.setStaffOverride(current.id, permission, granted)
+                        },
+                    )
                     if (override != null) {
-                        TextButton(
-                            onClick = { viewModel.clearStaffOverride(current.id, permission) },
-                        ) {
+                        TextButton(onClick = { viewModel.clearStaffOverride(current.id, permission) }) {
                             Text(stringResource(R.string.staff_permission_clear))
                         }
                     }
                 }
             }
-            item {
-                GDButton(
-                    text = stringResource(R.string.staff_permissions_reset),
-                    onClick = { viewModel.clearStaffOverrides(current.id) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
         }
-        SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
+        item {
+            GDButton(
+                text = stringResource(R.string.staff_permissions_reset),
+                onClick = { viewModel.clearStaffOverrides(current.id) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -175,76 +139,33 @@ fun RolePermissionsScreen(
     }
     val editableRoles = state.roles.filter { it.roleType != BuiltInRoles.OWNER_TYPE }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(Spacing.lg),
-        ) {
-            item {
-                PermissionsHeader(
-                    title = stringResource(R.string.role_permissions_title),
-                    onBack = onBack,
-                )
-            }
-            item {
+    PageColumn(snackbar = snackbar) {
+        item { BackHeader(title = stringResource(R.string.role_permissions_title), onBack = onBack) }
+        item {
+            Text(
+                text = stringResource(R.string.role_permissions_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        items(editableRoles, key = { it.id }) { role ->
+            GDCard(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = stringResource(R.string.role_permissions_hint),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = role.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
-            }
-            items(editableRoles, key = { it.id }) { role ->
-                GDCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = role.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                AppPermission.entries.forEach { permission ->
+                    SwitchRow(
+                        title = stringResource(permission.labelRes()),
+                        checked = state.roleGrant(role.id, permission),
+                        onCheckedChange = { granted ->
+                            viewModel.setRolePermission(role.id, permission, granted)
+                        },
                     )
-                    AppPermission.entries.forEach { permission ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = stringResource(permission.labelRes()),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Switch(
-                                checked = state.roleGrant(role.id, permission),
-                                onCheckedChange = { granted ->
-                                    viewModel.setRolePermission(role.id, permission, granted)
-                                },
-                            )
-                        }
-                    }
                 }
             }
-        }
-        SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
-    }
-}
-
-@Composable
-private fun PermissionsHeader(title: String, onBack: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
-        TextButton(onClick = onBack) {
-            Text(stringResource(R.string.action_back))
         }
     }
 }

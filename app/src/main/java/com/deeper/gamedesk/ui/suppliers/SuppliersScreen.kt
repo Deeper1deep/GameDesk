@@ -1,5 +1,6 @@
 package com.deeper.gamedesk.ui.suppliers
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,6 +15,11 @@ fun SuppliersScreen() {
     var mode by rememberSaveable { mutableStateOf(SupplierMode.LIST) }
     var supplierId by rememberSaveable { mutableStateOf<Long?>(null) }
     var purchaseId by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    // Back walks up one step inside the tab instead of leaving it.
+    BackHandler(enabled = mode != SupplierMode.LIST) {
+        mode = if (mode == SupplierMode.DETAILS) SupplierMode.LIST else SupplierMode.DETAILS
+    }
 
     when (mode) {
         SupplierMode.LIST -> SupplierListScreen(

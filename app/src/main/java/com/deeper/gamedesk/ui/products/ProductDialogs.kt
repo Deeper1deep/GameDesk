@@ -1,13 +1,10 @@
 package com.deeper.gamedesk.ui.products
 
+import com.deeper.gamedesk.ui.common.AppSheet
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -29,7 +26,6 @@ import com.deeper.gamedesk.data.repo.ProductDraft
 import com.deeper.gamedesk.ui.common.ChoiceRow
 import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
-import com.deeper.gamedesk.ui.theme.Spacing
 
 private fun plain(minor: Long): String = Formatting.money(Money(minor)).replace(",", "")
 
@@ -61,114 +57,100 @@ fun ProductEditDialog(
     val lowValid = low != null && low >= 0
     val valid = name.isNotBlank() && price != null && price.isPositive && costValid && stockValid && lowValid
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(stringResource(if (product == null) R.string.dialog_product_add else R.string.dialog_product_edit))
-        },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(Spacing.md),
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.field_product_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+    AppSheet(
+        title = stringResource(if (product == null) R.string.dialog_product_add else R.string.dialog_product_edit),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(R.string.action_save),
+        onPrimary = {
+            if (price != null && low != null) {
+                onSave(
+                    ProductDraft(
+                        name = name,
+                        category = category,
+                        priceMinor = price.minor,
+                        costMinor = cost?.minor,
+                        stockQty = stock ?: 0,
+                        lowStockThreshold = low,
+                        trackStock = track,
+                    ),
                 )
-                OutlinedTextField(
-                    value = category,
-                    onValueChange = { category = it },
-                    label = { Text(stringResource(R.string.field_product_category)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = priceText,
-                    onValueChange = { priceText = it },
-                    label = { Text(stringResource(R.string.field_product_price)) },
-                    isError = price == null || !price.isPositive,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = costText,
-                    onValueChange = { costText = it },
-                    label = { Text(stringResource(R.string.field_product_cost)) },
-                    isError = !costValid,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(stringResource(R.string.field_track_stock))
-                    Switch(checked = track, onCheckedChange = { track = it })
-                }
-                if (track) {
-                    if (product == null) {
-                        OutlinedTextField(
-                            value = stockText,
-                            onValueChange = { stockText = it },
-                            label = { Text(stringResource(R.string.field_product_stock)) },
-                            isError = !stockValid,
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    OutlinedTextField(
-                        value = lowText,
-                        onValueChange = { lowText = it },
-                        label = { Text(stringResource(R.string.field_product_low_stock)) },
-                        isError = !lowValid,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (onToggleActive != null && product != null) {
-                    TextButton(onClick = onToggleActive) {
-                        Text(
-                            text = stringResource(
-                                if (product.active) R.string.action_hide_product else R.string.action_show_product,
-                            ),
-                            color = if (product.active) GameDeskTokens.colors.danger else MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
             }
         },
-        confirmButton = {
-            TextButton(
-                enabled = valid,
-                onClick = {
-                    if (price != null && low != null) {
-                        onSave(
-                            ProductDraft(
-                                name = name,
-                                category = category,
-                                priceMinor = price.minor,
-                                costMinor = cost?.minor,
-                                stockQty = stock ?: 0,
-                                lowStockThreshold = low,
-                                trackStock = track,
-                            ),
-                        )
-                    }
-                },
-            ) { Text(stringResource(R.string.action_save)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
+        primaryEnabled = valid,
+    ) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text(stringResource(R.string.field_product_name)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = category,
+            onValueChange = { category = it },
+            label = { Text(stringResource(R.string.field_product_category)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = priceText,
+            onValueChange = { priceText = it },
+            label = { Text(stringResource(R.string.field_product_price)) },
+            isError = price == null || !price.isPositive,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = costText,
+            onValueChange = { costText = it },
+            label = { Text(stringResource(R.string.field_product_cost)) },
+            isError = !costValid,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(stringResource(R.string.field_track_stock))
+            Switch(checked = track, onCheckedChange = { track = it })
+        }
+        if (track) {
+            if (product == null) {
+                OutlinedTextField(
+                    value = stockText,
+                    onValueChange = { stockText = it },
+                    label = { Text(stringResource(R.string.field_product_stock)) },
+                    isError = !stockValid,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            OutlinedTextField(
+                value = lowText,
+                onValueChange = { lowText = it },
+                label = { Text(stringResource(R.string.field_product_low_stock)) },
+                isError = !lowValid,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (onToggleActive != null && product != null) {
+            TextButton(onClick = onToggleActive) {
+                Text(
+                    text = stringResource(
+                        if (product.active) R.string.action_hide_product else R.string.action_show_product,
+                    ),
+                    color = if (product.active) GameDeskTokens.colors.danger else MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    }
 }
 
 /** Add stock (a purchase) or remove it (loss, count correction). The quantity cannot go below zero. */
@@ -190,53 +172,44 @@ fun StockDialog(
         product.stockQty
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.dialog_stock_title, product.name)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                Text(
-                    text = stringResource(R.string.label_stock_qty, product.stockQty),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                ChoiceRow(
-                    options = listOf(true, false),
-                    selected = adding,
-                    label = {
-                        stringResource(if (it) R.string.stock_mode_add else R.string.stock_mode_remove)
-                    },
-                    onSelect = { adding = it },
-                )
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it },
-                    label = { Text(stringResource(R.string.field_stock_amount)) },
-                    isError = amountText.isNotBlank() && !valid,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text(stringResource(R.string.field_stock_note)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    text = stringResource(R.string.label_stock_after, after),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = valid,
-                onClick = { amount?.let { onConfirm(if (adding) it else -it, note) } },
-            ) { Text(stringResource(R.string.action_save)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
+    AppSheet(
+        title = stringResource(R.string.dialog_stock_title, product.name),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(R.string.action_save),
+        onPrimary = { amount?.let { onConfirm(if (adding) it else -it, note) } },
+        primaryEnabled = valid,
+    ) {
+        Text(
+            text = stringResource(R.string.label_stock_qty, product.stockQty),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        ChoiceRow(
+            options = listOf(true, false),
+            selected = adding,
+            label = {
+                stringResource(if (it) R.string.stock_mode_add else R.string.stock_mode_remove)
+            },
+            onSelect = { adding = it },
+        )
+        OutlinedTextField(
+            value = amountText,
+            onValueChange = { amountText = it },
+            label = { Text(stringResource(R.string.field_stock_amount)) },
+            isError = amountText.isNotBlank() && !valid,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = note,
+            onValueChange = { note = it },
+            label = { Text(stringResource(R.string.field_stock_note)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = stringResource(R.string.label_stock_after, after),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
 }

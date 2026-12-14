@@ -1,8 +1,12 @@
 package com.deeper.gamedesk.ui.products
 
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.deeper.gamedesk.ui.common.CenteredContent
+import com.deeper.gamedesk.ui.common.EmptyState
+import com.deeper.gamedesk.ui.common.SearchField
 import com.deeper.gamedesk.ui.common.Monogram
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -61,7 +65,13 @@ fun ProductsScreen(viewModel: ProductsViewModel = appViewModel { ProductsViewMod
     var stockFor by remember { mutableStateOf<Product?>(null) }
     val symbol = state.currencySymbol.ifBlank { stringResource(R.string.default_currency_symbol) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val shown = state.products.filter {
+        query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) ||
+            it.category.contains(query.trim(), ignoreCase = true)
+    }
+
+    CenteredContent {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm, bottom = 96.dp),
@@ -69,14 +79,30 @@ fun ProductsScreen(viewModel: ProductsViewModel = appViewModel { ProductsViewMod
         ) {
             if (state.products.isEmpty()) {
                 item {
-                    Text(
-                        text = stringResource(R.string.products_empty),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyLarge,
+                    EmptyState(
+                        icon = Icons.Rounded.Inventory2,
+                        title = stringResource(R.string.products_empty_title),
+                        message = stringResource(R.string.products_empty),
                     )
                 }
+            } else {
+                item(key = "search") {
+                    SearchField(
+                        query = query,
+                        onQueryChange = { query = it },
+                        placeholder = stringResource(R.string.product_pick_search_hint),
+                    )
+                }
+                if (shown.isEmpty()) {
+                    item(key = "no-results") {
+                        Text(
+                            text = stringResource(R.string.product_pick_empty),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
-            items(state.products, key = { it.id }) { product ->
+            items(shown, key = { it.id }) { product ->
                 ProductRow(
                     product = product,
                     symbol = symbol,
@@ -137,7 +163,7 @@ private fun ProductRow(
     val tokens = GameDeskTokens.colors
     val low = product.trackStock && product.stockQty <= product.lowStockThreshold
 
-    GDCard(modifier = Modifier.fillMaxWidth()) {
+    GDCard(modifier = Modifier.fillMaxWidth(), onClick = if (canManage) onEdit else null) {
         val stockText = if (product.trackStock) {
             stringResource(R.string.label_stock_qty, product.stockQty)
         } else {

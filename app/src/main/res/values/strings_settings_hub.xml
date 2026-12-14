@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings hub: the pages and what each one holds -->
+    <string name="settings_hub_shop">بيانات المحل</string>
+    <string name="settings_hub_shop_note">الاسم والعملة والشعار</string>
+    <string name="settings_hub_billing">التسعير والدفع</string>
+    <string name="settings_hub_billing_note">سعر الساعة، التقريب، طرق الدفع</string>
+    <string name="settings_hub_team">الفريق والأمان</string>
+    <string name="settings_hub_accounts">الحسابات والحماية</string>
+    <string name="settings_hub_accounts_note">حسابات الموظفين ورمز PIN</string>
+    <string name="settings_hub_audit_note">من عمل إيه ومتى</string>
+    <string name="settings_hub_data">البيانات</string>
+    <string name="settings_hub_backup_note">تصدير واسترجاع بيانات المحل</string>
+    <string name="settings_hub_sync_note">نسخة للعرض على جهاز تاني عبر الواي فاي</string>
+    <string name="settings_hub_unnamed">محلك</string>
+    <!-- Lock screen keypad -->
+    <string name="lock_digits_entered">تم إدخال %1$d أرقام</string>
+    <string name="lock_clear">مسح الكل</string>
+    <string name="lock_delete">مسح آخر رقم</string>
+    <!-- Sales tab empty states -->
+    <string name="products_empty_title">لسه مفيش منتجات</string>
+    <string name="expenses_empty_title">مفيش مصروفات النهارده</string>
+</resources>

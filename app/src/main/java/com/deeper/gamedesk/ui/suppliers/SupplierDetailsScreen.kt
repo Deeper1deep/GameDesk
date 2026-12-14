@@ -1,21 +1,16 @@
 package com.deeper.gamedesk.ui.suppliers
 
+import com.deeper.gamedesk.ui.common.PageColumn
+import com.deeper.gamedesk.ui.common.BackHeader
+import com.deeper.gamedesk.ui.common.LoadingState
+import com.deeper.gamedesk.ui.common.Monogram
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,168 +53,145 @@ fun SupplierDetailsScreen(
     var dialog by remember { mutableStateOf<DetailsDialog?>(null) }
     val supplier = state.supplier
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = Spacing.lg,
-                end = Spacing.lg,
-                bottom = Spacing.lg,
-            ),
-            verticalArrangement = Arrangement.spacedBy(Spacing.md),
-        ) {
+    PageColumn(snackbar = snackbar) {
+        item { BackHeader(title = stringResource(R.string.supplier_details_title), onBack = onBack) }
+        if (!state.loaded) {
+            item { LoadingState() }
+        } else if (supplier == null) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.action_previous),
+                Text(
+                    text = stringResource(R.string.supplier_not_found),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyLarge,
+                )
+            }
+        } else {
+            item {
+                GDCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                    ) {
+                        Monogram(supplier.name)
+                        Text(text = supplier.name, style = MaterialTheme.typography.titleLarge)
+                    }
+                    supplier.phone?.let { phone ->
+                        Text(
+                            text = phone,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text(
-                        text = stringResource(R.string.supplier_details_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                    supplier.address?.let { address ->
+                        Text(
+                            text = address,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    supplier.notes?.let { notes ->
+                        Text(
+                            text = notes,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (supplier.isArchived) {
+                        Text(
+                            text = stringResource(R.string.label_supplier_archived),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
-            if (!state.loaded) {
-                item { Text(text = stringResource(R.string.supplier_not_found)) }
-            } else if (supplier == null) {
+            item {
+                SupplierBalanceCard(
+                    totalPurchasesMinor = state.totalPurchasesMinor,
+                    totalPaymentsMinor = state.totalPaymentsMinor,
+                )
+            }
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
+                    GDButton(
+                        text = stringResource(R.string.action_edit_supplier),
+                        onClick = { dialog = DetailsDialog.EDIT },
+                        style = GDButtonStyle.SECONDARY,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    GDButton(
+                        text = stringResource(R.string.action_record_purchase),
+                        onClick = onNewPurchase,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    GDButton(
+                        text = stringResource(R.string.action_record_supplier_payment),
+                        onClick = { onNewPayment(null) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (!supplier.isArchived) {
+                        GDButton(
+                            text = stringResource(R.string.action_archive_supplier),
+                            onClick = { dialog = DetailsDialog.ARCHIVE },
+                            style = GDButtonStyle.DANGER,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+            item {
+                Text(
+                    text = stringResource(R.string.label_supplier_purchase_history),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = Spacing.md),
+                )
+            }
+            if (state.purchases.isEmpty()) {
                 item {
                     Text(
-                        text = stringResource(R.string.supplier_not_found),
+                        text = stringResource(R.string.suppliers_no_purchases),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyLarge,
                     )
                 }
             } else {
-                item {
-                    GDCard(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = supplier.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        supplier.phone?.let { phone ->
-                            Text(
-                                text = phone,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        supplier.address?.let { address ->
-                            Text(
-                                text = address,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        supplier.notes?.let { notes ->
-                            Text(
-                                text = notes,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (supplier.isArchived) {
-                            Text(
-                                text = stringResource(R.string.label_supplier_archived),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                item {
-                    SupplierBalanceCard(
-                        totalPurchasesMinor = state.totalPurchasesMinor,
-                        totalPaymentsMinor = state.totalPaymentsMinor,
+                items(state.purchases, key = { "purchase-${it.id}" }) { purchase ->
+                    PurchaseHistoryItem(
+                        purchase = purchase,
+                        itemCount = state.itemCounts[purchase.id] ?: 0,
+                        // Archiving hides a supplier; it does not forgive the debt.
+                        onPayClick = { onNewPayment(purchase.id) },
                     )
                 }
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                        GDButton(
-                            text = stringResource(R.string.action_edit_supplier),
-                            onClick = { dialog = DetailsDialog.EDIT },
-                            style = GDButtonStyle.SECONDARY,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        GDButton(
-                            text = stringResource(R.string.action_record_purchase),
-                            onClick = onNewPurchase,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        GDButton(
-                            text = stringResource(R.string.action_record_supplier_payment),
-                            onClick = { onNewPayment(null) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        if (!supplier.isArchived) {
-                            GDButton(
-                                text = stringResource(R.string.action_archive_supplier),
-                                onClick = { dialog = DetailsDialog.ARCHIVE },
-                                style = GDButtonStyle.DANGER,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
-                    }
-                }
+            }
+            item {
+                Text(
+                    text = stringResource(R.string.label_supplier_payment_history),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = Spacing.md),
+                )
+            }
+            if (state.payments.isEmpty()) {
                 item {
                     Text(
-                        text = stringResource(R.string.label_supplier_purchase_history),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(top = Spacing.md),
+                        text = stringResource(R.string.suppliers_no_payments),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyLarge,
                     )
                 }
-                if (state.purchases.isEmpty()) {
-                    item {
-                        Text(
-                            text = stringResource(R.string.suppliers_no_purchases),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                } else {
-                    items(state.purchases, key = { "purchase-${it.id}" }) { purchase ->
-                        PurchaseHistoryItem(
-                            purchase = purchase,
-                            itemCount = state.itemCounts[purchase.id] ?: 0,
-                            // Archiving hides a supplier; it does not forgive the debt.
-                            onPayClick = { onNewPayment(purchase.id) },
-                        )
-                    }
-                }
-                item {
-                    Text(
-                        text = stringResource(R.string.label_supplier_payment_history),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(top = Spacing.md),
+            } else {
+                items(state.payments, key = { "payment-${it.id}" }) { payment ->
+                    PaymentHistoryItem(
+                        payment = payment,
+                        linkedPurchaseDate = payment.purchaseId?.let { id ->
+                            state.purchases.firstOrNull { it.id == id }?.purchaseDate
+                        },
                     )
-                }
-                if (state.payments.isEmpty()) {
-                    item {
-                        Text(
-                            text = stringResource(R.string.suppliers_no_payments),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                } else {
-                    items(state.payments, key = { "payment-${it.id}" }) { payment ->
-                        PaymentHistoryItem(
-                            payment = payment,
-                            linkedPurchaseDate = payment.purchaseId?.let { id ->
-                                state.purchases.firstOrNull { it.id == id }?.purchaseDate
-                            },
-                        )
-                    }
                 }
             }
         }
-        SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
     }
 
     when (dialog) {

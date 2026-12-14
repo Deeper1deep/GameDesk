@@ -1,12 +1,10 @@
 package com.deeper.gamedesk.ui.session
 
+import com.deeper.gamedesk.ui.common.AppSheet
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,7 +20,6 @@ import com.deeper.gamedesk.data.db.Product
 import com.deeper.gamedesk.data.db.SessionItem
 import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
-import com.deeper.gamedesk.ui.theme.Spacing
 
 /**
  * Products of one open session. Tapping "add" puts one unit on the bill straight away (fast at
@@ -45,77 +42,71 @@ fun SessionItemsDialog(
     val groups = active.groupBy { it.productId to it.unitPriceMinor }.values.toList()
     val total = Money(active.sumOf { it.unitPriceMinor * it.quantity })
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.dialog_items_title, stationName)) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(Spacing.md),
-            ) {
-                Text(stringResource(R.string.label_items_in_bill), style = MaterialTheme.typography.labelLarge)
-                if (groups.isEmpty()) {
+    AppSheet(
+        title = stringResource(R.string.dialog_items_title, stationName),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(R.string.action_done),
+        onPrimary = onDismiss,
+        secondaryLabel = null,
+    ) {
+        Text(stringResource(R.string.label_items_in_bill), style = MaterialTheme.typography.labelLarge)
+        if (groups.isEmpty()) {
+            Text(
+                text = stringResource(R.string.items_empty),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        groups.forEach { lines ->
+            val first = lines.first()
+            val quantity = lines.sumOf { it.quantity }
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.label_items_line, first.productName, quantity))
                     Text(
-                        text = stringResource(R.string.items_empty),
+                        text = Formatting.moneyWithSymbol(Money(first.unitPriceMinor * quantity), symbol),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                groups.forEach { lines ->
-                    val first = lines.first()
-                    val quantity = lines.sumOf { it.quantity }
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(stringResource(R.string.label_items_line, first.productName, quantity))
-                            Text(
-                                text = Formatting.moneyWithSymbol(Money(first.unitPriceMinor * quantity), symbol),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (onRemove != null) {
-                            TextButton(onClick = { onRemove(lines.last().id) }) {
-                                Text(stringResource(R.string.action_remove_item), color = GameDeskTokens.colors.danger)
-                            }
-                        }
-                    }
-                }
-                if (groups.isNotEmpty()) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(stringResource(R.string.label_items_total), fontWeight = FontWeight.Bold)
-                        Text(Formatting.moneyWithSymbol(total, symbol), fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                HorizontalDivider()
-
-                Text(stringResource(R.string.label_add_products), style = MaterialTheme.typography.labelLarge)
-                if (products.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.items_no_products),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                products.forEach { product ->
-                    val soldOut = product.trackStock && product.stockQty <= 0
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(product.name, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = Formatting.moneyWithSymbol(Money(product.priceMinor), symbol) +
-                                    if (product.trackStock) " • " + stringResource(R.string.label_stock_qty, product.stockQty) else "",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        TextButton(enabled = !soldOut, onClick = { onAdd(product.id) }) {
-                            Text(stringResource(if (soldOut) R.string.label_sold_out else R.string.action_add_item))
-                        }
+                if (onRemove != null) {
+                    TextButton(onClick = { onRemove(lines.last().id) }) {
+                        Text(stringResource(R.string.action_remove_item), color = GameDeskTokens.colors.danger)
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_done)) }
-        },
-    )
+        }
+        if (groups.isNotEmpty()) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(stringResource(R.string.label_items_total), fontWeight = FontWeight.Bold)
+                Text(Formatting.moneyWithSymbol(total, symbol), fontWeight = FontWeight.Bold)
+            }
+        }
+
+        HorizontalDivider()
+
+        Text(stringResource(R.string.label_add_products), style = MaterialTheme.typography.labelLarge)
+        if (products.isEmpty()) {
+            Text(
+                text = stringResource(R.string.items_no_products),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        products.forEach { product ->
+            val soldOut = product.trackStock && product.stockQty <= 0
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(product.name, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = Formatting.moneyWithSymbol(Money(product.priceMinor), symbol) +
+                            if (product.trackStock) " • " + stringResource(R.string.label_stock_qty, product.stockQty) else "",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(enabled = !soldOut, onClick = { onAdd(product.id) }) {
+                    Text(stringResource(if (soldOut) R.string.label_sold_out else R.string.action_add_item))
+                }
+            }
+        }
+    }
 }

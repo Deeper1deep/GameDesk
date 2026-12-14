@@ -1,22 +1,21 @@
 package com.deeper.gamedesk.ui.suppliers
 
+import com.deeper.gamedesk.ui.common.GDButtonStyle
+import com.deeper.gamedesk.ui.common.GDButton
+import com.deeper.gamedesk.ui.common.AppConfirmDialog
+import com.deeper.gamedesk.ui.common.AppSheet
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,87 +51,59 @@ fun SupplierEditDialog(
     var notes by remember { mutableStateOf(supplier?.notes.orEmpty()) }
     val nameValid = name.isNotBlank()
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = stringResource(
-                    if (supplier == null) R.string.dialog_supplier_add else R.string.dialog_supplier_edit,
+    AppSheet(
+        title = stringResource(if (supplier == null) R.string.dialog_supplier_add else R.string.dialog_supplier_edit),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(if (supplier == null) R.string.action_save else R.string.action_save_changes),
+        onPrimary = {
+            onSave(
+                SupplierDraft(
+                    name = name,
+                    phone = phone,
+                    address = address,
+                    notes = notes,
                 ),
             )
         },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(text = stringResource(R.string.field_supplier_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it },
-                    label = { Text(text = stringResource(R.string.field_supplier_phone)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = address,
-                    onValueChange = { address = it },
-                    label = { Text(text = stringResource(R.string.field_supplier_address)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text(text = stringResource(R.string.field_supplier_notes)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = nameValid,
-                onClick = {
-                    onSave(
-                        SupplierDraft(
-                            name = name,
-                            phone = phone,
-                            address = address,
-                            notes = notes,
-                        ),
-                    )
-                },
-            ) {
-                Text(
-                    text = stringResource(
-                        if (supplier == null) R.string.action_save else R.string.action_save_changes,
-                    ),
-                )
-            }
-        },
-        dismissButton = {
-            Row {
-                if (onArchive != null) {
-                    TextButton(onClick = onArchive) {
-                        Text(
-                            text = stringResource(R.string.action_archive),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
-                TextButton(onClick = onDismiss) {
-                    Text(text = stringResource(R.string.action_cancel))
-                }
-            }
-        },
-    )
+        primaryEnabled = nameValid,
+    ) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text(text = stringResource(R.string.field_supplier_name)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it },
+            label = { Text(text = stringResource(R.string.field_supplier_phone)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = address,
+            onValueChange = { address = it },
+            label = { Text(text = stringResource(R.string.field_supplier_address)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = notes,
+            onValueChange = { notes = it },
+            label = { Text(text = stringResource(R.string.field_supplier_notes)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        if (onArchive != null) {
+            GDButton(
+                text = stringResource(R.string.action_archive),
+                onClick = onArchive,
+                style = GDButtonStyle.TEXT,
+            )
+        }
+    }
 }
 
 @Composable
@@ -141,23 +112,13 @@ fun ArchiveSupplierDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = stringResource(R.string.dialog_supplier_archive)) },
-        text = { Text(text = stringResource(R.string.dialog_supplier_archive_message)) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(
-                    text = stringResource(R.string.action_archive),
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = stringResource(R.string.action_cancel))
-            }
-        },
+    AppConfirmDialog(
+        title = stringResource(R.string.dialog_supplier_archive),
+        message = stringResource(R.string.dialog_supplier_archive_message),
+        confirmLabel = stringResource(R.string.action_archive),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        destructive = true,
     )
 }
 
@@ -185,110 +146,93 @@ fun PurchaseItemDialog(
         if (q.isEmpty()) products else products.filter { it.name.contains(q, ignoreCase = true) }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = stringResource(R.string.dialog_purchase_item_add)) },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it; selected = null },
-                    label = { Text(text = stringResource(R.string.product_pick_search_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = stringResource(R.string.field_choose_product),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (matches.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.product_pick_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) {
-                        items(matches, key = { it.id }) { product ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { selected = product }
-                                    .padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    text = product.name,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = if (selected?.id == product.id) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                )
-                                Text(
-                                    text = Formatting.money(Money(product.priceMinor)),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
+    AppSheet(
+        title = stringResource(R.string.dialog_purchase_item_add),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(R.string.action_add),
+        onPrimary = { onAdd(selected!!, quantity!!, unitCost!!) },
+        primaryEnabled = selected != null && quantity != null && unitCost != null && lineTotal != null,
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it; selected = null },
+            label = { Text(text = stringResource(R.string.product_pick_search_hint)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            text = stringResource(R.string.field_choose_product),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (matches.isEmpty()) {
+            Text(
+                text = stringResource(R.string.product_pick_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            LazyColumn(modifier = Modifier.heightIn(max = 200.dp)) {
+                items(matches, key = { it.id }) { product ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selected = product }
+                            .padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = product.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (selected?.id == product.id) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                        )
+                        Text(
+                            text = Formatting.money(Money(product.priceMinor)),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = quantityText,
-                    onValueChange = { quantityText = it },
-                    label = { Text(text = stringResource(R.string.field_quantity)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (quantityText.isNotBlank() && quantity == null) {
-                    Text(
-                        text = stringResource(R.string.err_purchase_quantity),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = unitCostText,
-                    onValueChange = { unitCostText = it },
-                    label = { Text(text = stringResource(R.string.field_unit_cost)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (lineTotal != null) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = stringResource(
-                            R.string.label_line_total,
-                            CurrencyUtils.format(lineTotal),
-                        ),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = selected != null && quantity != null && unitCost != null && lineTotal != null,
-                onClick = { onAdd(selected!!, quantity!!, unitCost!!) },
-            ) {
-                Text(text = stringResource(R.string.action_add))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = stringResource(R.string.action_cancel))
-            }
-        },
-    )
+        }
+        OutlinedTextField(
+            value = quantityText,
+            onValueChange = { quantityText = it },
+            label = { Text(text = stringResource(R.string.field_quantity)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (quantityText.isNotBlank() && quantity == null) {
+            Text(
+                text = stringResource(R.string.err_purchase_quantity),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        OutlinedTextField(
+            value = unitCostText,
+            onValueChange = { unitCostText = it },
+            label = { Text(text = stringResource(R.string.field_unit_cost)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (lineTotal != null) {
+            Text(
+                text = stringResource(
+                    R.string.label_line_total,
+                    CurrencyUtils.format(lineTotal),
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
 }
 
 /** Payment confirmation (dialog F): amount and supplier name, confirm or back. */
@@ -299,27 +243,16 @@ fun PaymentConfirmDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = stringResource(R.string.dialog_payment_confirm)) },
-        text = {
-            Text(
-                text = stringResource(
+    AppConfirmDialog(
+        title = stringResource(R.string.dialog_payment_confirm),
+        message = stringResource(
                     R.string.dialog_payment_confirm_message,
                     CurrencyUtils.format(amountMinor),
                     supplierName,
                 ),
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(text = stringResource(R.string.action_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = stringResource(R.string.action_back))
-            }
-        },
+        confirmLabel = stringResource(R.string.action_confirm),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+        dismissLabel = stringResource(R.string.action_back),
     )
 }

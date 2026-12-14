@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import com.deeper.gamedesk.R
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,6 +23,7 @@ fun PhoneField(value: String, onChange: (String) -> Unit, modifier: Modifier = M
         },
         label = { Text(stringResource(R.string.label_phone)) },
         singleLine = true,
+        shape = MaterialTheme.shapes.medium,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
         modifier = modifier.fillMaxWidth(),
     )
@@ -42,6 +44,7 @@ fun PasscodeField(
         },
         label = { Text(stringResource(label)) },
         singleLine = true,
+        shape = MaterialTheme.shapes.medium,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
         modifier = modifier.fillMaxWidth(),

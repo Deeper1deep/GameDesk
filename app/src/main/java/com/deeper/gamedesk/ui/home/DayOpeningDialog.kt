@@ -1,16 +1,15 @@
 package com.deeper.gamedesk.ui.home
 
+import com.deeper.gamedesk.ui.common.AppSheet
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,44 +81,35 @@ fun DayOpeningDialog(
     }
     val cash = CurrencyUtils.parseToMinor(text)
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.day_opening_dialog_title)) },
-        text = {
-            Column {
-                Text(
-                    text = stringResource(R.string.day_opening_hint),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    label = { Text(stringResource(R.string.day_opening_field)) },
-                    isError = text.isNotBlank() && cash == null,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = Spacing.sm),
-                )
-                if (cash != null) {
-                    Text(
-                        text = Formatting.moneyWithSymbol(Money(cash), symbol),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = cash != null,
-                onClick = { cash?.let { onConfirm(Money(it)) } },
-            ) { Text(stringResource(R.string.day_opening_confirm)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
+    AppSheet(
+        title = stringResource(R.string.day_opening_dialog_title),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(R.string.day_opening_confirm),
+        onPrimary = { cash?.let { onConfirm(Money(it)) } },
+        primaryEnabled = cash != null,
+    ) {
+        Text(
+            text = stringResource(R.string.day_opening_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = { Text(stringResource(R.string.day_opening_field)) },
+            isError = text.isNotBlank() && cash == null,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = Spacing.sm),
+        )
+        if (cash != null) {
+            Text(
+                text = Formatting.moneyWithSymbol(Money(cash), symbol),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+    }
 }

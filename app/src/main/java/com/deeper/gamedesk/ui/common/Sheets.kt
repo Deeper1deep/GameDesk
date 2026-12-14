@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -50,7 +51,9 @@ fun AppSheet(
     onPrimary: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    secondaryLabel: String = stringResource(R.string.action_cancel),
+    secondaryLabel: String? = stringResource(R.string.action_cancel),
+    /** False keeps a stray swipe from closing a sheet that decides something about money. */
+    swipeToDismiss: Boolean = true,
     primaryEnabled: Boolean = true,
     primaryLoading: Boolean = false,
     destructive: Boolean = false,
@@ -60,7 +63,10 @@ fun AppSheet(
     val tokens = GameDeskTokens.colors
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { swipeToDismiss || it != SheetValue.Hidden },
+        ),
         shape = MaterialTheme.shapes.extraLarge.copy(bottomStart = ZeroCornerSize, bottomEnd = ZeroCornerSize),
         containerColor = tokens.surfaceElevated,
         contentColor = scheme.onSurface,
@@ -103,12 +109,14 @@ fun AppSheet(
                 modifier = Modifier.fillMaxWidth().padding(Spacing.lg),
                 horizontalArrangement = Arrangement.spacedBy(Spacing.md),
             ) {
-                GDButton(
-                    text = secondaryLabel,
-                    onClick = onDismiss,
-                    style = GDButtonStyle.OUTLINE,
-                    modifier = Modifier.weight(1f),
-                )
+                if (secondaryLabel != null) {
+                    GDButton(
+                        text = secondaryLabel,
+                        onClick = onDismiss,
+                        style = GDButtonStyle.OUTLINE,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 GDButton(
                     text = primaryLabel,
                     onClick = onPrimary,

@@ -1,6 +1,9 @@
 package com.deeper.gamedesk.ui.staff
 
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,14 +53,7 @@ private fun SignInForm(viewModel: StaffAuthViewModel, onRecover: () -> Unit) {
     var passcode by rememberSaveable { mutableStateOf("") }
     var errorRes by rememberSaveable { mutableStateOf<Int?>(null) }
 
-    Column(
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(Spacing.lg),
-    ) {
+    GatePage {
         GameDeskLockup(modifier = Modifier.padding(bottom = Spacing.xl))
         Text(
             text = stringResource(R.string.staff_sign_in_title),
@@ -118,14 +114,7 @@ private fun OwnerRecoveryScreen(viewModel: StaffAuthViewModel, onBack: () -> Uni
     var confirm by rememberSaveable { mutableStateOf("") }
     var errorRes by rememberSaveable { mutableStateOf<Int?>(null) }
 
-    Column(
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(Spacing.lg),
-    ) {
+    GatePage {
         Text(
             text = stringResource(R.string.staff_recovery_title),
             style = MaterialTheme.typography.titleLarge,
@@ -191,6 +180,22 @@ private fun OwnerRecoveryScreen(viewModel: StaffAuthViewModel, onBack: () -> Uni
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = Spacing.md),
+        )
+    }
+}
+
+/** A gate screen: its content centred, scrollable on short phones and never stretched on tablets. */
+@Composable
+internal fun GatePage(content: @Composable ColumnScope.() -> Unit) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .widthIn(max = 440.dp)
+                .fillMaxWidth()
+                .padding(Spacing.xl),
+            content = content,
         )
     }
 }

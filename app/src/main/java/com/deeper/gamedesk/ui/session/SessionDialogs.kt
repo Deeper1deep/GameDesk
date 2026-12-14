@@ -1,13 +1,11 @@
 package com.deeper.gamedesk.ui.session
 
+import com.deeper.gamedesk.ui.common.AppSheet
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -31,7 +29,6 @@ import com.deeper.gamedesk.ui.common.ChoiceRow
 import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.label
 import com.deeper.gamedesk.ui.home.StationCard
-import com.deeper.gamedesk.ui.theme.Spacing
 import java.util.UUID
 
 private const val MAX_CUSTOM_MINUTES = 1_440 // one day
@@ -74,116 +71,104 @@ fun StartSessionDialog(
         }.take(8)
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.dialog_start_title, stationName)) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(Spacing.md),
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.field_customer_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(stringResource(R.string.customer_pick_title), style = MaterialTheme.typography.labelLarge)
-                OutlinedTextField(
-                    value = customerSearch,
-                    onValueChange = { customerSearch = it },
-                    label = { Text(stringResource(R.string.customer_pick_search_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (selectedCustomer != null) {
-                    TextButton(
-                        onClick = {
-                            selectedCustomer = null
-                            customerSearch = ""
-                        },
-                    ) { Text(stringResource(R.string.customer_pick_none)) }
-                }
-                if (matches.isEmpty()) {
+    AppSheet(
+        title = stringResource(R.string.dialog_start_title, stationName),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(R.string.action_start),
+        onPrimary = { onConfirm(selectedCustomer?.id, name, plannedMinutes) },
+        primaryEnabled = customValid,
+    ) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            label = { Text(stringResource(R.string.field_customer_name)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(stringResource(R.string.customer_pick_title), style = MaterialTheme.typography.labelLarge)
+        OutlinedTextField(
+            value = customerSearch,
+            onValueChange = { customerSearch = it },
+            label = { Text(stringResource(R.string.customer_pick_search_hint)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (selectedCustomer != null) {
+            TextButton(
+                onClick = {
+                    selectedCustomer = null
+                    customerSearch = ""
+                },
+            ) { Text(stringResource(R.string.customer_pick_none)) }
+        }
+        if (matches.isEmpty()) {
+            Text(
+                text = stringResource(R.string.customer_pick_empty),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        matches.forEach { customer ->
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(customer.name, fontWeight = FontWeight.Bold)
                     Text(
-                        text = stringResource(R.string.customer_pick_empty),
+                        text = listOfNotNull(
+                            customer.phone,
+                            stringResource(R.string.label_customer_points, customer.points),
+                        ).joinToString(" • "),
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                matches.forEach { customer ->
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(customer.name, fontWeight = FontWeight.Bold)
-                            Text(
-                                text = listOfNotNull(
-                                    customer.phone,
-                                    stringResource(R.string.label_customer_points, customer.points),
-                                ).joinToString(" • "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        TextButton(
-                            enabled = selectedCustomer?.id != customer.id,
-                            onClick = {
-                                selectedCustomer = customer
-                                name = customer.name
+                TextButton(
+                    enabled = selectedCustomer?.id != customer.id,
+                    onClick = {
+                        selectedCustomer = customer
+                        name = customer.name
+                    },
+                ) {
+                    Text(
+                        stringResource(
+                            if (selectedCustomer?.id == customer.id) {
+                                R.string.customer_pick_chosen
+                            } else {
+                                R.string.customer_pick_choose
                             },
-                        ) {
-                            Text(
-                                stringResource(
-                                    if (selectedCustomer?.id == customer.id) {
-                                        R.string.customer_pick_chosen
-                                    } else {
-                                        R.string.customer_pick_choose
-                                    },
-                                ),
-                            )
-                        }
-                    }
+                        ),
+                    )
                 }
-                Text(stringResource(R.string.field_duration), style = MaterialTheme.typography.labelLarge)
-                ChoiceRow(
-                    options = listOf<Int?>(null, 30, 60, 90, 120),
-                    // While a custom number is typed, no quick choice is highlighted.
-                    selected = if (customText.isBlank()) chosenMinutes else -1,
-                    label = { minutes ->
-                        when (minutes) {
-                            null -> stringResource(R.string.duration_open)
-                            30 -> stringResource(R.string.duration_30)
-                            60 -> stringResource(R.string.duration_60)
-                            90 -> stringResource(R.string.duration_90)
-                            120 -> stringResource(R.string.duration_120)
-                            else -> minutes.toString()
-                        }
-                    },
-                    onSelect = {
-                        chosenMinutes = it
-                        customText = ""
-                    },
-                )
-                OutlinedTextField(
-                    value = customText,
-                    onValueChange = { customText = it },
-                    label = { Text(stringResource(R.string.field_custom_minutes)) },
-                    isError = !customValid,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = customValid,
-                onClick = { onConfirm(selectedCustomer?.id, name, plannedMinutes) },
-            ) { Text(stringResource(R.string.action_start)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
+        }
+        Text(stringResource(R.string.field_duration), style = MaterialTheme.typography.labelLarge)
+        ChoiceRow(
+            options = listOf<Int?>(null, 30, 60, 90, 120),
+            // While a custom number is typed, no quick choice is highlighted.
+            selected = if (customText.isBlank()) chosenMinutes else -1,
+            label = { minutes ->
+                when (minutes) {
+                    null -> stringResource(R.string.duration_open)
+                    30 -> stringResource(R.string.duration_30)
+                    60 -> stringResource(R.string.duration_60)
+                    90 -> stringResource(R.string.duration_90)
+                    120 -> stringResource(R.string.duration_120)
+                    else -> minutes.toString()
+                }
+            },
+            onSelect = {
+                chosenMinutes = it
+                customText = ""
+            },
+        )
+        OutlinedTextField(
+            value = customText,
+            onValueChange = { customText = it },
+            label = { Text(stringResource(R.string.field_custom_minutes)) },
+            isError = !customValid,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 /**
@@ -207,64 +192,52 @@ fun ExtendSessionDialog(
     val customValid = customText.isBlank() || (custom != null && custom in 1..MAX_CUSTOM_MINUTES)
     val addedMinutes: Int? = if (customText.isBlank()) chosenMinutes else custom
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.dialog_extend_title, stationName)) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(Spacing.md),
-            ) {
-                SummaryLine(stringResource(R.string.label_current_plan), Formatting.duration(plannedMillis))
-                if (remainingMillis > 0) {
-                    SummaryLine(
-                        stringResource(R.string.label_time_left),
-                        Formatting.duration(remainingMillis),
-                    )
-                } else {
-                    SummaryLine(
-                        stringResource(R.string.label_time_up),
-                        "+" + Formatting.duration(-remainingMillis),
-                    )
+    AppSheet(
+        title = stringResource(R.string.dialog_extend_title, stationName),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(R.string.action_extend),
+        onPrimary = { addedMinutes?.let(onConfirm) },
+        primaryEnabled = customValid && addedMinutes != null,
+    ) {
+        SummaryLine(stringResource(R.string.label_current_plan), Formatting.duration(plannedMillis))
+        if (remainingMillis > 0) {
+            SummaryLine(
+                stringResource(R.string.label_time_left),
+                Formatting.duration(remainingMillis),
+            )
+        } else {
+            SummaryLine(
+                stringResource(R.string.label_time_up),
+                "+" + Formatting.duration(-remainingMillis),
+            )
+        }
+        Text(stringResource(R.string.field_extend_by), style = MaterialTheme.typography.labelLarge)
+        ChoiceRow(
+            options = listOf<Int?>(30, 60),
+            // While a custom number is typed, no quick choice is highlighted.
+            selected = if (customText.isBlank()) chosenMinutes else -1,
+            label = { minutes ->
+                when (minutes) {
+                    30 -> stringResource(R.string.duration_30)
+                    60 -> stringResource(R.string.duration_60)
+                    else -> minutes.toString()
                 }
-                Text(stringResource(R.string.field_extend_by), style = MaterialTheme.typography.labelLarge)
-                ChoiceRow(
-                    options = listOf<Int?>(30, 60),
-                    // While a custom number is typed, no quick choice is highlighted.
-                    selected = if (customText.isBlank()) chosenMinutes else -1,
-                    label = { minutes ->
-                        when (minutes) {
-                            30 -> stringResource(R.string.duration_30)
-                            60 -> stringResource(R.string.duration_60)
-                            else -> minutes.toString()
-                        }
-                    },
-                    onSelect = {
-                        chosenMinutes = it
-                        customText = ""
-                    },
-                )
-                OutlinedTextField(
-                    value = customText,
-                    onValueChange = { customText = it },
-                    label = { Text(stringResource(R.string.field_custom_minutes)) },
-                    isError = !customValid,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = customValid && addedMinutes != null,
-                onClick = { addedMinutes?.let(onConfirm) },
-            ) { Text(stringResource(R.string.action_extend)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
+            },
+            onSelect = {
+                chosenMinutes = it
+                customText = ""
+            },
+        )
+        OutlinedTextField(
+            value = customText,
+            onValueChange = { customText = it },
+            label = { Text(stringResource(R.string.field_custom_minutes)) },
+            isError = !customValid,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 @Composable
@@ -296,38 +269,29 @@ fun FinishSessionDialog(
     val discountValid = discount != null && discount <= subtotal
     val total = if (discountValid && discount != null) subtotal - discount else subtotal
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.dialog_finish_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                SummaryLine(stringResource(R.string.label_duration), Formatting.duration(card.activeMillis))
-                SummaryLine(stringResource(R.string.label_play_charge), Formatting.moneyWithSymbol(play, symbol))
-                if (items.isPositive) {
-                    SummaryLine(stringResource(R.string.label_items_total), Formatting.moneyWithSymbol(items, symbol))
-                }
-                if (canDiscount) OutlinedTextField(
-                    value = discountText,
-                    onValueChange = { discountText = it },
-                    label = { Text(stringResource(R.string.field_discount)) },
-                    isError = !discountValid,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                SummaryLine(stringResource(R.string.label_total), Formatting.moneyWithSymbol(total, symbol), bold = true)
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = discountValid,
-                onClick = { onConfirm(discount ?: Money.ZERO) },
-            ) { Text(stringResource(R.string.action_finish)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
+    AppSheet(
+        title = stringResource(R.string.dialog_finish_title),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(R.string.action_finish),
+        onPrimary = { onConfirm(discount ?: Money.ZERO) },
+        primaryEnabled = discountValid,
+    ) {
+        SummaryLine(stringResource(R.string.label_duration), Formatting.duration(card.activeMillis))
+        SummaryLine(stringResource(R.string.label_play_charge), Formatting.moneyWithSymbol(play, symbol))
+        if (items.isPositive) {
+            SummaryLine(stringResource(R.string.label_items_total), Formatting.moneyWithSymbol(items, symbol))
+        }
+        if (canDiscount) OutlinedTextField(
+            value = discountText,
+            onValueChange = { discountText = it },
+            label = { Text(stringResource(R.string.field_discount)) },
+            isError = !discountValid,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        SummaryLine(stringResource(R.string.label_total), Formatting.moneyWithSymbol(total, symbol), bold = true)
+    }
 }
 
 /**
@@ -354,75 +318,68 @@ fun PaymentDialog(
     val valid = amount != null && amount.isPositive
     val difference = if (amount != null) finished.total - amount else finished.total
 
-    AlertDialog(
-        onDismissRequest = onLater,
-        title = { Text(stringResource(R.string.dialog_payment_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                SummaryLine(stringResource(R.string.label_duration), Formatting.duration(finished.activeMillis))
-                if (finished.itemsTotal.isPositive) {
-                    SummaryLine(
-                        stringResource(R.string.label_play_charge),
-                        Formatting.moneyWithSymbol(finished.playCharge, symbol),
-                    )
-                    SummaryLine(
-                        stringResource(R.string.label_items_total),
-                        Formatting.moneyWithSymbol(finished.itemsTotal, symbol),
-                    )
-                }
-                SummaryLine(stringResource(R.string.label_total), Formatting.moneyWithSymbol(finished.total, symbol), bold = true)
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it },
-                    label = { Text(stringResource(R.string.label_amount_paid)) },
-                    isError = !valid,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                ChoiceRow(
-                    options = methods,
-                    selected = method,
-                    label = { it.label() },
-                    onSelect = { method = it },
-                )
-                OutlinedTextField(
-                    value = reference,
-                    onValueChange = { reference = it },
-                    label = { Text(stringResource(R.string.field_reference)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (difference.isNegative) {
-                    SummaryLine(
-                        stringResource(R.string.label_change),
-                        Formatting.moneyWithSymbol(Money(-difference.minor), symbol),
-                    )
-                    // Overpay: give the change back, or keep it as a tip for the shop.
-                    ChoiceRow(
-                        options = listOf(false, true),
-                        selected = tip,
-                        label = {
-                            stringResource(if (it) R.string.action_tip else R.string.action_return_change)
-                        },
-                        onSelect = { tip = it },
-                    )
-                } else {
-                    SummaryLine(
-                        stringResource(R.string.label_remaining),
-                        Formatting.moneyWithSymbol(difference, symbol),
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = valid,
-                onClick = { amount?.let { onConfirm(it, method, reference, key, tip && difference.isNegative) } },
-            ) { Text(stringResource(R.string.action_confirm_payment)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onLater) { Text(stringResource(R.string.action_pay_later)) }
-        },
-    )
+    AppSheet(
+        title = stringResource(R.string.dialog_payment_title),
+        onDismiss = onLater,
+        primaryLabel = stringResource(R.string.action_confirm_payment),
+        onPrimary = { amount?.let { onConfirm(it, method, reference, key, tip && difference.isNegative) } },
+        primaryEnabled = valid,
+        secondaryLabel = stringResource(R.string.action_pay_later),
+        swipeToDismiss = false,
+    ) {
+        SummaryLine(stringResource(R.string.label_duration), Formatting.duration(finished.activeMillis))
+        if (finished.itemsTotal.isPositive) {
+            SummaryLine(
+                stringResource(R.string.label_play_charge),
+                Formatting.moneyWithSymbol(finished.playCharge, symbol),
+            )
+            SummaryLine(
+                stringResource(R.string.label_items_total),
+                Formatting.moneyWithSymbol(finished.itemsTotal, symbol),
+            )
+        }
+        SummaryLine(stringResource(R.string.label_total), Formatting.moneyWithSymbol(finished.total, symbol), bold = true)
+        OutlinedTextField(
+            value = amountText,
+            onValueChange = { amountText = it },
+            label = { Text(stringResource(R.string.label_amount_paid)) },
+            isError = !valid,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        ChoiceRow(
+            options = methods,
+            selected = method,
+            label = { it.label() },
+            onSelect = { method = it },
+        )
+        OutlinedTextField(
+            value = reference,
+            onValueChange = { reference = it },
+            label = { Text(stringResource(R.string.field_reference)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (difference.isNegative) {
+            SummaryLine(
+                stringResource(R.string.label_change),
+                Formatting.moneyWithSymbol(Money(-difference.minor), symbol),
+            )
+            // Overpay: give the change back, or keep it as a tip for the shop.
+            ChoiceRow(
+                options = listOf(false, true),
+                selected = tip,
+                label = {
+                    stringResource(if (it) R.string.action_tip else R.string.action_return_change)
+                },
+                onSelect = { tip = it },
+            )
+        } else {
+            SummaryLine(
+                stringResource(R.string.label_remaining),
+                Formatting.moneyWithSymbol(difference, symbol),
+            )
+        }
+    }
 }

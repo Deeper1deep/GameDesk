@@ -35,6 +35,10 @@ import com.deeper.gamedesk.data.db.Station
 import com.deeper.gamedesk.data.db.StationStatus
 import com.deeper.gamedesk.data.db.StationType
 import com.deeper.gamedesk.ui.customers.CustomersScreen
+import com.deeper.gamedesk.ui.expenses.ExpensesScreen
+import com.deeper.gamedesk.ui.settings.LockScreen
+import com.deeper.gamedesk.ui.staff.StaffManageScreen
+import com.deeper.gamedesk.ui.staff.StaffSignInScreen
 import com.deeper.gamedesk.ui.home.HomeScreen
 import com.deeper.gamedesk.ui.reports.ReportsScreen
 import com.deeper.gamedesk.ui.sales.SalesScreen
@@ -159,6 +163,21 @@ class ScreensScreenshotTest {
     @Test fun reportsLight() = shot("reports-light", false, null, "جارٍ تحميل") { ReportsScreen() }
     @Test fun settingsDark() = shot("settings-dark", true, null) { SettingsScreen() }
     @Test fun settingsLight() = shot("settings-light", false, null) { SettingsScreen() }
+
+    @Test @Config(qualifiers = "w411dp-h1600dp-xhdpi")
+    fun settingsShop() = shot("settings-shop", true, null, tab = "بيانات المحل") { SettingsScreen() }
+    @Test @Config(qualifiers = "w411dp-h1600dp-xhdpi")
+    fun settingsBilling() = shot("settings-billing", false, null, tab = "التسعير والدفع") { SettingsScreen() }
+    @Test @Config(qualifiers = "w411dp-h1600dp-xhdpi")
+    fun settingsTeam() = shot("settings-team", true, null, tab = "الحسابات والحماية") { SettingsScreen() }
+    @Test @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun lockDark() = shot("lock-dark", true, "فتح") { LockScreen(onUnlocked = {}) }
+    @Test @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun lockLight() = shot("lock-light", false, "فتح") { LockScreen(onUnlocked = {}) }
+    @Test @Config(qualifiers = "w411dp-h891dp-xhdpi")
+    fun signInDark() = shot("sign-in-dark", true, null) { StaffSignInScreen() }
+    @Test fun staffDark() = shot("staff-dark", true, "إدارة الموظفين") { StaffManageScreen(onBack = {}) }
+    @Test fun expensesDark() = shot("expenses-dark", true, null) { ExpensesScreen() }
 
     private fun shot(name: String, dark: Boolean, waitFor: String?, waitGone: String? = null, tab: String? = null, screen: @Composable () -> Unit) {
         compose.setContent {

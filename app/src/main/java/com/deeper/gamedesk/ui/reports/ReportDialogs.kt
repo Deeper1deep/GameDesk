@@ -1,14 +1,12 @@
 package com.deeper.gamedesk.ui.reports
 
+import com.deeper.gamedesk.ui.common.AppConfirmDialog
+import com.deeper.gamedesk.ui.common.AppSheet
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,7 +36,6 @@ import com.deeper.gamedesk.ui.common.ChoiceRow
 import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.label
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
-import com.deeper.gamedesk.ui.theme.Spacing
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -109,51 +106,42 @@ fun DebtPaymentDialog(
     val valid = amount != null && amount.isPositive && amount <= remainingNow
     val remainingAfter = if (valid && amount != null) remainingNow - amount else remainingNow
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.dialog_debt_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                Line(
-                    label = debt.customerName ?: stringResource(R.string.report_debt_customer_unknown),
-                    value = Formatting.moneyWithSymbol(remainingNow, symbol),
-                    bold = true,
-                )
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it },
-                    label = { Text(stringResource(R.string.label_amount_paid)) },
-                    isError = !valid,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                ChoiceRow(
-                    options = methods,
-                    selected = method,
-                    label = { it.label() },
-                    onSelect = { method = it },
-                )
-                OutlinedTextField(
-                    value = reference,
-                    onValueChange = { reference = it },
-                    label = { Text(stringResource(R.string.field_reference)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Line(stringResource(R.string.label_remaining), Formatting.moneyWithSymbol(remainingAfter, symbol))
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = valid,
-                onClick = { amount?.let { onConfirm(it, method, reference, key) } },
-            ) { Text(stringResource(R.string.action_confirm_payment)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
+    AppSheet(
+        title = stringResource(R.string.dialog_debt_title),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(R.string.action_confirm_payment),
+        onPrimary = { amount?.let { onConfirm(it, method, reference, key) } },
+        primaryEnabled = valid,
+    ) {
+        Line(
+            label = debt.customerName ?: stringResource(R.string.report_debt_customer_unknown),
+            value = Formatting.moneyWithSymbol(remainingNow, symbol),
+            bold = true,
+        )
+        OutlinedTextField(
+            value = amountText,
+            onValueChange = { amountText = it },
+            label = { Text(stringResource(R.string.label_amount_paid)) },
+            isError = !valid,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        ChoiceRow(
+            options = methods,
+            selected = method,
+            label = { it.label() },
+            onSelect = { method = it },
+        )
+        OutlinedTextField(
+            value = reference,
+            onValueChange = { reference = it },
+            label = { Text(stringResource(R.string.field_reference)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Line(stringResource(R.string.label_remaining), Formatting.moneyWithSymbol(remainingAfter, symbol))
+    }
 }
 
 /**
@@ -166,16 +154,12 @@ fun ReopenDayDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.dialog_reopen_day_title, date.toString())) },
-        text = { Text(stringResource(R.string.dialog_reopen_day_text)) },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text(stringResource(R.string.action_reopen_day)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
+    AppConfirmDialog(
+        title = stringResource(R.string.dialog_reopen_day_title, date.toString()),
+        message = stringResource(R.string.dialog_reopen_day_text),
+        confirmLabel = stringResource(R.string.action_reopen_day),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
     )
 }
 
@@ -205,94 +189,82 @@ fun DayClosingDialog(
     val opening = recordedOpening ?: enteredOpening?.let { Money(it) } ?: Money.ZERO
     val expected = report.expectedCash + opening
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.dialog_closing_title, date.toString())) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(Spacing.md),
-            ) {
-                Line(stringResource(R.string.report_total_sales), Formatting.moneyWithSymbol(report.totalSales, symbol))
-                Line(stringResource(R.string.report_collected), Formatting.moneyWithSymbol(report.collected, symbol))
-                Line(stringResource(R.string.report_expenses), Formatting.moneyWithSymbol(report.expenses, symbol))
-                Line(stringResource(R.string.report_outstanding), Formatting.moneyWithSymbol(report.outstanding, symbol))
-                if (recordedOpening != null) {
-                    Line(
-                        label = stringResource(R.string.closing_opening_cash),
-                        value = Formatting.moneyWithSymbol(recordedOpening, symbol),
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = openingText,
-                        onValueChange = { openingText = it },
-                        label = { Text(stringResource(R.string.closing_opening_optional)) },
-                        isError = openingText.isNotBlank() && enteredOpening == null,
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        text = stringResource(R.string.closing_opening_missing),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.warning,
-                    )
-                }
-                Line(
-                    label = stringResource(R.string.closing_expected_cash),
-                    value = Formatting.moneyWithSymbol(expected, symbol),
-                    bold = true,
-                )
-                if (report.openSessions > 0) {
-                    Text(
-                        text = stringResource(R.string.closing_warning_open_sessions, report.openSessions),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = tokens.warning,
-                    )
-                }
-                OutlinedTextField(
-                    value = actualText,
-                    onValueChange = { actualText = it },
-                    label = { Text(stringResource(R.string.closing_actual_cash)) },
-                    isError = actualText.isNotBlank() && actual == null,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (actual != null) {
-                    val difference = actual - expected
-                    Line(
-                        label = stringResource(R.string.closing_difference),
-                        value = Formatting.moneyWithSymbol(difference, symbol),
-                        bold = true,
-                        valueColor = if (difference.isZero) tokens.success else tokens.warning,
-                    )
-                }
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text(stringResource(R.string.closing_note)) },
-                    modifier = Modifier.fillMaxWidth(),
+    AppSheet(
+        title = stringResource(R.string.dialog_closing_title, date.toString()),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(R.string.closing_confirm),
+        onPrimary = {
+            actual?.let {
+                onConfirm(
+                    it,
+                    note,
+                    if (recordedOpening == null) enteredOpening?.let { o -> Money(o) } else null,
                 )
             }
         },
-        confirmButton = {
-            TextButton(
-                enabled = actual != null,
-                onClick = {
-                    actual?.let {
-                        onConfirm(
-                            it,
-                            note,
-                            if (recordedOpening == null) enteredOpening?.let { o -> Money(o) } else null,
-                        )
-                    }
-                },
-            ) { Text(stringResource(R.string.closing_confirm)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
+        primaryEnabled = actual != null,
+    ) {
+        Line(stringResource(R.string.report_total_sales), Formatting.moneyWithSymbol(report.totalSales, symbol))
+        Line(stringResource(R.string.report_collected), Formatting.moneyWithSymbol(report.collected, symbol))
+        Line(stringResource(R.string.report_expenses), Formatting.moneyWithSymbol(report.expenses, symbol))
+        Line(stringResource(R.string.report_outstanding), Formatting.moneyWithSymbol(report.outstanding, symbol))
+        if (recordedOpening != null) {
+            Line(
+                label = stringResource(R.string.closing_opening_cash),
+                value = Formatting.moneyWithSymbol(recordedOpening, symbol),
+            )
+        } else {
+            OutlinedTextField(
+                value = openingText,
+                onValueChange = { openingText = it },
+                label = { Text(stringResource(R.string.closing_opening_optional)) },
+                isError = openingText.isNotBlank() && enteredOpening == null,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = stringResource(R.string.closing_opening_missing),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.warning,
+            )
+        }
+        Line(
+            label = stringResource(R.string.closing_expected_cash),
+            value = Formatting.moneyWithSymbol(expected, symbol),
+            bold = true,
+        )
+        if (report.openSessions > 0) {
+            Text(
+                text = stringResource(R.string.closing_warning_open_sessions, report.openSessions),
+                style = MaterialTheme.typography.bodySmall,
+                color = tokens.warning,
+            )
+        }
+        OutlinedTextField(
+            value = actualText,
+            onValueChange = { actualText = it },
+            label = { Text(stringResource(R.string.closing_actual_cash)) },
+            isError = actualText.isNotBlank() && actual == null,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (actual != null) {
+            val difference = actual - expected
+            Line(
+                label = stringResource(R.string.closing_difference),
+                value = Formatting.moneyWithSymbol(difference, symbol),
+                bold = true,
+                valueColor = if (difference.isZero) tokens.success else tokens.warning,
+            )
+        }
+        OutlinedTextField(
+            value = note,
+            onValueChange = { note = it },
+            label = { Text(stringResource(R.string.closing_note)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 

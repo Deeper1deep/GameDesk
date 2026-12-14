@@ -1,7 +1,17 @@
 package com.deeper.gamedesk.ui.expenses
 
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Receipt
+import androidx.compose.material.icons.rounded.ShoppingCart
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.deeper.gamedesk.ui.common.CenteredContent
+import com.deeper.gamedesk.ui.common.EmptyState
+import com.deeper.gamedesk.ui.common.IconBadge
+import com.deeper.gamedesk.ui.common.AppSheet
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,12 +20,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -34,7 +41,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,6 +77,15 @@ private fun ExpenseCategory.displayName(): String = stringResource(
     },
 )
 
+private fun ExpenseCategory.icon(): ImageVector = when (this) {
+    ExpenseCategory.ELECTRICITY -> Icons.Rounded.Bolt
+    ExpenseCategory.RENT -> Icons.Rounded.Home
+    ExpenseCategory.MAINTENANCE -> Icons.Rounded.Build
+    ExpenseCategory.PURCHASES -> Icons.Rounded.ShoppingCart
+    ExpenseCategory.SALARIES -> Icons.Rounded.Badge
+    ExpenseCategory.OTHER -> Icons.Rounded.Receipt
+}
+
 private fun timeText(millis: Long): String {
     val time = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalTime()
     return time.hour.toString().padStart(2, '0') + ":" + time.minute.toString().padStart(2, '0')
@@ -87,7 +102,7 @@ fun ExpensesScreen(viewModel: ExpensesViewModel = appViewModel { ExpensesViewMod
     var editing by remember { mutableStateOf<ExpenseEdit?>(null) }
     val symbol = state.currencySymbol.ifBlank { stringResource(R.string.default_currency_symbol) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    CenteredContent {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm, bottom = 96.dp),
@@ -103,31 +118,31 @@ fun ExpensesScreen(viewModel: ExpensesViewModel = appViewModel { ExpensesViewMod
             }
             if (state.expenses.isEmpty()) {
                 item {
-                    Text(
-                        text = stringResource(R.string.expenses_empty),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyLarge,
+                    EmptyState(
+                        icon = Icons.Rounded.Receipt,
+                        title = stringResource(R.string.expenses_empty_title),
+                        message = stringResource(R.string.expenses_empty),
                     )
                 }
             }
             items(state.expenses, key = { it.id }) { expense ->
-                GDCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                GDCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = if (state.canRecord) ({ editing = ExpenseEdit.Existing(expense) }) else null,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+                    ) {
+                        IconBadge(expense.category.icon())
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = expense.category.displayName(),
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
                             )
-                            expense.note?.let {
-                                Text(
-                                    text = it,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
                             Text(
-                                text = timeText(expense.spentAtWall),
+                                text = listOfNotNull(expense.note?.takeIf { it.isNotBlank() }, timeText(expense.spentAtWall))
+                                    .joinToString(" • "),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -135,13 +150,7 @@ fun ExpensesScreen(viewModel: ExpensesViewModel = appViewModel { ExpensesViewMod
                         Text(
                             text = Formatting.moneyWithSymbol(Money(expense.amountMinor), symbol),
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
                         )
-                        if (state.canRecord) {
-                            TextButton(onClick = { editing = ExpenseEdit.Existing(expense) }) {
-                                Text(stringResource(R.string.action_edit))
-                            }
-                        }
                     }
                 }
             }
@@ -190,55 +199,41 @@ private fun ExpenseDialog(
     val amount = Money.parseWholeMajor(amountText)
     val valid = amount != null && amount.isPositive
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(stringResource(if (expense == null) R.string.dialog_expense_add else R.string.dialog_expense_edit))
+    AppSheet(
+        title = stringResource(if (expense == null) R.string.dialog_expense_add else R.string.dialog_expense_edit),
+        onDismiss = onDismiss,
+        primaryLabel = stringResource(R.string.action_save),
+        onPrimary = {
+            if (amount != null) onSave(ExpenseDraft(category, amount.minor, note))
         },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(Spacing.md),
-            ) {
-                Text(stringResource(R.string.field_expense_category), style = MaterialTheme.typography.labelLarge)
-                ChoiceRow(
-                    options = ExpenseCategory.entries,
-                    selected = category,
-                    label = { it.displayName() },
-                    onSelect = { category = it },
-                )
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it },
-                    label = { Text(stringResource(R.string.field_expense_amount)) },
-                    isError = !valid,
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text(stringResource(R.string.field_expense_note)) },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (onVoid != null) {
-                    TextButton(onClick = onVoid) {
-                        Text(stringResource(R.string.action_void_expense), color = GameDeskTokens.colors.danger)
-                    }
-                }
+        primaryEnabled = valid,
+    ) {
+        Text(stringResource(R.string.field_expense_category), style = MaterialTheme.typography.labelLarge)
+        ChoiceRow(
+            options = ExpenseCategory.entries,
+            selected = category,
+            label = { it.displayName() },
+            onSelect = { category = it },
+        )
+        OutlinedTextField(
+            value = amountText,
+            onValueChange = { amountText = it },
+            label = { Text(stringResource(R.string.field_expense_amount)) },
+            isError = !valid,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = note,
+            onValueChange = { note = it },
+            label = { Text(stringResource(R.string.field_expense_note)) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (onVoid != null) {
+            TextButton(onClick = onVoid) {
+                Text(stringResource(R.string.action_void_expense), color = GameDeskTokens.colors.danger)
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = valid,
-                onClick = {
-                    if (amount != null) onSave(ExpenseDraft(category, amount.minor, note))
-                },
-            ) { Text(stringResource(R.string.action_save)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        },
-    )
+        }
+    }
 }

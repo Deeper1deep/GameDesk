@@ -1,5 +1,9 @@
 package com.deeper.gamedesk.ui.staff
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import com.deeper.gamedesk.ui.common.BackHeader
+import com.deeper.gamedesk.ui.theme.Sizes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,13 +53,11 @@ fun StaffActivationScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .wrapContentWidth()
+            .widthIn(max = Sizes.maxContentWidth)
             .padding(Spacing.lg),
     ) {
-        Text(
-            text = stringResource(R.string.staff_activate_title),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-        )
+        BackHeader(title = stringResource(R.string.staff_activate_title), onBack = onDone)
         Text(
             text = stringResource(R.string.staff_activate_explanation),
             style = MaterialTheme.typography.bodyMedium,
@@ -73,6 +75,7 @@ fun StaffActivationScreen(
             onValueChange = { name = it; errorRes = null },
             label = { Text(stringResource(R.string.label_owner_name)) },
             singleLine = true,
+            shape = MaterialTheme.shapes.medium,
             modifier = Modifier.fillMaxWidth(),
         )
         PhoneField(value = phone, onChange = { phone = it; errorRes = null })
