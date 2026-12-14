@@ -12,6 +12,7 @@
     <string name="settings_hub_data">البيانات</string>
     <string name="settings_hub_backup_note">تصدير واسترجاع بيانات المحل</string>
     <string name="settings_hub_sync_note">نسخة للعرض على جهاز تاني عبر الواي فاي</string>
+    <string name="settings_hub_currency">العملة: %1$s</string>
     <string name="settings_hub_unnamed">محلك</string>
     <!-- Lock screen keypad -->
     <string name="lock_digits_entered">تم إدخال %1$d أرقام</string>

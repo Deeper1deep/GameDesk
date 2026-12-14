@@ -6,7 +6,7 @@
     <string name="settings_theme_mode">المظهر</string>
     <string name="theme_mode_light">فاتح</string>
     <string name="theme_mode_dark">داكن</string>
-    <string name="theme_mode_system">حسب النظام</string>
+    <string name="theme_mode_system">تلقائي</string>
     <string name="field_device_search">ابحث باسم الجهاز أو رقمه</string>
     <string name="nav_more">المزيد</string>
 </resources>

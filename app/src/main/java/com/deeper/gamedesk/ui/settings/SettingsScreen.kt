@@ -447,7 +447,7 @@ private fun ShopSummary(settings: ShopSettings) {
                 style = MaterialTheme.typography.titleLarge,
             )
             Text(
-                text = "${stringResource(R.string.settings_currency)}: ${settings.currencySymbol}",
+                text = stringResource(R.string.settings_hub_currency, settings.currencySymbol),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

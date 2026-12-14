@@ -24,6 +24,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.deeper.gamedesk.data.db.Supplier
 import com.deeper.gamedesk.data.db.SupplierPurchase
+import com.deeper.gamedesk.ui.suppliers.PurchaseEntryScreen
+import com.deeper.gamedesk.ui.suppliers.SupplierDetailsScreen
+import com.deeper.gamedesk.ui.suppliers.SupplierPaymentScreen
 import com.deeper.gamedesk.ui.suppliers.SuppliersScreen
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.core.app.ApplicationProvider
@@ -178,6 +181,16 @@ class ScreensScreenshotTest {
     fun signInDark() = shot("sign-in-dark", true, null) { StaffSignInScreen() }
     @Test fun staffDark() = shot("staff-dark", true, "إدارة الموظفين") { StaffManageScreen(onBack = {}) }
     @Test fun expensesDark() = shot("expenses-dark", true, null) { ExpensesScreen() }
+
+    @Test fun supplierDetailsDark() = shot("supplier-details-dark", true, "مورد المشروبات") {
+        SupplierDetailsScreen(supplierId = 1, onBack = {}, onNewPurchase = {}, onNewPayment = {})
+    }
+    @Test fun purchaseEntryLight() = shot("purchase-entry-light", false, "مورد المشروبات") {
+        PurchaseEntryScreen(supplierId = 1, onBack = {}, onSaved = {})
+    }
+    @Test fun supplierPaymentDark() = shot("supplier-payment-dark", true, "مورد المشروبات") {
+        SupplierPaymentScreen(supplierId = 1, purchaseId = null, onBack = {}, onSaved = {})
+    }
 
     private fun shot(name: String, dark: Boolean, waitFor: String?, waitGone: String? = null, tab: String? = null, screen: @Composable () -> Unit) {
         compose.setContent {
