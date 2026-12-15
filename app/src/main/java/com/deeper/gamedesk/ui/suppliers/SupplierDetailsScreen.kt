@@ -112,30 +112,39 @@ fun SupplierDetailsScreen(
                 )
             }
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
-                    GDButton(
-                        text = stringResource(R.string.action_edit_supplier),
-                        onClick = { dialog = DetailsDialog.EDIT },
-                        style = GDButtonStyle.SECONDARY,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    GDButton(
-                        text = stringResource(R.string.action_record_purchase),
-                        onClick = onNewPurchase,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    GDButton(
-                        text = stringResource(R.string.action_record_supplier_payment),
-                        onClick = { onNewPayment(null) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (!supplier.isArchived) {
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    // The two money actions lead; edit and archive are secondary and quieter.
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                         GDButton(
-                            text = stringResource(R.string.action_archive_supplier),
-                            onClick = { dialog = DetailsDialog.ARCHIVE },
-                            style = GDButtonStyle.DANGER,
-                            modifier = Modifier.fillMaxWidth(),
+                            text = stringResource(R.string.action_record_purchase),
+                            onClick = onNewPurchase,
+                            compact = true,
+                            modifier = Modifier.weight(1f),
                         )
+                        GDButton(
+                            text = stringResource(R.string.action_record_supplier_payment),
+                            onClick = { onNewPayment(null) },
+                            compact = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        GDButton(
+                            text = stringResource(R.string.action_edit_supplier),
+                            onClick = { dialog = DetailsDialog.EDIT },
+                            style = GDButtonStyle.SECONDARY,
+                            compact = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!supplier.isArchived) {
+                            GDButton(
+                                text = stringResource(R.string.action_archive_supplier),
+                                onClick = { dialog = DetailsDialog.ARCHIVE },
+                                style = GDButtonStyle.DANGER_TONAL,
+                                compact = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
