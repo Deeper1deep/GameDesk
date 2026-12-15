@@ -164,7 +164,7 @@ internal fun StationCardView(
                         style = GDButtonStyle.SECONDARY,
                         icon = Icons.Rounded.Pause,
                         compact = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1.4f),
                     )
                 } else {
                     GDButton(
@@ -172,7 +172,7 @@ internal fun StationCardView(
                         onClick = onResume,
                         icon = Icons.Rounded.PlayArrow,
                         compact = true,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1.4f),
                     )
                 }
                 GDButton(
