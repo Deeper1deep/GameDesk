@@ -153,12 +153,21 @@ fun DeviceGlyph(
             StationType.PS5 -> {
                 drawRoundRect(
                     color = tint,
-                    topLeft = Offset(w * 0.30f, h * 0.08f),
-                    size = Size(w * 0.40f, h * 0.84f),
-                    cornerRadius = CornerRadius(w * 0.14f),
+                    topLeft = Offset(w * 0.37f, h * 0.10f),
+                    size = Size(w * 0.26f, h * 0.80f),
+                    cornerRadius = CornerRadius(w * 0.10f),
                     style = stroke,
                 )
-                drawLine(tint, Offset(w * 0.50f, h * 0.20f), Offset(w * 0.50f, h * 0.70f), strokeWidth = line, cap = StrokeCap.Round)
+                val left = Path().apply {
+                    moveTo(w * 0.29f, h * 0.18f)
+                    quadraticTo(w * 0.10f, h * 0.50f, w * 0.29f, h * 0.82f)
+                }
+                val right = Path().apply {
+                    moveTo(w * 0.71f, h * 0.18f)
+                    quadraticTo(w * 0.90f, h * 0.50f, w * 0.71f, h * 0.82f)
+                }
+                drawPath(left, tint, style = stroke)
+                drawPath(right, tint, style = stroke)
             }
             StationType.PS4 -> {
                 val slab = Path().apply {
@@ -418,6 +427,50 @@ fun <T> SegmentedControl(
                     maxLines = 1,
                 )
             }
+        }
+    }
+}
+
+
+/** Facts on one line separated by dots. Each part is its own text, so Latin names never scramble the Arabic around them. */
+@Composable
+fun MetaLine(parts: List<String>, modifier: Modifier = Modifier) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        parts.forEachIndexed { index, part ->
+            if (index > 0) {
+                Text(text = "•", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(
+                text = part,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+/** A small pill action: 36dp to look at, 48dp to touch. For the one obvious thing to do in a list row. */
+@Composable
+fun PillAction(text: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(scheme.primary)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(imageVector = icon, contentDescription = null, tint = scheme.onPrimary, modifier = Modifier.size(18.dp))
+            Text(text = text, style = MaterialTheme.typography.labelLarge, color = scheme.onPrimary, maxLines = 1)
         }
     }
 }

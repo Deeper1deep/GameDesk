@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.sp
 import com.deeper.gamedesk.ui.common.DeviceGlyph
 import com.deeper.gamedesk.ui.common.DeviceGlyphTile
 import com.deeper.gamedesk.ui.common.ListPanel
+import com.deeper.gamedesk.ui.common.MetaLine
 import com.deeper.gamedesk.ui.common.PanelDivider
 import com.deeper.gamedesk.ui.common.StateLabel
 import androidx.compose.foundation.layout.Spacer
@@ -264,15 +265,14 @@ private fun DeviceRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = "#" + card.station.number + " • " + stringResource(
-                    R.string.label_rate_per_hour,
-                    Formatting.moneyWithSymbol(Money(card.station.hourlyRateMinor), symbol),
+            MetaLine(
+                parts = listOf(
+                    "#" + card.station.number,
+                    stringResource(
+                        R.string.label_rate_per_hour,
+                        Formatting.moneyWithSymbol(Money(card.station.hourlyRateMinor), symbol),
+                    ),
                 ),
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {

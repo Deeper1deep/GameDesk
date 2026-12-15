@@ -46,6 +46,8 @@ import com.deeper.gamedesk.ui.common.DeviceGlyphTile
 import com.deeper.gamedesk.ui.common.Formatting
 import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.ListPanel
+import com.deeper.gamedesk.ui.common.MetaLine
+import com.deeper.gamedesk.ui.common.PillAction
 import com.deeper.gamedesk.ui.common.PanelDivider
 import com.deeper.gamedesk.ui.common.ShareBar
 import com.deeper.gamedesk.ui.common.StateLabel
@@ -267,29 +269,20 @@ private fun IdleDeviceRow(card: StationCard, symbol: String, onStart: () -> Unit
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = card.station.type.label() + " • " + stringResource(
-                    R.string.label_rate_per_hour,
-                    Formatting.moneyWithSymbol(Money(card.station.hourlyRateMinor), symbol),
+            MetaLine(
+                parts = listOf(
+                    card.station.type.label(),
+                    stringResource(
+                        R.string.label_rate_per_hour,
+                        Formatting.moneyWithSymbol(Money(card.station.hourlyRateMinor), symbol),
+                    ),
                 ),
-                style = MaterialTheme.typography.bodySmall,
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         if (free) {
-            GDButton(
-                text = stringResource(R.string.action_start),
-                onClick = onStart,
-                icon = Icons.Rounded.PlayArrow,
-                compact = true,
-            )
+            PillAction(text = stringResource(R.string.action_start), icon = Icons.Rounded.PlayArrow, onClick = onStart)
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                Icon(Icons.Rounded.Build, contentDescription = null, tint = tokens.danger, modifier = Modifier.size(16.dp))
-                StateLabel(text = stringResource(R.string.state_maintenance), color = tokens.danger)
-            }
+            StateLabel(text = stringResource(R.string.state_maintenance), color = tokens.danger)
         }
     }
 }

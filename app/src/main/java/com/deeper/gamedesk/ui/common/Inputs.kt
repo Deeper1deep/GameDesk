@@ -49,8 +49,10 @@ fun SearchField(
         trailingIcon = clearButton,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = scheme.surface,
-            unfocusedContainerColor = scheme.surface,
+            focusedContainerColor = scheme.surfaceVariant.copy(alpha = 0.7f),
+            unfocusedContainerColor = scheme.surfaceVariant.copy(alpha = 0.7f),
+            unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+            focusedBorderColor = scheme.primary,
         ),
     )
 }

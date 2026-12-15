@@ -125,7 +125,7 @@ fun StatusPill(text: String, color: Color, modifier: Modifier = Modifier) {
     }
 }
 
-enum class GDButtonStyle { PRIMARY, SECONDARY, DANGER, OUTLINE, TEXT }
+enum class GDButtonStyle { PRIMARY, SECONDARY, DANGER, DANGER_TONAL, OUTLINE, TEXT }
 
 /**
  * A big, easy-to-hit button for use during a busy shift. While [loading] it shows a spinner and
@@ -165,16 +165,19 @@ fun GDButton(
             textAlign = TextAlign.Center,
         )
     }
+    val padding = androidx.compose.foundation.layout.PaddingValues(horizontal = if (compact) 12.dp else 24.dp, vertical = 8.dp)
     when (style) {
-        GDButtonStyle.PRIMARY, GDButtonStyle.SECONDARY, GDButtonStyle.DANGER -> {
+        GDButtonStyle.PRIMARY, GDButtonStyle.SECONDARY, GDButtonStyle.DANGER, GDButtonStyle.DANGER_TONAL -> {
             val container = when (style) {
                 GDButtonStyle.PRIMARY -> scheme.primary
                 GDButtonStyle.SECONDARY -> scheme.primaryContainer
+                GDButtonStyle.DANGER_TONAL -> tokens.danger.copy(alpha = 0.14f).compositeOver(scheme.surface)
                 else -> tokens.dangerSolid
             }
             val content = when (style) {
                 GDButtonStyle.PRIMARY -> scheme.onPrimary
                 GDButtonStyle.SECONDARY -> scheme.onPrimaryContainer
+                GDButtonStyle.DANGER_TONAL -> tokens.danger
                 else -> Color.White
             }
             Button(
@@ -182,6 +185,7 @@ fun GDButton(
                 modifier = sized,
                 enabled = enabled,
                 shape = shape,
+                contentPadding = padding,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = container,
                     contentColor = content,
@@ -196,6 +200,7 @@ fun GDButton(
             modifier = sized,
             enabled = enabled,
             shape = shape,
+            contentPadding = padding,
             border = BorderStroke(1.dp, if (enabled) scheme.outline else scheme.onSurface.copy(alpha = 0.12f)),
             colors = ButtonDefaults.outlinedButtonColors(contentColor = scheme.onSurface),
             content = label,
@@ -205,6 +210,7 @@ fun GDButton(
             modifier = sized,
             enabled = enabled,
             shape = shape,
+            contentPadding = padding,
             colors = ButtonDefaults.textButtonColors(contentColor = tokens.accentText),
             content = label,
         )
@@ -269,11 +275,13 @@ fun <T> ChoiceRow(
                 } else {
                     null
                 },
-                shape = MaterialTheme.shapes.small,
+                shape = CircleShape,
+                border = null,
                 colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = scheme.primaryContainer,
-                    selectedLabelColor = scheme.onPrimaryContainer,
-                    selectedLeadingIconColor = scheme.onPrimaryContainer,
+                    containerColor = scheme.surfaceVariant.copy(alpha = 0.7f),
+                    selectedContainerColor = scheme.primary,
+                    selectedLabelColor = scheme.onPrimary,
+                    selectedLeadingIconColor = scheme.onPrimary,
                 ),
             )
         }

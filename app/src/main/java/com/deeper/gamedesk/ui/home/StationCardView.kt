@@ -178,7 +178,7 @@ internal fun StationCardView(
                 GDButton(
                     text = stringResource(R.string.action_finish),
                     onClick = onFinish,
-                    style = GDButtonStyle.DANGER,
+                    style = GDButtonStyle.DANGER_TONAL,
                     icon = Icons.Rounded.Stop,
                     compact = true,
                     modifier = Modifier.weight(1f),

@@ -90,34 +90,41 @@ internal fun PosProductCard(
             modifier = Modifier
                 .then(if (canAdd) Modifier.clickable(role = Role.Button, onClick = onAdd) else Modifier)
                 .semantics { if (canAdd) contentDescription = addLabel }
+                .heightIn(min = 148.dp)
                 .padding(Spacing.md),
-            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = if (light) 0.14f else 0.22f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = product.name.trim().take(1),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = accent,
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    if (product.category.isNotBlank()) {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = if (light) 0.14f else 0.22f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
-                            text = product.category,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = product.name.trim().take(1),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = accent,
                         )
                     }
+                    Text(
+                        text = product.category,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
+                Text(
+                    text = product.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (canAdd) scheme.onSurface else scheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 when {
                     outOfStock -> StateLabel(text = stringResource(R.string.pos_out_of_stock), color = tokens.danger)
                     allInCart -> StateLabel(text = stringResource(R.string.pos_all_in_cart), color = tokens.warning)
@@ -129,14 +136,6 @@ internal fun PosProductCard(
                     )
                 }
             }
-            Text(
-                text = product.name,
-                style = MaterialTheme.typography.titleSmall,
-                color = if (canAdd) scheme.onSurface else scheme.onSurfaceVariant,
-                minLines = 2,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 Text(
                     text = Formatting.moneyWithSymbol(Money(product.priceMinor), symbol),
@@ -154,11 +153,7 @@ internal fun PosProductCard(
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = "×$inCart",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = scheme.onPrimary,
-                        )
+                        Text(text = "×$inCart", style = MaterialTheme.typography.labelLarge, color = scheme.onPrimary)
                     }
                 } else if (canAdd) {
                     Box(
