@@ -20,6 +20,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.deeper.gamedesk.data.db.Supplier
@@ -192,9 +199,94 @@ class ScreensScreenshotTest {
         SupplierPaymentScreen(supplierId = 1, purchaseId = null, onBack = {}, onSaved = {})
     }
 
-    private fun shot(name: String, dark: Boolean, waitFor: String?, waitGone: String? = null, tab: String? = null, screen: @Composable () -> Unit) {
+    // ---- Dialogs, bottom sheets and settings sub-pages -------------------------------------
+
+    @Test fun dlgProductAdd() = shot("dlg-product-add", true, null, act = { click("إضافة منتج") }) { SalesScreen() }
+    @Test fun dlgProductEditLight() = shot("dlg-product-edit-light", false, null, act = { clickFirstText("شيبسي") }) { SalesScreen() }
+    @Test fun dlgStock() = shot("dlg-stock", true, null, act = { clickDesc("تعديل المخزون") }) { SalesScreen() }
+    @Test fun dlgCustomerAdd() = shot("dlg-customer-add", true, "أحمد علي", act = { click("إضافة زبون") }) { CustomersScreen() }
+    @Test fun dlgExpenseAdd() = shot("dlg-expense-add", false, null, act = { click("إضافة مصروف") }) { ExpensesScreen() }
+    @Test fun dlgStaffAdd() = shot("dlg-staff-add", true, "إدارة الموظفين", act = { click("إضافة موظف") }) { StaffManageScreen(onBack = {}) }
+    @Test fun dlgRoles() = shot("dlg-roles", true, "إدارة الموظفين", act = { click("صلاحيات الأدوار") }) { StaffManageScreen(onBack = {}) }
+    @Test fun dlgStationAdd() = shot("dlg-station-add", true, null, act = { click("إضافة جهاز") }) { StationsScreen() }
+    @Test @Config(qualifiers = "w411dp-h2200dp-xhdpi")
+    fun dlgSessionProducts() = shot("dlg-session-products", true, "آخر المدفوعات", act = { clickDesc("إضافة مشروبات") }) {
+        HomeScreen(onOpenSales = {}, onOpenStations = {}, onOpenCustomers = {}, onOpenReports = {})
+    }
+    @Test @Config(qualifiers = "w411dp-h2200dp-xhdpi")
+    fun dlgSessionFinishLight() = shot("dlg-session-finish-light", false, "آخر المدفوعات", act = { clickFirstText("إنهاء") }) {
+        HomeScreen(onOpenSales = {}, onOpenStations = {}, onOpenCustomers = {}, onOpenReports = {})
+    }
+    @Test @Config(qualifiers = "w411dp-h2200dp-xhdpi")
+    fun dlgDayOpening() = shot("dlg-day-opening", true, "آخر المدفوعات", act = { click("بداية اليوم") }) {
+        HomeScreen(onOpenSales = {}, onOpenStations = {}, onOpenCustomers = {}, onOpenReports = {})
+    }
+    @Test fun posCartSheet() = shot("pos-cart-sheet", true, null, tab = "بيع مباشر", act = {
+        click("مياه معدنية")
+        click("مياه معدنية")
+        clickFirstText("إتمام الدفع")
+    }) { SalesScreen() }
+    @Test fun posCartFilledLight() = shot("pos-cart-filled-light", false, null, tab = "بيع مباشر", act = { click("شيبسي") }) { SalesScreen() }
+    @Test @Config(qualifiers = "w411dp-h1600dp-xhdpi")
+    fun settingsBackup() = shot("settings-backup", true, null, tab = "النسخ الاحتياطي") { SettingsScreen() }
+    @Test @Config(qualifiers = "w411dp-h1600dp-xhdpi")
+    fun settingsSync() = shot("settings-sync", false, null, tab = "المزامنة بين الأجهزة") { SettingsScreen() }
+    @Test @Config(qualifiers = "w411dp-h1600dp-xhdpi")
+    fun settingsAudit() = shot("settings-audit", true, null, tab = "سجل النشاط") { SettingsScreen() }
+
+    // ---- Small phone (320dp), large font (1.5x) and LTR layout direction ---------------------
+
+    @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi")
+    fun narrowHome() = shot("narrow-home", true, "آخر المدفوعات") { HomeScreen(onOpenSales = {}, onOpenStations = {}, onOpenCustomers = {}, onOpenReports = {}) }
+    @Test @Config(qualifiers = "w320dp-h900dp-xhdpi")
+    fun narrowPos() = shot("narrow-pos", false, null, tab = "بيع مباشر") { SalesScreen() }
+    @Test @Config(qualifiers = "w320dp-h900dp-xhdpi")
+    fun narrowDevices() = shot("narrow-devices", true, null) { StationsScreen() }
+    @Test @Config(qualifiers = "w320dp-h1300dp-xhdpi")
+    fun narrowSettings() = shot("narrow-settings", false, null) { SettingsScreen() }
+    @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi")
+    fun narrowReports() = shot("narrow-reports", true, null, "جارٍ تحميل") { ReportsScreen() }
+    @Test @Config(qualifiers = "w320dp-h900dp-xhdpi")
+    fun narrowStaff() = shot("narrow-staff", true, "إدارة الموظفين") { StaffManageScreen(onBack = {}) }
+
+    @Test @Config(qualifiers = "w411dp-h2600dp-xhdpi")
+    fun bigFontHome() = shot("bigfont-home", true, "آخر المدفوعات", fontScale = 1.5f) { HomeScreen(onOpenSales = {}, onOpenStations = {}, onOpenCustomers = {}, onOpenReports = {}) }
+    @Test @Config(qualifiers = "w411dp-h1300dp-xhdpi")
+    fun bigFontPos() = shot("bigfont-pos", false, null, tab = "بيع مباشر", fontScale = 1.5f, act = { click("مياه معدنية") }) { SalesScreen() }
+    @Test @Config(qualifiers = "w411dp-h1300dp-xhdpi")
+    fun bigFontDevices() = shot("bigfont-devices", true, null, fontScale = 1.5f) { StationsScreen() }
+    @Test @Config(qualifiers = "w411dp-h1800dp-xhdpi")
+    fun bigFontSettings() = shot("bigfont-settings", false, null, fontScale = 1.5f) { SettingsScreen() }
+    @Test @Config(qualifiers = "w411dp-h2400dp-xhdpi")
+    fun bigFontReports() = shot("bigfont-reports", false, null, "جارٍ تحميل", fontScale = 1.5f) { ReportsScreen() }
+    @Test @Config(qualifiers = "w320dp-h1600dp-xhdpi")
+    fun narrowBigFontSettings() = shot("narrow-bigfont-settings", true, null, fontScale = 1.5f) { SettingsScreen() }
+
+    @Test @Config(qualifiers = "w411dp-h2200dp-xhdpi")
+    fun ltrHome() = shot("ltr-home", true, "آخر المدفوعات", ltr = true) { HomeScreen(onOpenSales = {}, onOpenStations = {}, onOpenCustomers = {}, onOpenReports = {}) }
+    @Test fun ltrDevices() = shot("ltr-devices", false, null, ltr = true) { StationsScreen() }
+    @Test fun ltrPos() = shot("ltr-pos", true, null, tab = "بيع مباشر", ltr = true) { SalesScreen() }
+    @Test fun ltrSettings() = shot("ltr-settings", true, null, ltr = true) { SettingsScreen() }
+    @Test @Config(qualifiers = "w411dp-h2200dp-xhdpi")
+    fun ltrReports() = shot("ltr-reports", false, null, "جارٍ تحميل", ltr = true) { ReportsScreen() }
+
+    private fun shot(
+        name: String,
+        dark: Boolean,
+        waitFor: String?,
+        waitGone: String? = null,
+        tab: String? = null,
+        ltr: Boolean = false,
+        fontScale: Float = 1f,
+        act: (() -> Unit)? = null,
+        screen: @Composable () -> Unit,
+    ) {
         compose.setContent {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            val base = LocalDensity.current
+            CompositionLocalProvider(
+                LocalLayoutDirection provides if (ltr) LayoutDirection.Ltr else LayoutDirection.Rtl,
+                LocalDensity provides Density(base.density, fontScale),
+            ) {
                 GameDeskTheme(darkTheme = dark) {
                     // A Surface, like the app's Scaffold, so default text and icons get the theme's colour.
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { screen() }
@@ -208,6 +300,10 @@ class ScreensScreenshotTest {
         }
         if (tab != null) {
             compose.onNodeWithText(tab).performClick()
+            compose.waitForIdle()
+        }
+        if (act != null) {
+            act()
             compose.waitForIdle()
         }
         if (waitGone != null) {
@@ -228,5 +324,31 @@ class ScreensScreenshotTest {
 
         val dir = File("build/screenshots").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // Dialogs and bottom sheets live in their own window, which the activity view does not
+        // draw; capture the topmost one separately so it can be inspected too.
+        val dialogs = compose.onAllNodes(isDialog()).fetchSemanticsNodes()
+        if (dialogs.isNotEmpty()) {
+            try {
+                val image = compose.onAllNodes(isDialog()).onFirst().captureToImage().asAndroidBitmap()
+                File(dir, "$name-dialog.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            } catch (e: Throwable) {
+                File(dir, "$name-dialog.txt").writeText("dialog capture failed: $e")
+            }
+        }
+    }
+
+    private fun click(text: String) {
+        compose.onNodeWithText(text).performClick()
+        compose.waitForIdle()
+    }
+
+    private fun clickDesc(desc: String) {
+        compose.onAllNodesWithContentDescription(desc).onFirst().performClick()
+        compose.waitForIdle()
+    }
+
+    private fun clickFirstText(text: String) {
+        compose.onAllNodesWithText(text).onFirst().performClick()
+        compose.waitForIdle()
     }
 }
