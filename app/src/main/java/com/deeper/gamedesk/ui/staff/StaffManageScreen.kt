@@ -101,19 +101,21 @@ fun StaffManageScreen(
         item { BackHeader(title = stringResource(R.string.staff_manage_title), onBack = onBack) }
         item { CurrentUserCard(state = state) }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 GDButton(
                     text = stringResource(R.string.staff_add),
                     onClick = { adding = true },
                     icon = Icons.Rounded.PersonAdd,
-                    modifier = Modifier.fillMaxWidth(),
+                    compact = true,
+                    modifier = Modifier.weight(1f),
                 )
                 if (canManageStaff) {
                     GDButton(
                         text = stringResource(R.string.role_permissions_title),
                         onClick = { editingRoles = true },
                         style = GDButtonStyle.SECONDARY,
-                        modifier = Modifier.fillMaxWidth(),
+                        compact = true,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }

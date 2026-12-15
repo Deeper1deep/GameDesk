@@ -6,6 +6,7 @@ import com.deeper.gamedesk.ui.common.CenteredContent
 import com.deeper.gamedesk.ui.common.EmptyState
 import com.deeper.gamedesk.ui.common.SearchField
 import com.deeper.gamedesk.ui.common.Monogram
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -23,7 +24,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,8 +41,10 @@ import com.deeper.gamedesk.R
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.data.db.Product
 import com.deeper.gamedesk.ui.common.Formatting
-import com.deeper.gamedesk.ui.common.GDCard
-import com.deeper.gamedesk.ui.common.StatusPill
+import com.deeper.gamedesk.ui.common.ListPanel
+import com.deeper.gamedesk.ui.common.PanelDivider
+import com.deeper.gamedesk.ui.common.SquareIconAction
+import com.deeper.gamedesk.ui.common.StateLabel
 import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
 import com.deeper.gamedesk.ui.theme.Spacing
@@ -102,14 +104,19 @@ fun ProductsScreen(viewModel: ProductsViewModel = appViewModel { ProductsViewMod
                     }
                 }
             }
-            items(shown, key = { it.id }) { product ->
-                ProductRow(
-                    product = product,
-                    symbol = symbol,
-                    canManage = state.canManage,
-                    onEdit = { editing = ProductEdit.Existing(product) },
-                    onStock = { stockFor = product },
-                )
+            if (shown.isNotEmpty()) item(key = "products") {
+                ListPanel {
+                    shown.forEachIndexed { index, product ->
+                        if (index > 0) PanelDivider(inset = 68.dp)
+                        ProductRow(
+                            product = product,
+                            symbol = symbol,
+                            canManage = state.canManage,
+                            onEdit = { editing = ProductEdit.Existing(product) },
+                            onStock = { stockFor = product },
+                        )
+                    }
+                }
             }
         }
         if (state.canManage) ExtendedFloatingActionButton(
@@ -163,14 +170,17 @@ private fun ProductRow(
     val tokens = GameDeskTokens.colors
     val low = product.trackStock && product.stockQty <= product.lowStockThreshold
 
-    GDCard(modifier = Modifier.fillMaxWidth(), onClick = if (canManage) onEdit else null) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (canManage) Modifier.clickable(onClick = onEdit) else Modifier)
+            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
+    ) {
         val stockText = if (product.trackStock) {
             stringResource(R.string.label_stock_qty, product.stockQty)
         } else {
             stringResource(R.string.label_stock_untracked)
         }
-        // One compact row: name and "category • stock" on the start side, price and any warning
-        // pill on the end side, so a product no longer takes four stacked lines.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.md),
@@ -202,16 +212,17 @@ private fun ProductRow(
                     style = MaterialTheme.typography.titleMedium,
                 )
                 if (!product.active) {
-                    StatusPill(stringResource(R.string.label_product_inactive), tokens.danger)
+                    StateLabel(stringResource(R.string.label_product_inactive), tokens.danger)
                 } else if (low) {
-                    StatusPill(stringResource(R.string.label_low_stock), tokens.warning)
+                    StateLabel(stringResource(R.string.label_low_stock), tokens.warning)
                 }
             }
-        }
-        if (canManage) Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            TextButton(onClick = onEdit) { Text(stringResource(R.string.action_edit)) }
-            if (product.trackStock) {
-                TextButton(onClick = onStock) { Text(stringResource(R.string.action_adjust_stock)) }
+            if (canManage && product.trackStock) {
+                SquareIconAction(
+                    icon = Icons.Rounded.Inventory2,
+                    label = stringResource(R.string.action_adjust_stock),
+                    onClick = onStock,
+                )
             }
         }
     }
