@@ -96,7 +96,7 @@ fun ProductEditDialog(
             value = priceText,
             onValueChange = { priceText = it },
             label = { Text(stringResource(R.string.field_product_price)) },
-            isError = price == null || !price.isPositive,
+            isError = priceText.isNotBlank() && (price == null || !price.isPositive),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth(),
