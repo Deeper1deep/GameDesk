@@ -325,20 +325,29 @@ class ScreensScreenshotTest {
         val dir = File("build/screenshots").apply { mkdirs() }
         File(dir, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         // Dialogs and bottom sheets live in their own window, which the activity view does not
-        // draw; capture the topmost one separately so it can be inspected too.
-        val dialogs = compose.onAllNodes(isDialog()).fetchSemanticsNodes()
-        if (dialogs.isNotEmpty()) {
-            try {
-                val image = compose.onAllNodes(isDialog()).onFirst().captureToImage().asAndroidBitmap()
+        // draw. Draw every extra window root (the last one is the topmost) so they are inspected.
+        try {
+            val wmg = Class.forName("android.view.WindowManagerGlobal")
+            val instance = wmg.getMethod("getInstance").invoke(null)
+            val field = wmg.getDeclaredField("mViews").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val roots = (field.get(instance) as List<android.view.View>).filter { it !== view && it.width > 0 && it.height > 0 }
+            if (roots.isNotEmpty()) {
+                val top = roots.last()
+                val image = Bitmap.createBitmap(top.width, top.height, Bitmap.Config.ARGB_8888)
+                top.draw(Canvas(image))
                 File(dir, "$name-dialog.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            } catch (e: Throwable) {
-                File(dir, "$name-dialog.txt").writeText("dialog capture failed: $e")
+            } else {
+                File(dir, "$name-dialog.txt").writeText("no extra window")
             }
+        } catch (e: Throwable) {
+            File(dir, "$name-dialog.txt").writeText("dialog capture failed: $e")
         }
     }
 
     private fun click(text: String) {
-        compose.onNodeWithText(text).performClick()
+        compose.waitUntil(timeoutMillis = 10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithText(text).onFirst().performClick()
         compose.waitForIdle()
     }
 
