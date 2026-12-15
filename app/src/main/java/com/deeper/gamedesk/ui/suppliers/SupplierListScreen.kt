@@ -89,9 +89,8 @@ fun SupplierListScreen(
                             },
                         ),
                         onClick = { viewModel.toggleArchived() },
-                        style = GDButtonStyle.OUTLINE,
+                        style = GDButtonStyle.TEXT,
                         compact = true,
-                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 if (state.rows.isEmpty()) {
