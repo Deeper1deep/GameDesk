@@ -341,8 +341,10 @@ class ScreensScreenshotTest {
     }
 
     private fun click(text: String) {
-        compose.waitUntil(timeoutMillis = 10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
-        compose.onAllNodesWithText(text).onFirst().performClick()
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onAllNodesWithText(text, useUnmergedTree = true).onFirst().performClick()
         compose.waitForIdle()
     }
 
