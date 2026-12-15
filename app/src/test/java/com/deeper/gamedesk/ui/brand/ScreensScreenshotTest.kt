@@ -236,7 +236,7 @@ class ScreensScreenshotTest {
 
     // ---- Small phone (320dp), large font (1.5x) and LTR layout direction ---------------------
 
-    @Test @Config(qualifiers = "w320dp-h1500dp-xhdpi")
+    @Test @Config(qualifiers = "w320dp-h2600dp-xhdpi")
     fun narrowHome() = shot("narrow-home", true, "آخر المدفوعات") { HomeScreen(onOpenSales = {}, onOpenStations = {}, onOpenCustomers = {}, onOpenReports = {}) }
     @Test @Config(qualifiers = "w320dp-h900dp-xhdpi")
     fun narrowPos() = shot("narrow-pos", false, null, tab = "بيع مباشر") { SalesScreen() }
