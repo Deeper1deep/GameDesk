@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">إدارة صالة الألعاب</string>
+    <string name="app_name">GameDesk</string>
     <string name="app_tagline">كل جهاز محسوب. كل جنيه معروف.</string>
 
     <string name="nav_home">الرئيسية</string>
