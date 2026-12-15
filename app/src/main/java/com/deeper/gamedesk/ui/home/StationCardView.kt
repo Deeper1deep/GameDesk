@@ -2,6 +2,9 @@ package com.deeper.gamedesk.ui.home
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -152,48 +155,79 @@ internal fun StationCardView(
                 icon = Icons.Rounded.PlayArrow,
                 modifier = Modifier.fillMaxWidth(),
             )
-            CardState.RUNNING, CardState.PAUSED -> Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
-            ) {
-                if (card.state == CardState.RUNNING) {
+            CardState.RUNNING, CardState.PAUSED -> BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                // One row when there is room; on a small phone or with large text the actions
+                // reflow instead of squeezing their labels into several lines.
+                val fontScale = LocalDensity.current.fontScale
+                val roomy = maxWidth >= 340.dp && fontScale <= 1.15f
+                val tight = maxWidth < 300.dp || fontScale > 1.3f
+                val main: @Composable (Modifier) -> Unit = { m ->
+                    if (card.state == CardState.RUNNING) {
+                        GDButton(
+                            text = stringResource(R.string.action_pause),
+                            onClick = onPause,
+                            style = GDButtonStyle.SECONDARY,
+                            icon = Icons.Rounded.Pause,
+                            compact = true,
+                            modifier = m,
+                        )
+                    } else {
+                        GDButton(
+                            text = stringResource(R.string.action_resume),
+                            onClick = onResume,
+                            icon = Icons.Rounded.PlayArrow,
+                            compact = true,
+                            modifier = m,
+                        )
+                    }
+                }
+                val finish: @Composable (Modifier) -> Unit = { m ->
                     GDButton(
-                        text = stringResource(R.string.action_pause),
-                        onClick = onPause,
-                        style = GDButtonStyle.SECONDARY,
-                        icon = Icons.Rounded.Pause,
+                        text = stringResource(R.string.action_finish),
+                        onClick = onFinish,
+                        style = GDButtonStyle.DANGER_TONAL,
+                        icon = Icons.Rounded.Stop,
                         compact = true,
-                        modifier = Modifier.weight(1.4f),
-                    )
-                } else {
-                    GDButton(
-                        text = stringResource(R.string.action_resume),
-                        onClick = onResume,
-                        icon = Icons.Rounded.PlayArrow,
-                        compact = true,
-                        modifier = Modifier.weight(1.4f),
+                        modifier = m,
                     )
                 }
-                GDButton(
-                    text = stringResource(R.string.action_finish),
-                    onClick = onFinish,
-                    style = GDButtonStyle.DANGER_TONAL,
-                    icon = Icons.Rounded.Stop,
-                    compact = true,
-                    modifier = Modifier.weight(1f),
-                )
-                SquareIconAction(
-                    icon = Icons.Rounded.ShoppingCart,
-                    label = stringResource(R.string.action_add_products),
-                    onClick = onItems,
-                )
-                if (card.plannedMillis != null) {
+                val extras: @Composable () -> Unit = {
                     SquareIconAction(
-                        icon = Icons.Rounded.Schedule,
-                        label = stringResource(R.string.action_extend),
-                        onClick = onExtend,
+                        icon = Icons.Rounded.ShoppingCart,
+                        label = stringResource(R.string.action_add_products),
+                        onClick = onItems,
                     )
+                    if (card.plannedMillis != null) {
+                        SquareIconAction(
+                            icon = Icons.Rounded.Schedule,
+                            label = stringResource(R.string.action_extend),
+                            onClick = onExtend,
+                        )
+                    }
+                }
+                if (roomy) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
+                    ) {
+                        main(Modifier.weight(1.4f))
+                        finish(Modifier.weight(1f))
+                        extras()
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                        if (tight) {
+                            main(Modifier.fillMaxWidth())
+                            finish(Modifier.fillMaxWidth())
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                                main(Modifier.weight(1f))
+                                finish(Modifier.weight(1f))
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) { extras() }
+                    }
                 }
             }
             CardState.MAINTENANCE -> Unit

@@ -262,13 +262,8 @@ class ScreensScreenshotTest {
     @Test @Config(qualifiers = "w320dp-h1600dp-xhdpi")
     fun narrowBigFontSettings() = shot("narrow-bigfont-settings", true, null, fontScale = 1.5f) { SettingsScreen() }
 
-    @Test @Config(qualifiers = "w411dp-h2200dp-xhdpi")
-    fun ltrHome() = shot("ltr-home", true, "آخر المدفوعات", ltr = true) { HomeScreen(onOpenSales = {}, onOpenStations = {}, onOpenCustomers = {}, onOpenReports = {}) }
-    @Test fun ltrDevices() = shot("ltr-devices", false, null, ltr = true) { StationsScreen() }
-    @Test fun ltrPos() = shot("ltr-pos", true, null, tab = "بيع مباشر", ltr = true) { SalesScreen() }
-    @Test fun ltrSettings() = shot("ltr-settings", true, null, ltr = true) { SettingsScreen() }
-    @Test @Config(qualifiers = "w411dp-h2200dp-xhdpi")
-    fun ltrReports() = shot("ltr-reports", false, null, "جارٍ تحميل", ltr = true) { ReportsScreen() }
+    // No LTR captures: GameDeskTheme forces LayoutDirection.Rtl for the whole app (Arabic-only strings),
+    // so an LTR layout is never rendered in production.
 
     private fun shot(
         name: String,

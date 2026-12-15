@@ -7,6 +7,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -349,10 +353,15 @@ fun TrendChart(
             drawCircle(color.copy(alpha = 0.25f), radius = 8.dp.toPx(), center = last)
             drawCircle(color, radius = 4.dp.toPx(), center = last)
         }
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        // Crowded axis (narrow phone or large font): show every 2nd/3rd label, always keeping today.
+        val slot = maxWidth / labels.size.coerceAtLeast(1)
+        val need = 46.dp * LocalDensity.current.fontScale
+        val step = kotlin.math.ceil((need / slot).toDouble()).toInt().coerceAtLeast(1)
         Row(modifier = Modifier.fillMaxWidth()) {
-            labels.forEach { label ->
+            labels.forEachIndexed { index, label ->
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    if (label.isNotEmpty()) {
+                    if (label.isNotEmpty() && (labels.size - 1 - index) % step == 0) {
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelSmall,
@@ -364,6 +373,7 @@ fun TrendChart(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -434,8 +444,10 @@ fun <T> SegmentedControl(
 
 /** Facts on one line separated by dots. Each part is its own text, so Latin names never scramble the Arabic around them. */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 fun MetaLine(parts: List<String>, modifier: Modifier = Modifier) {
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    // Wraps onto a second line on a narrow screen instead of clipping a part of the text.
+    FlowRow(modifier = modifier, verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         parts.forEachIndexed { index, part ->
             if (index > 0) {
                 Text(text = "•", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -445,7 +457,6 @@ fun MetaLine(parts: List<String>, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-                softWrap = false,
             )
         }
     }
