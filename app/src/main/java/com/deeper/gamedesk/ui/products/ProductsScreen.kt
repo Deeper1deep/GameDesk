@@ -8,6 +8,8 @@ import com.deeper.gamedesk.ui.common.SearchField
 import com.deeper.gamedesk.ui.common.Monogram
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -217,12 +219,17 @@ private fun ProductRow(
                     StateLabel(stringResource(R.string.label_low_stock), tokens.warning)
                 }
             }
-            if (canManage && product.trackStock) {
-                SquareIconAction(
-                    icon = Icons.Rounded.Inventory2,
-                    label = stringResource(R.string.action_adjust_stock),
-                    onClick = onStock,
-                )
+            if (canManage) {
+                if (product.trackStock) {
+                    SquareIconAction(
+                        icon = Icons.Rounded.Inventory2,
+                        label = stringResource(R.string.action_adjust_stock),
+                        onClick = onStock,
+                    )
+                } else {
+                    // Keeps prices aligned in one column when a product has no stock action.
+                    Spacer(Modifier.size(48.dp))
+                }
             }
         }
     }
