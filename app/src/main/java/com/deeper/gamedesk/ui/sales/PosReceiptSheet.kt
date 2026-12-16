@@ -10,6 +10,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Receipt
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.deeper.gamedesk.ui.common.GDButton
+import com.deeper.gamedesk.ui.common.GDButtonStyle
+import com.deeper.gamedesk.ui.receipt.ReceiptActionsSheet
+import com.deeper.gamedesk.ui.receipt.rememberReceiptCsvHeaders
+import com.deeper.gamedesk.ui.receipt.rememberReceiptLabels
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,11 +49,13 @@ import com.deeper.gamedesk.ui.theme.Spacing
 internal fun PosReceiptSheet(
     done: CompletedCheckout,
     symbol: String,
+    logoUri: String?,
     onDismiss: () -> Unit,
 ) {
     val tokens = GameDeskTokens.colors
     val scheme = MaterialTheme.colorScheme
     val receipt = done.receipt
+    var invoiceOpen by remember { mutableStateOf(false) }
 
     AppSheet(
         title = stringResource(R.string.pos_sale_done),
@@ -132,6 +144,27 @@ internal fun PosReceiptSheet(
             label = stringResource(R.string.label_remaining),
             value = Formatting.moneyWithSymbol(done.remaining, symbol),
             valueColor = if (done.remaining.isPositive) tokens.warning else scheme.onSurface,
+        )
+        if (receipt != null) {
+            GDButton(
+                text = stringResource(R.string.pos_invoice),
+                onClick = { invoiceOpen = true },
+                modifier = Modifier.fillMaxWidth(),
+                style = GDButtonStyle.SECONDARY,
+                icon = Icons.Rounded.Receipt,
+            )
+        }
+    }
+
+    if (invoiceOpen && receipt != null) {
+        ReceiptActionsSheet(
+            model = receipt,
+            labels = rememberReceiptLabels(),
+            paymentMethodLabel = receipt.paymentMethod?.label(),
+            symbol = symbol,
+            csvHeaders = rememberReceiptCsvHeaders(),
+            logoUri = logoUri,
+            onDismiss = { invoiceOpen = false },
         )
     }
 }

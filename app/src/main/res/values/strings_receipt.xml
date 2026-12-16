@@ -11,6 +11,7 @@
     <string name="receipt_customer">العميل</string>
     <string name="receipt_points">النقاط</string>
     <string name="receipt_play">وقت اللعب</string>
+    <string name="pos_invoice">فاتورة</string>
     <string name="receipt_print">طباعة</string>
     <string name="receipt_share_pdf">مشاركة PDF</string>
     <string name="receipt_export_csv">تصدير CSV</string>

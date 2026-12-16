@@ -223,6 +223,6 @@ fun PosScreen(
     }
 
     completed?.let { done ->
-        PosReceiptSheet(done = done, symbol = symbol, onDismiss = { viewModel.dismissCompleted() })
+        PosReceiptSheet(done = done, symbol = symbol, logoUri = state.logoUri, onDismiss = { viewModel.dismissCompleted() })
     }
 }

@@ -32,6 +32,7 @@ data class PosUiState(
     val methods: List<PaymentMethod> = listOf(PaymentMethod.CASH),
     val currencySymbol: String = "",
     val shopName: String = "",
+    val logoUri: String? = null,
     /** Presentation gate; SalesRepository enforces APPLY_DISCOUNT itself. */
     val canDiscount: Boolean = false,
     val cart: CartQuantities = emptyMap(),
@@ -85,6 +86,7 @@ class PosViewModel(private val container: AppContainer) : ActionViewModel() {
             methods = settings.enabledMethods(),
             currencySymbol = settings.currencySymbol,
             shopName = settings.shopName,
+            logoUri = settings.logoUri,
             canDiscount = auth.can(AppPermission.APPLY_DISCOUNT),
             cart = quantities,
         )
