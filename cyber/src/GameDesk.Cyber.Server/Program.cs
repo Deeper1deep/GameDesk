@@ -43,6 +43,7 @@ builder.Services.AddScoped<CyberDevicePairingService>();
 builder.Services.AddScoped<CyberSessionService>();
 builder.Services.AddSingleton<ITimeSource, ServerTimeSource>();
 builder.Services.AddHostedService<CyberDevicePresenceWorker>();
+builder.Services.AddHostedService<CyberSessionExpiryWorker>();
 
 builder.Services
     .AddAuthentication("CyberBearer")
@@ -273,6 +274,15 @@ app.MapGet("/api/v1/sessions/open", async (
     CancellationToken cancellationToken) =>
     Results.Ok(await sessions.GetOpenSessionsAsync(cancellationToken)))
     .RequireAuthorization("ShopStaff");
+
+app.MapGet("/api/v1/sessions/{sessionId:guid}", async (
+    Guid sessionId,
+    CyberSessionService sessions,
+    CancellationToken cancellationToken) =>
+{
+    var session = await sessions.GetSessionAsync(sessionId, cancellationToken);
+    return session is null ? Results.NotFound() : Results.Ok(session);
+}).RequireAuthorization("ShopStaff");
 
 app.MapPost("/api/v1/sessions/start", async (
     StartCyberSessionRequest request,
