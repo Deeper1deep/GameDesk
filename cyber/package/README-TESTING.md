@@ -1,0 +1,28 @@
+# GameDesk Cyber — Windows x64 Test Package
+
+This is an early evaluation build, not a production installer and not approved for a live shop.
+
+## Included
+- Server/: local API server and SQLite persistence.
+- Manager/: cashier/owner desktop application.
+- Agent/: background PC agent binaries.
+- Launcher/: customer-facing launcher binaries.
+- Start-Demo.ps1: starts the local server, creates a first-run owner account, and opens Manager.
+
+All components are published self-contained for Windows x64. A separate .NET runtime installation should not be needed.
+
+## Quick test — one Windows PC
+1. Extract the ZIP to a normal folder, for example C:\GameDeskCyberTest.
+2. Open PowerShell in that folder.
+3. Run: powershell -ExecutionPolicy Bypass -File .\Start-Demo.ps1
+4. The script starts the server on loopback and opens Manager.
+5. On first run it prints a generated owner password. Save it. The username is owner.
+6. Keep the PowerShell window open while testing. Closing it stops the demo server.
+
+## Important limitations
+- This package is for single-PC local evaluation. The server binds to 127.0.0.1:5180 by default.
+- It is not yet configured for LAN/multi-PC operation. Do not expose the server over plain HTTP.
+- Agent and Launcher are included, but automated service installation and production pairing/deployment are not part of this demo starter.
+- No real games, customer data, payment data, or production credentials should be used.
+- The current 50-PC check is a simulated API test, not proof of 50 physical PCs under load.
+- Back up the extracted folder before experimenting. This test build is not a migration or upgrade installer.
