@@ -60,7 +60,12 @@ class InvoicePainter(
     private var page = Page()
     private var y = 0f
 
+    private val rowCounts = mutableListOf<Int>()
+
     val pageCount: Int get() = pages.size
+
+    /** How many item rows each page carries, in page order (for tests of the pagination). */
+    val rowsPerPage: List<Int> get() = rowCounts.toList()
 
     init {
         layout()
@@ -116,6 +121,7 @@ class InvoicePainter(
     private fun newPage() {
         page = Page()
         pages += page
+        rowCounts += 0
         y = MARGIN_TOP
         draw { c -> c.drawRect(0f, 0f, PAGE_W, 7f, fill(InvoicePalette.PURPLE)) }
     }
@@ -134,7 +140,21 @@ class InvoicePainter(
         header()
         metaCard()
         tableHeader()
-        content.rows.forEach { row -> itemRow(row) }
+        val measured = content.rows.map { measureRow(it) }
+        val summaryHeight = measureSummary().height
+        content.rows.forEachIndexed { i, row ->
+            // Keep the last rows together with the totals: if the totals will not fit under the
+            // last rows, move those rows to the next page with them rather than leaving the
+            // totals alone on a page of their own.
+            if (i == (content.rows.size - KEEP_WITH_TOTALS).coerceAtLeast(0) && content.rows.size > KEEP_WITH_TOTALS) {
+                val tail = measured.drop(i).sumOf { it.height.toDouble() }.toFloat()
+                ensure(tail + 14f + summaryHeight) {
+                    continuationHeader()
+                    tableHeader()
+                }
+            }
+            itemRow(row)
+        }
         y += 14f
         summary()
     }
@@ -237,17 +257,31 @@ class InvoicePainter(
     private fun qtyX() = LEFT + CELL_PAD + AMOUNT_W
     private fun itemX() = RIGHT - CELL_PAD - ITEM_W
 
-    private fun itemRow(row: InvoiceRow) {
+    private class RowLayout(val label: StaticLayout, val qty: StaticLayout, val amount: StaticLayout) {
+        val height: Float get() = maxOf(label.height, qty.height, amount.height) + 2 * ROW_PAD
+    }
+
+    private fun measureRow(row: InvoiceRow): RowLayout {
         val body = paint(fonts.regular, 11.5f, InvoicePalette.INK)
         val strong = paint(fonts.medium, 11.5f, InvoicePalette.INK)
-        val label = text(row.label, body, ITEM_W)
-        val qty = text(row.quantity.toString(), body, QTY_W, center = true)
-        val amount = text(row.amount, strong, AMOUNT_W, opposite = true)
-        val rowH = maxOf(label.height, qty.height, amount.height) + 2 * ROW_PAD
+        return RowLayout(
+            label = text(row.label, body, ITEM_W),
+            qty = text(row.quantity.toString(), body, QTY_W, center = true),
+            amount = text(row.amount, strong, AMOUNT_W, opposite = true),
+        )
+    }
+
+    private fun itemRow(row: InvoiceRow) {
+        val m = measureRow(row)
+        val label = m.label
+        val qty = m.qty
+        val amount = m.amount
+        val rowH = m.height
         ensure(rowH) {
             continuationHeader()
             tableHeader()
         }
+        rowCounts[rowCounts.lastIndex] = rowCounts.last() + 1
         val top = y
         val textTop = top + ROW_PAD
         drawText(label, itemX(), textTop)
@@ -270,7 +304,23 @@ class InvoicePainter(
         y += 14f
     }
 
-    private fun summary() {
+    private class SummaryLayout(
+        val boxW: Float,
+        val rows: List<Pair<StaticLayout, StaticLayout>>,
+        val rowHeights: List<Float>,
+        val totalLabel: StaticLayout,
+        val totalValue: StaticLayout,
+        val totalH: Float,
+        val leftH: Float,
+        val detailW: Float,
+        val details: List<Pair<StaticLayout, StaticLayout>>,
+        val detailHeights: List<Float>,
+        val detailsH: Float,
+    ) {
+        val height: Float get() = maxOf(leftH, detailsH)
+    }
+
+    private fun measureSummary(): SummaryLayout {
         val boxW = 252f
         val label = paint(fonts.regular, 11f, InvoicePalette.MUTED)
         val value = paint(fonts.medium, 11.5f, InvoicePalette.INK)
@@ -289,7 +339,22 @@ class InvoicePainter(
         val details = content.details.map { f -> text(f.label, dLabel, detailW - 24f) to text(f.value, dValue, detailW - 24f) }
         val detailHeights = details.map { (l, v) -> l.height + 3f + v.height + 20f }
         val detailsH = detailHeights.sum() + if (details.size > 1) (details.size - 1) * 8f else 0f
+        return SummaryLayout(boxW, rows, rowHeights, totalLabel, totalValue, totalH, leftH, detailW, details, detailHeights, detailsH)
+    }
 
+    private fun summary() {
+        val m = measureSummary()
+        val boxW = m.boxW
+        val rows = m.rows
+        val rowHeights = m.rowHeights
+        val totalLabel = m.totalLabel
+        val totalValue = m.totalValue
+        val totalH = m.totalH
+        val leftH = m.leftH
+        val detailW = m.detailW
+        val details = m.details
+        val detailHeights = m.detailHeights
+        val detailsH = m.detailsH
         ensure(maxOf(leftH, detailsH))
         val top = y
         var cy = top
@@ -360,6 +425,7 @@ class InvoicePainter(
         private const val LOGO = 54f
         private const val CELL_PAD = 12f
         private const val ROW_PAD = 9f
+        private const val KEEP_WITH_TOTALS = 2
 
         // Table columns. Constants (not instance properties): layout() runs from init, before any
         // property declared in the class body would be initialised.

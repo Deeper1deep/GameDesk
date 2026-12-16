@@ -1,15 +1,17 @@
 package com.deeper.gamedesk.ui.receipt
 
 import androidx.compose.foundation.layout.Arrangement
+import android.os.Build
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FileDownload
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.graphics.Color
@@ -22,7 +24,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -36,6 +41,7 @@ import com.deeper.gamedesk.receipt.receiptCsv
 import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.GDButtonStyle
 import com.deeper.gamedesk.ui.common.ShopLogoDecoder
+import com.deeper.gamedesk.ui.common.SquareIconAction
 import com.deeper.gamedesk.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -118,8 +124,9 @@ fun ReceiptActionsSheet(
         containerColor = GameDeskTokens.colors.surfaceElevated,
         contentColor = MaterialTheme.colorScheme.onSurface,
         scrimColor = Color.Black.copy(alpha = 0.5f),
-        dragHandle = null,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
     ) {
+        BlurBehindSheet()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -128,12 +135,11 @@ fun ReceiptActionsSheet(
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.receipt_dismiss),
-                    )
-                }
+                SquareIconAction(
+                    icon = Icons.Rounded.Close,
+                    label = stringResource(R.string.receipt_dismiss),
+                    onClick = onDismiss,
+                )
             }
             GDButton(
                 text = stringResource(R.string.receipt_print),
@@ -146,6 +152,7 @@ fun ReceiptActionsSheet(
                         }
                     }
                 },
+                icon = Icons.Rounded.Print,
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(
@@ -164,7 +171,7 @@ fun ReceiptActionsSheet(
                         }
                     },
                     style = GDButtonStyle.SECONDARY,
-                    icon = Icons.Rounded.Share,
+                    icon = Icons.Rounded.IosShare,
                     compact = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -187,11 +194,27 @@ fun ReceiptActionsSheet(
                         }
                     },
                     style = GDButtonStyle.SECONDARY,
-                    icon = Icons.Rounded.FileDownload,
+                    icon = Icons.Rounded.Download,
                     compact = true,
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
+    }
+}
+
+/**
+ * Blurs the screen behind the sheet (the dim itself is the sheet's scrim). Window blur needs
+ * Android 12+ and a device that allows it; elsewhere the screen is simply dimmed.
+ */
+@Composable
+private fun BlurBehindSheet() {
+    val view = LocalView.current
+    SideEffect {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+            window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            window.attributes = window.attributes.apply { blurBehindRadius = 28 }
         }
     }
 }

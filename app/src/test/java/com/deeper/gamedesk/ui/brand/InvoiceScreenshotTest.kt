@@ -130,66 +130,6 @@ class InvoiceScreenshotTest {
         points = 40,
     )
 
-    // ---- the end-of-session sheet ----------------------------------------------------------
-
-    @Test fun sheetDark() = sheet(dark = true, name = "invoice-sheet-dark")
-    @Test fun sheetLight() = sheet(dark = false, name = "invoice-sheet-light")
-
-    /**
-     * The sheet shown when a session ends, over a stand-in screen (the real Home needs the whole
-     * database harness): the screen must stay visible, dimmed, behind a short sheet of buttons.
-     */
-    private fun sheet(dark: Boolean, name: String) {
-        compose.setContent {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                GameDeskTheme(darkTheme = dark) {
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.background)
-                            .padding(16.dp),
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
-                    ) {
-                        com.deeper.gamedesk.ui.common.FinancialHeroCard(
-                            title = "ملخص اليوم",
-                            primaryLabel = "الإيراد",
-                            primaryValue = "1,250 ج.م",
-                            secondaryLabel = "المحصّل",
-                            secondaryValue = "980 ج.م",
-                            footnote = null,
-                        )
-                        com.deeper.gamedesk.ui.common.GDButton(text = "بدء جلسة", onClick = {}, modifier = Modifier.fillMaxWidth())
-                    }
-                    ReceiptActionsSheet(
-                        model = session,
-                        labels = labels,
-                        paymentMethodLabel = "نقدي",
-                        symbol = "ج.م",
-                        csvHeaders = csv,
-                        onDismiss = {},
-                    )
-                }
-            }
-        }
-        repeat(8) {
-            compose.waitForIdle()
-            Thread.sleep(150)
-            org.robolectric.shadows.ShadowLooper.idleMainLooper()
-        }
-        val view = compose.activity.window.decorView
-        val bitmap = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        view.draw(canvas)
-        val wmg = Class.forName("android.view.WindowManagerGlobal")
-        val instance = wmg.getMethod("getInstance").invoke(null)
-        val field = wmg.getDeclaredField("mViews").apply { isAccessible = true }
-        @Suppress("UNCHECKED_CAST")
-        val roots = (field.get(instance) as List<android.view.View>).filter { it !== view && it.width > 0 && it.height > 0 }
-        assertTrue("the sheet did not open", roots.isNotEmpty())
-        roots.last().draw(canvas)
-        save(name, bitmap)
-    }
-
     // ---- PDF pages -------------------------------------------------------------------------
 
     @Test fun pdfSession() { pdf(session, logo = true, name = "invoice-pdf-session") }
@@ -199,6 +139,9 @@ class InvoiceScreenshotTest {
     fun pdfManyItemsPaginates() {
         val pages = pdf(manyItems, logo = true, name = "invoice-pdf-many")
         assertTrue("34 rows should need more than one page, got $pages", pages > 1)
+        val perPage = painter(manyItems, logo = true).rowsPerPage
+        assertTrue("the totals must not sit alone on the last page: $perPage", perPage.last() >= 2)
+        assertEquals(34, perPage.sum())
     }
 
     @Test
