@@ -11,7 +11,12 @@ builder.Services.AddWindowsService(options =>
 builder.Services.Configure<AgentOptions>(
     builder.Configuration.GetSection(AgentOptions.SectionName));
 
-builder.Services.AddHttpClient<AgentApiClient>();
+builder.Services.AddHttpClient();
+builder.Services.AddSingleton<AgentApiClient>(services =>
+{
+    var factory = services.GetRequiredService<IHttpClientFactory>();
+    return new AgentApiClient(factory.CreateClient());
+});
 builder.Services.AddSingleton<AgentIdentityStore>();
 builder.Services.AddSingleton<LauncherStateStore>();
 builder.Services.AddHostedService<AgentWorker>();
