@@ -46,6 +46,20 @@ public sealed record AgentSessionState(
     long HourlyRateMinor,
     long? PlannedDurationMilliseconds);
 
+public sealed record AgentGameOption(
+    Guid GameId,
+    string Name,
+    string Description,
+    string Category);
+
+public sealed record AgentGameLaunchGrant(
+    Guid GameId,
+    Guid SessionId,
+    string GameName,
+    string ExecutablePath,
+    string WorkingDirectory,
+    string Arguments);
+
 public sealed record DeviceHeartbeatRequest(
     bool HasActiveSession,
     double? CpuUsagePercent,
@@ -90,6 +104,37 @@ public sealed class AgentApiClient(HttpClient http)
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<AgentSessionState>(
             JsonOptions, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<AgentGameOption>> GetAvailableGamesAsync(
+        AgentIdentity identity,
+        CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Get, "api/v1/agent/games");
+        message.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
+
+        using var response = await http.SendAsync(message, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<List<AgentGameOption>>(
+            JsonOptions, cancellationToken) ?? [];
+    }
+
+    public async Task<AgentGameLaunchGrant> RequestGameLaunchAsync(
+        AgentIdentity identity,
+        Guid gameId,
+        CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(
+            HttpMethod.Post, $"api/v1/agent/games/{gameId:D}/launch");
+        message.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
+
+        using var response = await http.SendAsync(message, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<AgentGameLaunchGrant>(
+            JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The server returned an empty game launch grant.");
     }
 
     public async Task<AgentDeviceCommand?> GetNextCommandAsync(
