@@ -38,6 +38,18 @@ public sealed record CyberPricing(
     string RoundingMode,
     DateTimeOffset UpdatedAtUtc);
 
+public sealed record CyberDeviceCommandView(
+    Guid CommandId,
+    Guid DeviceId,
+    string CommandType,
+    string Status,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset ExpiresAtUtc,
+    DateTimeOffset? CompletedAtUtc,
+    int AttemptCount,
+    string? ResultCode,
+    string? ResultMessage);
+
 public sealed record CyberSessionSummary(
     Guid SessionId,
     Guid DeviceId,
@@ -131,6 +143,22 @@ public sealed class CyberApiClient : IDisposable
 
     public Task<PairingInvitation> CreatePairingInvitationAsync(CancellationToken cancellationToken = default) =>
         PostAuthorizedAsync<PairingInvitation>("api/v1/devices/pairing-invitations", new { }, cancellationToken);
+
+    public Task<IReadOnlyList<CyberDeviceCommandView>> GetRecentDeviceCommandsAsync(
+        Guid deviceId,
+        CancellationToken cancellationToken = default) =>
+        GetAuthorizedListAsync<CyberDeviceCommandView>(
+            $"api/v1/devices/{deviceId:D}/commands",
+            cancellationToken);
+
+    public Task<CyberDeviceCommandView> QueueDeviceCommandAsync(
+        Guid deviceId,
+        string commandType,
+        CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<CyberDeviceCommandView>(
+            $"api/v1/devices/{deviceId:D}/commands",
+            new { commandType, idempotencyKey = Guid.NewGuid() },
+            cancellationToken);
 
     public Task<CyberPricing> GetPricingAsync(CancellationToken cancellationToken = default) =>
         GetAuthorizedAsync<CyberPricing>("api/v1/settings/pricing", cancellationToken);
