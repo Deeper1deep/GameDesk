@@ -157,7 +157,7 @@ jobs:
               hourlyRateMinor = 6000
               minimumChargeMinor = 100
               roundingBucketMilliseconds = 60000
-              roundingMode = "Nearest"
+              roundingMode = "Up"
             } | ConvertTo-Json -Compress
             Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/settings/pricing" -Headers $managerHeaders -ContentType "application/json" -Body $pricingBody | Out-Null
 
