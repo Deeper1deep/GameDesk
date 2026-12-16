@@ -47,6 +47,34 @@ public sealed class CyberApiClient : IDisposable
         _http.Timeout = TimeSpan.FromSeconds(12);
     }
 
+    public async Task BootstrapOwnerAsync(
+        string bootstrapSecret,
+        string userName,
+        string displayName,
+        string password,
+        CancellationToken cancellationToken = default)
+    {
+        using var response = await _http.PostAsJsonAsync(
+            "api/v1/auth/bootstrap",
+            new { bootstrapSecret, userName, displayName, password },
+            JsonOptions,
+            cancellationToken);
+
+        if (response.IsSuccessStatusCode)
+            return;
+
+        var message = response.StatusCode switch
+        {
+            System.Net.HttpStatusCode.Unauthorized => "The one-time setup secret is incorrect.",
+            System.Net.HttpStatusCode.Conflict => "An owner account has already been created.",
+            System.Net.HttpStatusCode.BadRequest => "Check the username, display name, and password. Passwords must contain at least 12 characters.",
+            System.Net.HttpStatusCode.ServiceUnavailable => "The server has no bootstrap secret configured. Set GameDesk__Cyber__BootstrapSecret on the server first.",
+            _ => $"Owner setup failed (HTTP {(int)response.StatusCode})."
+        };
+
+        throw new InvalidOperationException(message);
+    }
+
     public async Task<ManagerLogin> LoginAsync(
         string userName,
         string password,

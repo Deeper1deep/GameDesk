@@ -21,9 +21,39 @@
                     <TextBlock Text="Password" Margin="0,0,0,7" Foreground="{StaticResource MutedBrush}"/>
                     <PasswordBox x:Name="PasswordBox" Margin="0,0,0,20"/>
                     <Button x:Name="LoginButton" Content="Sign in" Height="44" Click="LoginButton_Click"/>
+                    <Button Content="First-time owner setup" Height="36" Margin="0,10,0,0"
+                            Background="{StaticResource SurfaceRaisedBrush}" Click="SetupLink_Click"/>
                     <TextBlock x:Name="LoginErrorText" Foreground="#F28B82" TextWrapping="Wrap" Margin="0,14,0,0"/>
                     <TextBlock Text="Local network operations • Android stays independent"
                                Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,22,0,0"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="SetupView" Visibility="Collapsed">
+            <Border Width="500" Padding="30" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="18">
+                <StackPanel>
+                    <TextBlock Text="GAMEDESK" FontSize="14" FontWeight="Bold" Foreground="{StaticResource SecondaryBrush}"/>
+                    <TextBlock Text="INITIAL OWNER SETUP" FontSize="25" FontWeight="Bold" Margin="0,4,0,6"/>
+                    <TextBlock Text="Create the first owner account. The one-time secret must already be configured on the dedicated server."
+                               Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,0,20"/>
+                    <TextBlock Text="Server address" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"/>
+                    <TextBox x:Name="SetupServerUrlBox" Text="http://127.0.0.1:5180" Margin="0,0,0,12"/>
+                    <TextBlock Text="One-time server setup secret" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"/>
+                    <PasswordBox x:Name="BootstrapSecretBox" Margin="0,0,0,12"/>
+                    <TextBlock Text="Owner username" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"/>
+                    <TextBox x:Name="SetupUserNameBox" Margin="0,0,0,12"/>
+                    <TextBlock Text="Owner display name" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"/>
+                    <TextBox x:Name="SetupDisplayNameBox" Margin="0,0,0,12"/>
+                    <TextBlock Text="Owner password (12 characters minimum)" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"/>
+                    <PasswordBox x:Name="SetupPasswordBox" Margin="0,0,0,18"/>
+                    <Button x:Name="CreateOwnerButton" Content="Create owner account" Height="44" Click="CreateOwnerButton_Click"/>
+                    <Button Content="Back to sign in" Height="36" Margin="0,10,0,0"
+                            Background="{StaticResource SurfaceRaisedBrush}" Click="SetupBackButton_Click"/>
+                    <TextBlock x:Name="SetupMessageText" TextWrapping="Wrap" Margin="0,14,0,0"
+                               Foreground="{StaticResource MutedBrush}"/>
                 </StackPanel>
             </Border>
         </Grid>

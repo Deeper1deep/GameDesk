@@ -48,6 +48,58 @@ public partial class MainWindow : Window
         }
     }
 
+    private void SetupLink_Click(object sender, RoutedEventArgs e)
+    {
+        SetupServerUrlBox.Text = ServerUrlBox.Text;
+        SetupMessageText.Text = string.Empty;
+        LoginView.Visibility = Visibility.Collapsed;
+        DashboardView.Visibility = Visibility.Collapsed;
+        SetupView.Visibility = Visibility.Visible;
+    }
+
+    private void SetupBackButton_Click(object sender, RoutedEventArgs e)
+    {
+        ServerUrlBox.Text = SetupServerUrlBox.Text;
+        SetupView.Visibility = Visibility.Collapsed;
+        ShowLogin();
+    }
+
+    private async void CreateOwnerButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        SetBusy(true);
+        SetupMessageText.Text = string.Empty;
+
+        try
+        {
+            using var setupApi = new CyberApiClient(SetupServerUrlBox.Text);
+            await setupApi.BootstrapOwnerAsync(
+                BootstrapSecretBox.Password,
+                SetupUserNameBox.Text.Trim(),
+                SetupDisplayNameBox.Text.Trim(),
+                SetupPasswordBox.Password);
+
+            ServerUrlBox.Text = SetupServerUrlBox.Text;
+            UserNameBox.Text = SetupUserNameBox.Text.Trim();
+            PasswordBox.Clear();
+            BootstrapSecretBox.Clear();
+            SetupPasswordBox.Clear();
+
+            SetupView.Visibility = Visibility.Collapsed;
+            ShowLogin();
+            LoginErrorText.Text = "Owner account created. Sign in with the new credentials.";
+            LoginErrorText.Foreground = System.Windows.Media.Brushes.LightGreen;
+        }
+        catch (Exception exception)
+        {
+            SetupMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     private async void LoginButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
@@ -172,6 +224,7 @@ public partial class MainWindow : Window
     private void ShowLogin()
     {
         LoginView.Visibility = Visibility.Visible;
+        SetupView.Visibility = Visibility.Collapsed;
         DashboardView.Visibility = Visibility.Collapsed;
         LoginErrorText.Text = string.Empty;
         SignedInText.Text = string.Empty;
@@ -181,7 +234,9 @@ public partial class MainWindow : Window
     {
         _busy = busy;
         LoginButton.IsEnabled = !busy;
+        CreateOwnerButton.IsEnabled = !busy;
         LoginButton.Content = busy ? "Please wait…" : "Sign in";
+        CreateOwnerButton.Content = busy ? "Please wait…" : "Create owner account";
     }
 
     private static string SafeMessage(Exception exception) =>
