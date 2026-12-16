@@ -129,8 +129,11 @@ public sealed class CyberDeviceCommandService(CyberDbContext database, TimeProvi
             .Where(x => x.DeviceId == device.Id &&
                         (x.Status == CyberDeviceCommandStatus.Pending ||
                          x.Status == CyberDeviceCommandStatus.Leased))
-            .OrderBy(x => x.CreatedAtUtc)
             .ToListAsync(cancellationToken);
+
+        // SQLite stores DateTimeOffset as TEXT and cannot reliably translate
+        // chronological ordering for it. Pending command sets are small, so sort in memory.
+        candidates = candidates.OrderBy(x => x.CreatedAtUtc).ToList();
 
         var changed = false;
         foreach (var candidate in candidates.Where(x => x.ExpiresAtUtc <= now))
@@ -215,11 +218,11 @@ public sealed class CyberDeviceCommandService(CyberDbContext database, TimeProvi
             return true;
         }
 
-        if (command.Status != CyberDeviceCommandStatus.Leased ||
-            command.ExpiresAtUtc <= timeProvider.GetUtcNow())
-            return false;
-
         var now = timeProvider.GetUtcNow();
+        if (command.Status != CyberDeviceCommandStatus.Leased ||
+            command.ExpiresAtUtc <= now ||
+            command.LeaseExpiresAtUtc is { } leaseExpiresAtUtc && leaseExpiresAtUtc <= now)
+            return false;
         command.Status = request.Succeeded
             ? CyberDeviceCommandStatus.Completed
             : CyberDeviceCommandStatus.Failed;
@@ -253,11 +256,13 @@ public sealed class CyberDeviceCommandService(CyberDbContext database, TimeProvi
     {
         var commands = await database.DeviceCommands.AsNoTracking()
             .Where(x => x.DeviceId == deviceId)
-            .OrderByDescending(x => x.CreatedAtUtc)
-            .Take(20)
             .ToListAsync(cancellationToken);
 
-        return commands.Select(ToView).ToList();
+        return commands
+            .OrderByDescending(x => x.CreatedAtUtc)
+            .Take(20)
+            .Select(ToView)
+            .ToList();
     }
 
     private static string NormalizeCommandType(string? value) =>
