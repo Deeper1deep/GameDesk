@@ -65,7 +65,7 @@ jobs:
           try {
             $serverOut = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-server.out.log"
             $serverErr = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-server.err.log"
-            $serverDll = Join-Path $PWD "src/GameDesk.Cyber.Server/bin/Release/net10.0/GameDesk.Cyber.Server.dll"
+            $serverDll = Join-Path $PWD "src/GameDesk.Cyber.Server/bin/Release/net10.0-windows/GameDesk.Cyber.Server.dll"
             $server = Start-Process -FilePath "dotnet" -ArgumentList @($serverDll) -PassThru -WindowStyle Hidden -RedirectStandardOutput $serverOut -RedirectStandardError $serverErr
             $baseUrl = "http://127.0.0.1:5180"
             $ready = $false
