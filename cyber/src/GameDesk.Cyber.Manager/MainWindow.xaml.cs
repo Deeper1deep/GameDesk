@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Net.Http;
 using System.Windows;
 using GameDesk.Cyber.Manager.Services;
@@ -9,6 +10,7 @@ public partial class MainWindow : Window
 {
     private readonly ManagerSessionStore _sessionStore = new();
     private readonly ObservableCollection<DeviceRow> _devices = [];
+    private readonly ObservableCollection<SessionRow> _sessions = [];
     private CyberApiClient? _api;
     private PersistedManagerSession? _session;
     private bool _busy;
@@ -17,6 +19,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         DevicesGrid.ItemsSource = _devices;
+        SessionsGrid.ItemsSource = _sessions;
         Loaded += MainWindow_Loaded;
     }
 
@@ -138,7 +141,7 @@ public partial class MainWindow : Window
         LoginView.Visibility = Visibility.Collapsed;
         DashboardView.Visibility = Visibility.Visible;
         ServerStatusText.Text = $"Connected • {_session?.ServerUrl}";
-        await RefreshDevicesAsync();
+        await RefreshDashboardAsync();
     }
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e)
@@ -147,7 +150,7 @@ public partial class MainWindow : Window
         SetBusy(true);
         try
         {
-            await RefreshDevicesAsync();
+            await RefreshDashboardAsync();
             DashboardMessageText.Text = $"Updated {DateTime.Now:t}";
         }
         catch (Exception exception)
@@ -160,6 +163,13 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task RefreshDashboardAsync()
+    {
+        await RefreshDevicesAsync();
+        await RefreshSessionsAsync();
+        await RefreshPricingAsync();
+    }
+
     private async Task RefreshDevicesAsync()
     {
         if (_api is null) return;
@@ -168,10 +178,191 @@ public partial class MainWindow : Window
         foreach (var device in devices)
             _devices.Add(new DeviceRow(device));
 
-        TotalDevicesText.Text = devices.Count.ToString();
-        OnlineDevicesText.Text = devices.Count(x => x.Status == "Online").ToString();
-        BusyDevicesText.Text = devices.Count(x => x.Status == "Busy").ToString();
-        OfflineDevicesText.Text = devices.Count(x => x.Status == "Offline").ToString();
+        TotalDevicesText.Text = devices.Count.ToString(CultureInfo.CurrentCulture);
+        OnlineDevicesText.Text = devices.Count(x => x.Status == "Online").ToString(CultureInfo.CurrentCulture);
+        BusyDevicesText.Text = devices.Count(x => x.Status == "Busy").ToString(CultureInfo.CurrentCulture);
+        OfflineDevicesText.Text = devices.Count(x => x.Status == "Offline").ToString(CultureInfo.CurrentCulture);
+    }
+
+    private async Task RefreshSessionsAsync()
+    {
+        if (_api is null) return;
+        var sessions = await _api.GetOpenSessionsAsync();
+        _sessions.Clear();
+        foreach (var session in sessions)
+            _sessions.Add(new SessionRow(session));
+    }
+
+    private async Task RefreshPricingAsync()
+    {
+        if (_api is null) return;
+        var pricing = await _api.GetPricingAsync();
+        HourlyRateBox.Text = FromMinorUnits(pricing.HourlyRateMinor);
+        MinimumChargeBox.Text = FromMinorUnits(pricing.MinimumChargeMinor);
+        RoundingMinutesBox.Text = Math.Max(1, pricing.RoundingBucketMilliseconds / 60_000)
+            .ToString(CultureInfo.InvariantCulture);
+    }
+
+    private async void SavePricingButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        SetBusy(true);
+        try
+        {
+            if (!decimal.TryParse(HourlyRateBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var hourlyRate) ||
+                hourlyRate <= 0)
+                throw new InvalidOperationException("Enter a valid hourly rate greater than zero.");
+
+            if (!decimal.TryParse(MinimumChargeBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var minimumCharge) ||
+                minimumCharge < 0)
+                throw new InvalidOperationException("Enter a valid non-negative minimum charge.");
+
+            if (!int.TryParse(RoundingMinutesBox.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var roundingMinutes) ||
+                roundingMinutes is < 1 or > 60)
+                throw new InvalidOperationException("Rounding must be between 1 and 60 minutes.");
+
+            await _api.UpdatePricingAsync(
+                ToMinorUnits(hourlyRate),
+                ToMinorUnits(minimumCharge),
+                checked(roundingMinutes * 60_000L),
+                "Nearest");
+
+            await RefreshPricingAsync();
+            DashboardMessageText.Text = "Pricing saved successfully.";
+        }
+        catch (Exception exception)
+        {
+            DashboardMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async void StartSessionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (DevicesGrid.SelectedItem is not DeviceRow device)
+        {
+            DashboardMessageText.Text = "Select a PC before starting a session.";
+            return;
+        }
+
+        if (!string.Equals(device.Status, "Online", StringComparison.Ordinal))
+        {
+            DashboardMessageText.Text = "The selected PC must be online and available.";
+            return;
+        }
+
+        if (!int.TryParse(NewSessionMinutesBox.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var minutes) ||
+            minutes is < 0 or > 1_440)
+        {
+            DashboardMessageText.Text = "Enter a session duration from 0 to 1440 minutes. Use 0 for an open session.";
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            var duration = minutes == 0 ? null : checked(minutes * 60_000L);
+            var customer = string.IsNullOrWhiteSpace(NewSessionCustomerBox.Text)
+                ? null
+                : NewSessionCustomerBox.Text.Trim();
+
+            await _api.StartSessionAsync(device.Id, customer, duration);
+            await RefreshDevicesAsync();
+            await RefreshSessionsAsync();
+            DashboardMessageText.Text = $"Session started on {device.DisplayName}.";
+        }
+        catch (Exception exception)
+        {
+            DashboardMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async void PauseSessionButton_Click(object sender, RoutedEventArgs e) =>
+        await ApplySelectedSessionActionAsync("pause");
+
+    private async void ResumeSessionButton_Click(object sender, RoutedEventArgs e) =>
+        await ApplySelectedSessionActionAsync("resume");
+
+    private async void EndSessionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (SessionsGrid.SelectedItem is not SessionRow selected)
+        {
+            DashboardMessageText.Text = "Select an active session first.";
+            return;
+        }
+
+        var confirmation = MessageBox.Show(
+            $"End the session on {selected.DeviceName}? The final charge will be calculated by the server.",
+            "End session",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (confirmation != MessageBoxResult.Yes)
+            return;
+
+        await ApplySelectedSessionActionAsync("end");
+    }
+
+    private async Task ApplySelectedSessionActionAsync(string action)
+    {
+        if (_busy || _api is null) return;
+        if (SessionsGrid.SelectedItem is not SessionRow selected)
+        {
+            DashboardMessageText.Text = "Select an active session first.";
+            return;
+        }
+
+        if (action == "pause" && selected.Status != "Running" ||
+            action == "resume" && selected.Status != "Paused")
+        {
+            DashboardMessageText.Text = action == "pause"
+                ? "Only a running session can be paused."
+                : "Only a paused session can be resumed.";
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            switch (action)
+            {
+                case "pause":
+                    await _api.PauseSessionAsync(selected.SessionId);
+                    break;
+                case "resume":
+                    await _api.ResumeSessionAsync(selected.SessionId);
+                    break;
+                case "end":
+                    await _api.EndSessionAsync(selected.SessionId);
+                    break;
+            }
+
+            await RefreshDevicesAsync();
+            await RefreshSessionsAsync();
+            DashboardMessageText.Text = action switch
+            {
+                "pause" => "Session paused.",
+                "resume" => "Session resumed.",
+                "end" => "Session ended and billed.",
+                _ => "Session updated."
+            };
+        }
+        catch (Exception exception)
+        {
+            DashboardMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
     private async void PairingButton_Click(object sender, RoutedEventArgs e)
@@ -214,6 +405,7 @@ public partial class MainWindow : Window
             _api?.Dispose();
             _api = null;
             _devices.Clear();
+            _sessions.Clear();
             PairingCodeText.Text = string.Empty;
             DashboardView.Visibility = Visibility.Collapsed;
             ShowLogin();
@@ -235,22 +427,42 @@ public partial class MainWindow : Window
         _busy = busy;
         LoginButton.IsEnabled = !busy;
         CreateOwnerButton.IsEnabled = !busy;
-        LoginButton.Content = busy ? "Please wait…" : "Sign in";
-        CreateOwnerButton.Content = busy ? "Please wait…" : "Create owner account";
+        SavePricingButton.IsEnabled = !busy;
     }
 
+    private static long ToMinorUnits(decimal amount)
+    {
+        if (amount < 0 || amount > long.MaxValue / 100m)
+            throw new InvalidOperationException("The amount is outside the supported range.");
+
+        return checked((long)decimal.Round(amount * 100m, 0, MidpointRounding.AwayFromZero));
+    }
+
+    private static string FromMinorUnits(long amountMinor) =>
+        (amountMinor / 100m).ToString("0.00", CultureInfo.CurrentCulture);
+
     private static string SafeMessage(Exception exception) =>
-        exception is HttpRequestException
-            ? "Cannot reach the server. Check the address and local network."
-            : exception is TaskCanceledException
-                ? "The server did not respond in time."
-                : exception.Message;
+        exception switch
+        {
+            HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized } =>
+                "Your sign-in or device authorization has expired. Sign in again.",
+            HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden } =>
+                "Your account does not have permission for this operation.",
+            HttpRequestException { StatusCode: System.Net.HttpStatusCode.Conflict } =>
+                "The operation conflicts with the current device or session state. Refresh and try again.",
+            HttpRequestException =>
+                "Cannot reach the server. Check the address and local network.",
+            TaskCanceledException =>
+                "The server did not respond in time.",
+            _ => exception.Message
+        };
 }
 
 public sealed class DeviceRow
 {
     public DeviceRow(DeviceSummary device)
     {
+        Id = device.Id;
         DisplayName = device.DisplayName;
         Status = device.Status;
         MachineName = device.MachineName;
@@ -262,6 +474,7 @@ public sealed class DeviceRow
         LastSeenText = device.LastSeenAtUtc?.ToLocalTime().ToString("g") ?? "Never";
     }
 
+    public Guid Id { get; }
     public string DisplayName { get; }
     public string Status { get; }
     public string MachineName { get; }
@@ -269,4 +482,27 @@ public sealed class DeviceRow
     public string CpuText { get; }
     public string MemoryText { get; }
     public string LastSeenText { get; }
+}
+
+public sealed class SessionRow
+{
+    public SessionRow(CyberSessionSummary session)
+    {
+        SessionId = session.SessionId;
+        DeviceName = session.DeviceName;
+        CustomerName = string.IsNullOrWhiteSpace(session.CustomerName) ? "Walk-in" : session.CustomerName;
+        Status = session.Status;
+        var active = TimeSpan.FromMilliseconds(Math.Max(0, session.ActiveMilliseconds));
+        ActiveTimeText = $"{(long)active.TotalHours:00}:{active.Minutes:00}:{active.Seconds:00}";
+        ChargeText = $"{(session.EstimatedPlayChargeMinor / 100m).ToString("N2", CultureInfo.CurrentCulture)} EGP";
+        StartedText = session.StartedAtUtc.ToLocalTime().ToString("g");
+    }
+
+    public Guid SessionId { get; }
+    public string DeviceName { get; }
+    public string CustomerName { get; }
+    public string Status { get; }
+    public string ActiveTimeText { get; }
+    public string ChargeText { get; }
+    public string StartedText { get; }
 }
