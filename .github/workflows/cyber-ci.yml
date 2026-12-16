@@ -204,6 +204,42 @@ jobs:
               throw "Ending a session did not return the PC to Online."
             }
 
+            # A prepaid session must expire automatically even when the cashier does nothing.
+            $timedStartBody = @{
+              deviceId = $device.deviceId
+              customerName = "CI Timed Customer"
+              plannedDurationMilliseconds = 1000
+              idempotencyKey = [guid]::NewGuid().ToString()
+            } | ConvertTo-Json -Compress
+            $timedSession = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/start" -Headers $managerHeaders -ContentType "application/json" -Body $timedStartBody
+
+            $autoExpired = $false
+            for ($attempt = 0; $attempt -lt 20; $attempt++) {
+              Start-Sleep -Milliseconds 500
+              $openSessions = Invoke-RestMethod -Uri "$baseUrl/api/v1/sessions/open" -Headers $managerHeaders
+              $stillOpen = $openSessions | Where-Object { $_.sessionId -eq $timedSession.sessionId } | Select-Object -First 1
+              if ($null -eq $stillOpen) {
+                $autoExpired = $true
+                break
+              }
+            }
+            if (-not $autoExpired) {
+              throw "The prepaid session was not automatically expired by the server."
+            }
+
+            $expiredSession = Invoke-RestMethod -Uri "$baseUrl/api/v1/sessions/$($timedSession.sessionId)" -Headers $managerHeaders
+            if ($expiredSession.status -ne "Completed" -or
+                $expiredSession.activeMilliseconds -ne 1000 -or
+                $expiredSession.estimatedPlayChargeMinor -lt 100) {
+              throw "Automatic expiry did not cap active time and finalize the expected charge."
+            }
+
+            $afterExpiry = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
+            $availableAfterExpiry = $afterExpiry | Where-Object { $_.id -eq $device.deviceId } | Select-Object -First 1
+            if ($null -eq $availableAfterExpiry -or $availableAfterExpiry.status -ne "Online") {
+              throw "Automatic session expiry did not return the connected PC to Online."
+            }
+
             Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/auth/logout" -Headers $managerHeaders | Out-Null
             $revoked = $false
             try {
