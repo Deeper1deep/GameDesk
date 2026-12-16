@@ -44,6 +44,14 @@ jobs:
         working-directory: cyber
         run: dotnet build src/GameDesk.Cyber.Manager/GameDesk.Cyber.Manager.csproj --configuration Release --no-restore
 
+      - name: Restore PC Agent
+        working-directory: cyber
+        run: dotnet restore src/GameDesk.Cyber.Agent/GameDesk.Cyber.Agent.csproj
+
+      - name: Build PC Agent
+        working-directory: cyber
+        run: dotnet build src/GameDesk.Cyber.Agent/GameDesk.Cyber.Agent.csproj --configuration Release --no-restore
+
       - name: Test domain business rules
         working-directory: cyber
         run: dotnet test tests/GameDesk.Cyber.Domain.Tests/GameDesk.Cyber.Domain.Tests.csproj --configuration Release
