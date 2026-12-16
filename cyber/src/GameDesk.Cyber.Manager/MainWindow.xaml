@@ -141,6 +141,100 @@
                         </Border>
                     </Grid>
                 </TabItem>
+                <TabItem Header="Game library">
+                    <Grid Margin="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="2*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.1*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+
+                        <DataGrid x:Name="GameCatalogGrid" Grid.Row="0" Grid.Column="0"
+                                  AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+                                  SelectionMode="Single" SelectionChanged="GameCatalogGrid_SelectionChanged"
+                                  Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"
+                                  BorderThickness="0" RowHeaderWidth="0" RowHeight="38"
+                                  AlternatingRowBackground="#172438" RowBackground="#131D2D">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="GAME" Binding="{Binding Name}" Width="1.4*"/>
+                                <DataGridTextColumn Header="CATEGORY" Binding="{Binding Category}" Width="*"/>
+                                <DataGridTextColumn Header="PCs" Binding="{Binding InstalledDeviceCount}" Width="55"/>
+                                <DataGridCheckBoxColumn Header="ON" Binding="{Binding IsEnabled}" Width="45"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <Border Grid.Row="0" Grid.Column="1" Margin="12,0,0,0" Padding="16"
+                                Background="{StaticResource SurfaceRaisedBrush}" CornerRadius="12">
+                            <StackPanel>
+                                <TextBlock Text="GAME DETAILS" FontSize="12" FontWeight="Bold"
+                                           Foreground="{StaticResource SecondaryBrush}" Margin="0,0,0,12"/>
+                                <TextBlock Text="Game name" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,5"/>
+                                <TextBox x:Name="GameNameBox" Margin="0,0,0,10"/>
+                                <TextBlock Text="Category" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,5"/>
+                                <TextBox x:Name="GameCategoryBox" Text="Other" Margin="0,0,0,10"/>
+                                <TextBlock Text="Description" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,5"/>
+                                <TextBox x:Name="GameDescriptionBox" Height="54" TextWrapping="Wrap"
+                                         AcceptsReturn="True" Margin="0,0,0,10"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,12">
+                                    <TextBlock Text="Sort order" VerticalAlignment="Center"
+                                               Foreground="{StaticResource MutedBrush}" Margin="0,0,8,0"/>
+                                    <TextBox x:Name="GameSortOrderBox" Text="0" Width="70" Margin="0,0,16,0"/>
+                                    <CheckBox x:Name="GameEnabledCheckBox" Content="Enabled" IsChecked="True"
+                                              VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <Button x:Name="SaveGameButton" Content="Create game" Height="40"
+                                        Click="SaveGameButton_Click"/>
+                                <TextBlock x:Name="GameEditorMessageText" TextWrapping="Wrap"
+                                           Foreground="{StaticResource MutedBrush}" Margin="0,10,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Row="1" Grid.ColumnSpan="2" Margin="0,12,0,0" Padding="14"
+                                Background="{StaticResource SurfaceRaisedBrush}" CornerRadius="12">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="170"/>
+                                    <ColumnDefinition Width="2*"/>
+                                    <ColumnDefinition Width="2*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                                    <TextBlock Text="INSTALL ON PC" Foreground="{StaticResource SecondaryBrush}"
+                                               FontSize="11" FontWeight="Bold" Margin="0,0,0,6"/>
+                                    <ComboBox x:Name="GameTargetDeviceBox" DisplayMemberPath="DisplayName"
+                                              SelectionChanged="GameTargetDeviceBox_SelectionChanged"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="0,0,12,0">
+                                    <TextBlock Text="Executable path (.exe)" Foreground="{StaticResource MutedBrush}"
+                                               FontSize="11" Margin="0,0,0,6"/>
+                                    <TextBox x:Name="GameExecutablePathBox" ToolTip="Example: C:\Games\Title\Game.exe"/>
+                                    <TextBlock Text="Full local path on the selected PC"
+                                               Foreground="{StaticResource MutedBrush}" FontSize="10" Margin="0,5,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Margin="0,0,12,0">
+                                    <TextBlock Text="Working directory" Foreground="{StaticResource MutedBrush}"
+                                               FontSize="11" Margin="0,0,0,6"/>
+                                    <TextBox x:Name="GameWorkingDirectoryBox"/>
+                                    <TextBlock Text="Leave blank to use the EXE folder"
+                                               Foreground="{StaticResource MutedBrush}" FontSize="10" Margin="0,5,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="3" Margin="0,0,12,0">
+                                    <TextBlock Text="Launch arguments" Foreground="{StaticResource MutedBrush}"
+                                               FontSize="11" Margin="0,0,0,6"/>
+                                    <TextBox x:Name="GameArgumentsBox"/>
+                                    <CheckBox x:Name="GameInstallationEnabledCheckBox" Content="Enabled"
+                                              IsChecked="True" Margin="0,8,0,0"/>
+                                </StackPanel>
+                                <Button Grid.Column="4" Content="Save install" Height="38"
+                                        VerticalAlignment="Center" Click="SaveGameInstallationButton_Click"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </TabItem>
                 <TabItem Header="Sessions and pricing">
                     <Grid Margin="10">
                         <Grid.RowDefinitions>
