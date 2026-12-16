@@ -8,6 +8,7 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
     public DbSet<CyberDevice> Devices => Set<CyberDevice>();
     public DbSet<CyberSession> Sessions => Set<CyberSession>();
     public DbSet<CyberCommandReceipt> CommandReceipts => Set<CyberCommandReceipt>();
+    public DbSet<CyberDeviceCommand> DeviceCommands => Set<CyberDeviceCommand>();
     public DbSet<CyberUser> Users => Set<CyberUser>();
     public DbSet<CyberManagerToken> ManagerTokens => Set<CyberManagerToken>();
     public DbSet<CyberPairingInvitation> PairingInvitations => Set<CyberPairingInvitation>();
@@ -70,6 +71,28 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.HasOne(x => x.Device).WithMany().HasForeignKey(x => x.DeviceId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => new { x.DeviceId, x.ReceivedAtUtc });
+        });
+
+        modelBuilder.Entity<CyberDeviceCommand>(entity =>
+        {
+            entity.ToTable("CyberDeviceCommands", table =>
+            {
+                table.HasCheckConstraint("CK_CyberDeviceCommands_AttemptCountNonNegative", "AttemptCount >= 0");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.CommandType).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.PayloadJson).HasMaxLength(2048).IsRequired();
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(24).IsRequired();
+            entity.Property(x => x.ResultCode).HasMaxLength(64);
+            entity.Property(x => x.ResultMessage).HasMaxLength(256);
+            entity.HasOne(x => x.Device).WithMany(x => x.Commands).HasForeignKey(x => x.DeviceId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.CreatedByUser).WithMany(x => x.CreatedDeviceCommands)
+                .HasForeignKey(x => x.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => x.IdempotencyKey).IsUnique();
+            entity.HasIndex(x => new { x.DeviceId, x.Status, x.CreatedAtUtc });
+            entity.HasIndex(x => new { x.Status, x.LeaseExpiresAtUtc });
+            entity.HasIndex(x => x.ExpiresAtUtc);
         });
 
         modelBuilder.Entity<CyberUser>(entity =>
