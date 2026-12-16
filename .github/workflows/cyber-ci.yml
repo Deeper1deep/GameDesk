@@ -52,6 +52,14 @@ jobs:
         working-directory: cyber
         run: dotnet build src/GameDesk.Cyber.Agent/GameDesk.Cyber.Agent.csproj --configuration Release --no-restore
 
+      - name: Restore Windows Launcher
+        working-directory: cyber
+        run: dotnet restore src/GameDesk.Cyber.Launcher/GameDesk.Cyber.Launcher.csproj
+
+      - name: Build Windows Launcher
+        working-directory: cyber
+        run: dotnet build src/GameDesk.Cyber.Launcher/GameDesk.Cyber.Launcher.csproj --configuration Release --no-restore
+
       - name: Test domain business rules
         working-directory: cyber
         run: dotnet test tests/GameDesk.Cyber.Domain.Tests/GameDesk.Cyber.Domain.Tests.csproj --configuration Release
@@ -134,6 +142,25 @@ jobs:
               throw "Device enrollment did not return a device credential."
             }
 
+            # Register a game and a device-local installation. It must remain hidden
+            # from the Launcher until this exact PC has a running paid session.
+            $gameBody = @{
+              name = "CI Test Game"
+              description = "Automated catalog and launch authorization test."
+              category = "Testing"
+              sortOrder = 1
+              isEnabled = $true
+            } | ConvertTo-Json -Compress
+            $game = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/games" -Headers $managerHeaders -ContentType "application/json" -Body $gameBody
+
+            $installationBody = @{
+              executablePath = "C:\GameDeskTest\Game\game.exe"
+              workingDirectory = "C:\GameDeskTest\Game"
+              arguments = "-ci"
+              isEnabled = $true
+            } | ConvertTo-Json -Compress
+            Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/devices/$($device.deviceId)/games/$($game.gameId)/installation" -Headers $managerHeaders -ContentType "application/json" -Body $installationBody | Out-Null
+
             $deviceHeaders = @{ Authorization = "Bearer $($device.deviceCredential)" }
             $heartbeatBody = @{
               hasActiveSession = $true
@@ -169,6 +196,18 @@ jobs:
               idempotencyKey = $startKey
             } | ConvertTo-Json -Compress
             $started = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/start" -Headers $managerHeaders -ContentType "application/json" -Body $startBody
+
+            $agentGames = Invoke-RestMethod -Uri "$baseUrl/api/v1/agent/games" -Headers $deviceHeaders
+            if ($agentGames.Count -ne 1 -or $agentGames[0].gameId -ne $game.gameId) {
+              throw "A running device session did not receive its assigned game."
+            }
+            $launchGrant = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/agent/games/$($game.gameId)/launch" -Headers $deviceHeaders
+            if ($launchGrant.gameId -ne $game.gameId -or
+                $launchGrant.sessionId -ne $started.sessionId -or
+                $launchGrant.executablePath -ne "C:\GameDeskTest\Game\game.exe") {
+              throw "The server did not issue a valid launch grant for the active game session."
+            }
+
             $replayed = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/start" -Headers $managerHeaders -ContentType "application/json" -Body $startBody
             if ($started.sessionId -ne $replayed.sessionId -or $started.status -ne "Running") {
               throw "Session start idempotency or initial state verification failed."
@@ -186,16 +225,43 @@ jobs:
               throw "Session pause failed."
             }
 
+            $gamesWhilePaused = Invoke-RestMethod -Uri "$baseUrl/api/v1/agent/games" -Headers $deviceHeaders
+            if ($gamesWhilePaused.Count -ne 0) {
+              throw "The Launcher still received games while the session was paused."
+            }
+            $launchDeniedWhilePaused = $false
+            try {
+              Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/agent/games/$($game.gameId)/launch" -Headers $deviceHeaders | Out-Null
+            }
+            catch {
+              if ($_.Exception.Response.StatusCode.value__ -eq 409) {
+                $launchDeniedWhilePaused = $true
+              } else {
+                throw
+              }
+            }
+            if (-not $launchDeniedWhilePaused) {
+              throw "The server authorized a game launch during a paused session."
+            }
+
             $resumeBody = @{ idempotencyKey = [guid]::NewGuid().ToString() } | ConvertTo-Json -Compress
             $resumed = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)/resume" -Headers $managerHeaders -ContentType "application/json" -Body $resumeBody
             if ($resumed.status -ne "Running") {
               throw "Session resume failed."
+            }
+            $gamesAfterResume = Invoke-RestMethod -Uri "$baseUrl/api/v1/agent/games" -Headers $deviceHeaders
+            if ($gamesAfterResume.Count -ne 1 -or $gamesAfterResume[0].gameId -ne $game.gameId) {
+              throw "The assigned game was not restored after resuming the session."
             }
 
             $endBody = @{ idempotencyKey = [guid]::NewGuid().ToString() } | ConvertTo-Json -Compress
             $ended = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)/end" -Headers $managerHeaders -ContentType "application/json" -Body $endBody
             if ($ended.status -ne "Completed" -or $ended.estimatedPlayChargeMinor -lt 100) {
               throw "Session end or minimum-charge calculation failed."
+            }
+            $gamesAfterEnd = Invoke-RestMethod -Uri "$baseUrl/api/v1/agent/games" -Headers $deviceHeaders
+            if ($gamesAfterEnd.Count -ne 0) {
+              throw "The Launcher still received games after the session ended."
             }
 
             $afterSession = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
