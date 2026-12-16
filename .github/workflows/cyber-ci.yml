@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   build-server:
-    name: Build Cyber Server
+    name: Build and smoke test Cyber Server
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -29,7 +29,41 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Restore
-        run: dotnet restore cyber/src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj
+        working-directory: cyber
+        run: dotnet restore src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj
 
       - name: Build
-        run: dotnet build cyber/src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj --configuration Release --no-restore
+        working-directory: cyber
+        run: dotnet build src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj --configuration Release --no-restore
+
+      - name: Verify database migration and health endpoints
+        working-directory: cyber
+        shell: pwsh
+        run: |
+          $server = Start-Process -FilePath "dotnet" -ArgumentList @("run", "--project", "src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj", "--configuration", "Release", "--no-build") -PassThru -WindowStyle Hidden
+          try {
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              if ($server.HasExited) {
+                throw "Cyber Server exited before becoming ready."
+              }
+              try {
+                $response = Invoke-RestMethod -Uri "http://127.0.0.1:5180/health/ready" -TimeoutSec 2
+                if ($response.status -eq "ready") {
+                  $ready = $true
+                  break
+                }
+              }
+              catch {
+                Start-Sleep -Seconds 1
+              }
+            }
+            if (-not $ready) {
+              throw "Cyber Server did not become ready within 30 seconds."
+            }
+          }
+          finally {
+            if (-not $server.HasExited) {
+              Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+            }
+          }
