@@ -33,6 +33,19 @@ public sealed record AgentCommandCompletion(
     string ResultCode,
     string? ResultMessage);
 
+public sealed record AgentSessionState(
+    Guid SessionId,
+    Guid DeviceId,
+    string DeviceName,
+    string? CustomerName,
+    string Status,
+    DateTimeOffset StartedAtUtc,
+    DateTimeOffset? EndedAtUtc,
+    long ActiveMilliseconds,
+    long EstimatedPlayChargeMinor,
+    long HourlyRateMinor,
+    long? PlannedDurationMilliseconds);
+
 public sealed record DeviceHeartbeatRequest(
     bool HasActiveSession,
     double? CpuUsagePercent,
@@ -63,6 +76,20 @@ public sealed class AgentApiClient(HttpClient http)
         return await response.Content.ReadFromJsonAsync<DeviceEnrollmentResult>(
             JsonOptions, cancellationToken)
             ?? throw new InvalidOperationException("The server returned an empty enrollment response.");
+    }
+
+    public async Task<AgentSessionState?> GetSessionStateAsync(
+        AgentIdentity identity,
+        CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Get, "api/v1/agent/session-state");
+        message.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
+
+        using var response = await http.SendAsync(message, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<AgentSessionState>(
+            JsonOptions, cancellationToken);
     }
 
     public async Task<AgentDeviceCommand?> GetNextCommandAsync(
