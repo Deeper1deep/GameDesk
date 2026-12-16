@@ -134,7 +134,7 @@ fun ReceiptActionsSheet(
                 .padding(start = Spacing.lg, end = Spacing.lg, bottom = Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 SquareIconAction(
                     icon = Icons.Rounded.Close,
                     label = stringResource(R.string.receipt_dismiss),

@@ -56,7 +56,7 @@
              read-only. A second provider because the updates provider serves a different
              authority and path set. -->
         <provider
-            android:name="androidx.core.content.FileProvider"
+            android:name="com.deeper.gamedesk.receipt.ReceiptFileProvider"
             android:authorities="${applicationId}.receipts"
             android:exported="false"
             android:grantUriPermissions="true">
