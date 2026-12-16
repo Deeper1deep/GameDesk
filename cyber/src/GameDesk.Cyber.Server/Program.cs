@@ -110,17 +110,14 @@ app.MapGet("/health/ready", async (CyberDbContext database, CancellationToken ca
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 });
 
-// First-run owner setup is loopback-only and uses a one-time secret supplied
-// via GameDesk__Cyber__BootstrapSecret. That secret is never committed.
+// First-run owner setup uses a one-time secret supplied via
+// GameDesk__Cyber__BootstrapSecret. Remote Manager workstations can provision the
+// owner over HTTPS; loopback HTTP remains available for local server setup.
 app.MapPost("/api/v1/auth/bootstrap", async (
     BootstrapRequest request,
-    HttpContext context,
     CyberManagerAuthService auth,
     CancellationToken cancellationToken) =>
 {
-    if (!IsLoopback(context.Connection.RemoteIpAddress))
-        return Results.Forbid();
-
     var result = await auth.BootstrapAsync(
         request.BootstrapSecret,
         request.UserName,
