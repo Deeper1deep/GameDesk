@@ -41,7 +41,8 @@ public partial class MainWindow : Window
         _refreshing = true;
         try
         {
-            var state = await _pipeClient.GetStateAsync(CancellationToken.None);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var state = await _pipeClient.GetStateAsync(timeout.Token);
             UpdateInterface(state);
         }
         catch (Exception)
