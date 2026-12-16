@@ -7,13 +7,13 @@ namespace GameDesk.Cyber.Agent.Services;
 
 public sealed class AgentWorker(
     ILogger<AgentWorker> logger,
-    IOptions<AgentOptions> options,
+    IOptionsMonitor<AgentOptions> options,
     AgentApiClient api,
     AgentIdentityStore identityStore) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var settings = options.Value;
+        var settings = options.CurrentValue;
         try
         {
             api.ConfigureServer(settings.GetServerUri());
@@ -28,17 +28,59 @@ public sealed class AgentWorker(
         try
         {
             identity = identityStore.Load();
-            if (identity is null)
-                identity = await EnrollAsync(settings, stoppingToken);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            return;
         }
         catch (Exception exception)
         {
-            logger.LogError(exception, "GameDesk Cyber Agent could not establish its device identity.");
+            // Never silently replace a credential that cannot be decrypted. Doing so
+            // could create a duplicate device identity or hide a service-account change.
+            logger.LogCritical(exception, "The stored GameDesk Cyber device identity is unavailable; repair or re-pair this installation.");
             return;
+        }
+
+        var enrollmentAttempt = 0;
+        while (identity is null && !stoppingToken.IsCancellationRequested)
+        {
+            var currentSettings = options.CurrentValue;
+            if (string.IsNullOrWhiteSpace(currentSettings.PairingCode))
+            {
+                logger.LogWarning("No pairing code is configured. The Agent will wait for administrator configuration.");
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    return;
+                }
+                continue;
+            }
+
+            try
+            {
+                identity = await EnrollAsync(currentSettings, stoppingToken);
+                enrollmentAttempt = 0;
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception exception)
+            {
+                enrollmentAttempt++;
+                var delay = RetryDelay(enrollmentAttempt);
+                logger.LogWarning(
+                    exception,
+                    "GameDesk Cyber enrollment failed. A new attempt will run in {RetrySeconds} seconds.",
+                    delay.TotalSeconds);
+                try
+                {
+                    await Task.Delay(delay, stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    return;
+                }
+            }
         }
 
         if (identity is null)
@@ -113,6 +155,13 @@ public sealed class AgentWorker(
         identityStore.Save(identity);
         logger.LogInformation("Device enrollment completed; the one-time pairing code is no longer needed.");
         return identity;
+    }
+
+    private static TimeSpan RetryDelay(int attempt)
+    {
+        var exponent = Math.Clamp(attempt, 0, 6);
+        var seconds = Math.Min(60, Math.Pow(2, exponent));
+        return TimeSpan.FromMilliseconds(seconds * 1_000 + Random.Shared.Next(0, 1_000));
     }
 
     private static DeviceHeartbeatRequest BuildHeartbeat(AgentOptions settings)
