@@ -153,6 +153,14 @@ class InvoiceScreenshotTest {
 
     private fun preview(model: ReceiptModel, dark: Boolean, logo: Boolean, name: String) {
         val logoUri = if (logo) logoFile() else null
+        if (logoUri != null) {
+            // Separates "the decoder cannot read the logo" from "the capture was too early".
+            val decoded = kotlinx.coroutines.runBlocking {
+                com.deeper.gamedesk.ui.common.ShopLogoDecoder.decode(compose.activity.contentResolver, logoUri, 256)
+            }
+            File(File("build/screenshots").apply { mkdirs() }, "$name.txt")
+                .writeText("logo decode: ${decoded?.let { "${it.width}x${it.height}" } ?: "null"}")
+        }
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 GameDeskTheme(darkTheme = dark) {
@@ -180,6 +188,7 @@ class InvoiceScreenshotTest {
             compose.waitForIdle()
             Thread.sleep(150)
             org.robolectric.shadows.ShadowLooper.idleMainLooper()
+            compose.mainClock.advanceTimeBy(100)
         }
         val view = compose.activity.window.decorView
         val full = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)

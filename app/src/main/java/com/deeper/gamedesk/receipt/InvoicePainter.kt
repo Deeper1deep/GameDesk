@@ -99,7 +99,6 @@ class InvoicePainter(
             .setTextDirection(TextDirectionHeuristics.RTL)
             .setLineSpacing(0f, 1.18f)
             .setIncludePad(false)
-            .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
             .build()
     }
 
