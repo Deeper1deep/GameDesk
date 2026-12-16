@@ -44,6 +44,43 @@ jobs:
         working-directory: cyber
         run: dotnet build src/GameDesk.Cyber.Manager/GameDesk.Cyber.Manager.csproj --configuration Release --no-restore
 
+      - name: Capture actual Cyber Manager window
+        shell: pwsh
+        run: |
+          $managerExe = Join-Path $PWD "cyber/src/GameDesk.Cyber.Manager/bin/Release/net10.0-windows/GameDesk.Cyber.Manager.exe"
+          if (-not (Test-Path $managerExe)) { throw "Built Cyber Manager executable not found." }
+
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $manager = Start-Process -FilePath $managerExe -PassThru
+          try {
+            Start-Sleep -Seconds 5
+            $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bitmap = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+            try {
+              $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+              $output = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-manager.png"
+              $bitmap.Save($output, [System.Drawing.Imaging.ImageFormat]::Png)
+            }
+            finally {
+              $graphics.Dispose()
+              $bitmap.Dispose()
+            }
+            if ((Get-Item $output).Length -lt 10000) { throw "Captured screenshot is unexpectedly small." }
+          }
+          finally {
+            if (-not $manager.HasExited) { Stop-Process -Id $manager.Id -Force }
+          }
+
+      - name: Upload actual Cyber Manager screenshot
+        uses: actions/upload-artifact@v4
+        with:
+          name: gamedesk-cyber-manager-screenshot
+          path: ${{ runner.temp }}/gamedesk-cyber-manager.png
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Restore PC Agent
         working-directory: cyber
         run: dotnet restore src/GameDesk.Cyber.Agent/GameDesk.Cyber.Agent.csproj
