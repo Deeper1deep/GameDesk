@@ -393,6 +393,80 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void RestartDeviceButton_Click(object sender, RoutedEventArgs e) =>
+        await QueueSelectedDeviceCommandAsync("Restart");
+
+    private async void ShutdownDeviceButton_Click(object sender, RoutedEventArgs e) =>
+        await QueueSelectedDeviceCommandAsync("Shutdown");
+
+    private async void CancelShutdownButton_Click(object sender, RoutedEventArgs e) =>
+        await QueueSelectedDeviceCommandAsync("CancelShutdown");
+
+    private async Task QueueSelectedDeviceCommandAsync(string commandType)
+    {
+        if (_busy || _api is null) return;
+        if (DevicesGrid.SelectedItem is not DeviceRow device)
+        {
+            DashboardMessageText.Text = "Select a PC first.";
+            return;
+        }
+
+        if (device.Status != "Online")
+        {
+            DashboardMessageText.Text = device.Status == "Busy"
+                ? "End the active session before restarting or shutting down this PC."
+                : "The selected PC is not online.";
+            return;
+        }
+
+        var prompt = commandType switch
+        {
+            "Restart" => $"Restart {device.DisplayName}? Any unsaved work on that PC may be lost.",
+            "Shutdown" => $"Shut down {device.DisplayName}? Any unsaved work on that PC may be lost.",
+            _ => $"Cancel a pending shutdown on {device.DisplayName}?"
+        };
+
+        if (commandType != "CancelShutdown" &&
+            MessageBox.Show(prompt, "Confirm PC command", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+
+        SetBusy(true);
+        try
+        {
+            var queued = await _api.QueueDeviceCommandAsync(device.Id, commandType);
+            DashboardMessageText.Text = $"{commandType} queued for {device.DisplayName}.";
+
+            // Wait briefly for the Agent's poll/ack cycle. A disconnected Agent leaves
+            // the command Pending and the server expires it automatically.
+            for (var attempt = 0; attempt < 8; attempt++)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(1));
+                var recent = await _api.GetRecentDeviceCommandsAsync(device.Id);
+                var current = recent.FirstOrDefault(x => x.CommandId == queued.CommandId);
+                if (current is null)
+                    break;
+
+                if (current.Status is "Completed" or "Failed" or "Expired")
+                {
+                    DashboardMessageText.Text = $"{commandType}: {current.Status} — {current.ResultMessage ?? current.ResultCode}";
+                    break;
+                }
+
+                DashboardMessageText.Text = $"{commandType}: {current.Status.ToLowerInvariant()}…";
+            }
+
+            await RefreshDevicesAsync();
+        }
+        catch (Exception exception)
+        {
+            DashboardMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     private async void PairingButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
