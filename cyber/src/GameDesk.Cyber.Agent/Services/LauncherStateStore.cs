@@ -8,22 +8,28 @@ public sealed record LauncherStateSnapshot(
     bool CanLaunchGames,
     string StatusMessage,
     long? RemainingMilliseconds,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    IReadOnlyList<AgentGameOption> AvailableGames);
 
 public sealed class LauncherStateStore
 {
     private static readonly TimeSpan MaximumStateAge = TimeSpan.FromSeconds(12);
     private readonly object gate = new();
     private AgentSessionState? session;
+    private IReadOnlyList<AgentGameOption> availableGames = [];
     private long lastSuccessfulSyncTimestamp;
     private DateTimeOffset lastUpdatedAtUtc;
     private bool hasSuccessfulSync;
 
-    public void Update(AgentSessionState? latestSession, DateTimeOffset updatedAtUtc)
+    public void Update(
+        AgentSessionState? latestSession,
+        IReadOnlyList<AgentGameOption> latestGames,
+        DateTimeOffset updatedAtUtc)
     {
         lock (gate)
         {
             session = latestSession;
+            availableGames = latestGames;
             lastUpdatedAtUtc = updatedAtUtc;
             lastSuccessfulSyncTimestamp = Stopwatch.GetTimestamp();
             hasSuccessfulSync = true;
@@ -43,7 +49,8 @@ public sealed class LauncherStateStore
                     CanLaunchGames: false,
                     StatusMessage: "Server connection lost. Please wait for staff.",
                     RemainingMilliseconds: null,
-                    UpdatedAtUtc: lastUpdatedAtUtc);
+                    UpdatedAtUtc: lastUpdatedAtUtc,
+                    AvailableGames: []);
             }
 
             if (session is null)
@@ -67,7 +74,8 @@ public sealed class LauncherStateStore
                     RemainingMilliseconds: session.PlannedDurationMilliseconds is { } pausedPlan
                         ? Math.Max(0, pausedPlan - session.ActiveMilliseconds)
                         : null,
-                    UpdatedAtUtc: lastUpdatedAtUtc);
+                    UpdatedAtUtc: lastUpdatedAtUtc,
+                    AvailableGames: []);
             }
 
             var runningMilliseconds = Stopwatch.GetElapsedTime(lastSuccessfulSyncTimestamp).TotalMilliseconds;
@@ -84,7 +92,8 @@ public sealed class LauncherStateStore
                     CanLaunchGames: false,
                     StatusMessage: "Session time has ended.",
                     RemainingMilliseconds: 0,
-                    UpdatedAtUtc: lastUpdatedAtUtc);
+                    UpdatedAtUtc: lastUpdatedAtUtc,
+                    AvailableGames: []);
             }
 
             return new LauncherStateSnapshot(
@@ -93,7 +102,8 @@ public sealed class LauncherStateStore
                 CanLaunchGames: true,
                 StatusMessage: "Your session is active.",
                 RemainingMilliseconds: remaining,
-                UpdatedAtUtc: lastUpdatedAtUtc);
+                UpdatedAtUtc: lastUpdatedAtUtc,
+                AvailableGames: availableGames);
         }
     }
 }
