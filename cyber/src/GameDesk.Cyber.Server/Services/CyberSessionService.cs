@@ -103,6 +103,18 @@ public sealed class CyberSessionService(
         return session is null ? null : ToView(session);
     }
 
+    public async Task<CyberSessionView?> GetOpenSessionForDeviceAsync(
+        Guid deviceId,
+        CancellationToken cancellationToken)
+    {
+        var session = await database.Sessions.AsNoTracking().Include(x => x.Device)
+            .SingleOrDefaultAsync(
+                x => x.DeviceId == deviceId &&
+                     (x.Status == CyberSessionStatus.Running || x.Status == CyberSessionStatus.Paused),
+                cancellationToken);
+        return session is null ? null : ToView(session);
+    }
+
     public async Task<int> ExpireDueSessionsAsync(CancellationToken cancellationToken)
     {
         await using var transaction = await database.Database.BeginTransactionAsync(
