@@ -67,7 +67,7 @@ import com.deeper.gamedesk.ui.common.StatusPill
 import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.common.label
 import com.deeper.gamedesk.ui.common.AppScreenHeader
-import com.deeper.gamedesk.ui.receipt.ReceiptActionsCard
+import com.deeper.gamedesk.ui.receipt.ReceiptActionsSheet
 import com.deeper.gamedesk.ui.receipt.rememberReceiptCsvHeaders
 import com.deeper.gamedesk.ui.receipt.rememberReceiptLabels
 import com.deeper.gamedesk.ui.theme.GameDeskTokens
@@ -330,20 +330,6 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                     }
                 }
 
-                receipt?.let { model ->
-                    item {
-                        ReceiptActionsCard(
-                            model = model,
-                            labels = receiptLabels,
-                            paymentMethodLabel = model.paymentMethod?.label(),
-                            symbol = symbol,
-                            csvHeaders = receiptCsvHeaders,
-                            logoUri = state.logoUri,
-                            onDismiss = { viewModel.dismissReceipt() },
-                        )
-                    }
-                }
-
                 if (state.closings.isNotEmpty()) {
                     item { SectionTitle(stringResource(R.string.section_closings_history)) }
                     items(state.closings, key = { it.id }) { closing ->
@@ -381,6 +367,17 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
         )
     }
 
+    receipt?.let { model ->
+        ReceiptActionsSheet(
+            model = model,
+            labels = receiptLabels,
+            paymentMethodLabel = model.paymentMethod?.label(),
+            symbol = symbol,
+            csvHeaders = receiptCsvHeaders,
+            logoUri = state.logoUri,
+            onDismiss = { viewModel.dismissReceipt() },
+        )
+    }
     payingDebt?.let { debt ->
         DebtPaymentDialog(
             debt = debt,

@@ -45,7 +45,7 @@ import com.deeper.gamedesk.ui.common.LoadingState
 import com.deeper.gamedesk.ui.common.SectionHeader
 import com.deeper.gamedesk.ui.common.appViewModel
 import com.deeper.gamedesk.ui.common.label
-import com.deeper.gamedesk.ui.receipt.ReceiptActionsCard
+import com.deeper.gamedesk.ui.receipt.ReceiptActionsSheet
 import com.deeper.gamedesk.ui.receipt.rememberReceiptCsvHeaders
 import com.deeper.gamedesk.ui.receipt.rememberReceiptLabels
 import com.deeper.gamedesk.ui.session.ExtendSessionDialog
@@ -196,19 +196,6 @@ fun HomeScreen(
                     onOpen = { openingDay = true },
                 )
             }
-            receipt?.let { model ->
-                item(key = "receipt") {
-                    ReceiptActionsCard(
-                        model = model,
-                        labels = receiptLabels,
-                        paymentMethodLabel = model.paymentMethod?.label(),
-                        symbol = symbol,
-                        csvHeaders = receiptCsvHeaders,
-                        logoUri = state.logoUri,
-                        onDismiss = { viewModel.dismissReceipt() },
-                    )
-                }
-            }
             if (state.cards.isEmpty()) {
                 item(key = "empty") {
                     if (!settled) {
@@ -284,6 +271,17 @@ fun HomeScreen(
         SnackbarHost(hostState = snackbar, modifier = Modifier.align(Alignment.BottomCenter))
     }
 
+    receipt?.let { model ->
+        ReceiptActionsSheet(
+            model = model,
+            labels = receiptLabels,
+            paymentMethodLabel = model.paymentMethod?.label(),
+            symbol = symbol,
+            csvHeaders = receiptCsvHeaders,
+            logoUri = state.logoUri,
+            onDismiss = { viewModel.dismissReceipt() },
+        )
+    }
     if (openingDay) {
         DayOpeningDialog(
             symbol = symbol,

@@ -7,8 +7,9 @@ import android.graphics.Paint
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -27,7 +28,7 @@ import com.deeper.gamedesk.receipt.ReceiptLabels
 import com.deeper.gamedesk.receipt.ReceiptLine
 import com.deeper.gamedesk.receipt.ReceiptModel
 import com.deeper.gamedesk.receipt.invoiceContent
-import com.deeper.gamedesk.ui.receipt.ReceiptActionsCard
+import com.deeper.gamedesk.ui.receipt.ReceiptActionsSheet
 import com.deeper.gamedesk.ui.theme.GameDeskTheme
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -129,91 +130,64 @@ class InvoiceScreenshotTest {
         points = 40,
     )
 
-    /** A stand-in shop logo served through the (shadowed) content resolver, like a picked image. */
-    private fun logoFile(): String {
-        val bmp = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        c.drawColor(AColor.parseColor("#FFEDE7FF"))
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.color = AColor.parseColor("#FF5B3DF5")
-        c.drawCircle(80f, 80f, 58f, p)
-        p.color = AColor.WHITE
-        c.drawRect(60f, 66f, 100f, 94f, p)
-        val bytes = java.io.ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
-        val uri = android.net.Uri.parse("content://invoice.test/logo.png")
-        org.robolectric.Shadows.shadowOf(compose.activity.contentResolver)
-            .registerInputStreamSupplier(uri) { java.io.ByteArrayInputStream(bytes) }
-        return uri.toString()
-    }
+    // ---- the end-of-session sheet ----------------------------------------------------------
 
-    // ---- on-screen preview -----------------------------------------------------------------
+    @Test fun sheetDark() = sheet(dark = true, name = "invoice-sheet-dark")
+    @Test fun sheetLight() = sheet(dark = false, name = "invoice-sheet-light")
 
-    @Test fun previewSessionDark() = preview(session, dark = true, logo = true, name = "invoice-preview-session-dark")
-    @Test fun previewSessionLight() = preview(session, dark = false, logo = true, name = "invoice-preview-session-light")
-    @Test fun previewLongSaleLight() = preview(longSale, dark = false, logo = false, name = "invoice-preview-long-sale-light")
-    @Test fun previewLongSaleDark() = preview(longSale, dark = true, logo = false, name = "invoice-preview-long-sale-dark")
-    @Test fun previewManyItemsLight() = preview(manyItems, dark = false, logo = true, name = "invoice-preview-many-light")
-
-    private fun preview(model: ReceiptModel, dark: Boolean, logo: Boolean, name: String) {
-        val logoUri = if (logo) logoFile() else null
-        if (logoUri != null) {
-            // Separates "the decoder cannot read the logo" from "the capture was too early".
-            val decoded = kotlinx.coroutines.runBlocking {
-                com.deeper.gamedesk.ui.common.ShopLogoDecoder.decode(compose.activity.contentResolver, logoUri, 256)
-            }
-            File(File("build/screenshots").apply { mkdirs() }, "$name.txt")
-                .writeText("logo decode: ${decoded?.let { "${it.width}x${it.height}" } ?: "null"}")
-        }
+    /**
+     * The sheet shown when a session ends, over a stand-in screen (the real Home needs the whole
+     * database harness): the screen must stay visible, dimmed, behind a short sheet of buttons.
+     */
+    private fun sheet(dark: Boolean, name: String) {
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 GameDeskTheme(darkTheme = dark) {
                     Column(
                         Modifier
-                            .width(411.dp)
+                            .fillMaxSize()
                             .background(MaterialTheme.colorScheme.background)
                             .padding(16.dp),
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(16.dp),
                     ) {
-                        ReceiptActionsCard(
-                            model = model,
-                            labels = labels,
-                            paymentMethodLabel = if (model.paymentMethod != null) "نقدي" else null,
-                            symbol = "ج.م",
-                            csvHeaders = csv,
-                            onDismiss = {},
-                            logoUri = logoUri,
+                        com.deeper.gamedesk.ui.common.FinancialHeroCard(
+                            title = "ملخص اليوم",
+                            primaryLabel = "الإيراد",
+                            primaryValue = "1,250 ج.م",
+                            secondaryLabel = "المحصّل",
+                            secondaryValue = "980 ج.م",
+                            footnote = null,
                         )
+                        com.deeper.gamedesk.ui.common.GDButton(text = "بدء جلسة", onClick = {}, modifier = Modifier.fillMaxWidth())
                     }
+                    ReceiptActionsSheet(
+                        model = session,
+                        labels = labels,
+                        paymentMethodLabel = "نقدي",
+                        symbol = "ج.م",
+                        csvHeaders = csv,
+                        onDismiss = {},
+                    )
                 }
             }
         }
-        // The logo decodes on a background dispatcher: give it time to land before capturing.
-        repeat(15) {
+        repeat(8) {
             compose.waitForIdle()
             Thread.sleep(150)
             org.robolectric.shadows.ShadowLooper.idleMainLooper()
-            compose.mainClock.advanceTimeBy(100)
         }
         val view = compose.activity.window.decorView
-        val full = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-        view.draw(Canvas(full))
-        save(name, cropBottom(full))
-    }
-
-    /** Trims the empty background below the content so a short card is not a tall blank image. */
-    private fun cropBottom(src: Bitmap): Bitmap {
-        val bg = src.getPixel(2, src.height - 2)
-        var last = src.height - 1
-        while (last > 0) {
-            var differs = false
-            var x = 0
-            while (x < src.width) {
-                if (src.getPixel(x, last) != bg) { differs = true; break }
-                x += 3
-            }
-            if (differs) break
-            last--
-        }
-        return Bitmap.createBitmap(src, 0, 0, src.width, (last + 24).coerceAtMost(src.height))
+        val bitmap = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        view.draw(canvas)
+        val wmg = Class.forName("android.view.WindowManagerGlobal")
+        val instance = wmg.getMethod("getInstance").invoke(null)
+        val field = wmg.getDeclaredField("mViews").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val roots = (field.get(instance) as List<android.view.View>).filter { it !== view && it.width > 0 && it.height > 0 }
+        assertTrue("the sheet did not open", roots.isNotEmpty())
+        roots.last().draw(canvas)
+        save(name, bitmap)
     }
 
     // ---- PDF pages -------------------------------------------------------------------------
