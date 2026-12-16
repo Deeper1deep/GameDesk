@@ -72,7 +72,7 @@ public sealed class LauncherPipeServer(
             PipeDirection.InOut,
             maxNumberOfServerInstances: 1,
             PipeTransmissionMode.Byte,
-            PipeOptions.Asynchronous,
+            PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance,
             inBufferSize: 4096,
             outBufferSize: 4096,
             pipeSecurity: security);
