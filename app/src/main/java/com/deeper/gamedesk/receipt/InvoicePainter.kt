@@ -142,8 +142,10 @@ class InvoicePainter(
 
     private fun header() {
         val titlePaint = paint(fonts.semibold, 11f, InvoicePalette.PURPLE_DEEP)
-        val titleLayout = text(content.title, titlePaint, 200f, center = true)
-        val pillW = titleLayout.getLineWidth(0).coerceAtMost(200f) + 28f
+        val measured = text(content.title, titlePaint, 200f)
+        val textW = kotlin.math.ceil(measured.getLineWidth(0).coerceAtMost(200f)) + 2f
+        val titleLayout = text(content.title, titlePaint, textW)
+        val pillW = textW + 28f
         val pillH = titleLayout.height + 12f
         val logoSize = if (logo != null) LOGO else 0f
         val logoGap = if (logo != null) 12f else 0f
@@ -217,35 +219,31 @@ class InvoicePainter(
         y = top + cardH + 20f
     }
 
-    private val qtyW = 64f
-    private val amountW = 112f
-    private val itemW get() = CONTENT_W - qtyW - amountW - 2 * CELL_PAD
-
     private fun tableHeader() {
         val p = paint(fonts.semibold, 10f, InvoicePalette.PURPLE_DEEP)
         val h = 28f
         val top = y
         val bar = RectF(LEFT, top, RIGHT, top + h)
         draw { c -> c.drawRoundRect(bar, 8f, 8f, fill(InvoicePalette.PURPLE_TINT)) }
-        val item = text(content.itemHeader, p, itemW)
-        val qty = text(content.quantityHeader, p, qtyW, center = true)
-        val amt = text(content.amountHeader, p, amountW, opposite = true)
+        val item = text(content.itemHeader, p, ITEM_W)
+        val qty = text(content.quantityHeader, p, QTY_W, center = true)
+        val amt = text(content.amountHeader, p, AMOUNT_W, opposite = true)
         val ty = top + (h - item.height) / 2
-        if (content.itemHeader.isNotBlank()) drawText(item, RIGHT - CELL_PAD - itemW, ty)
+        if (content.itemHeader.isNotBlank()) drawText(item, RIGHT - CELL_PAD - ITEM_W, ty)
         if (content.quantityHeader.isNotBlank()) drawText(qty, qtyX(), ty)
         if (content.amountHeader.isNotBlank()) drawText(amt, LEFT + CELL_PAD, ty)
         y = top + h
     }
 
-    private fun qtyX() = LEFT + CELL_PAD + amountW
-    private fun itemX() = RIGHT - CELL_PAD - itemW
+    private fun qtyX() = LEFT + CELL_PAD + AMOUNT_W
+    private fun itemX() = RIGHT - CELL_PAD - ITEM_W
 
     private fun itemRow(row: InvoiceRow) {
         val body = paint(fonts.regular, 11.5f, InvoicePalette.INK)
         val strong = paint(fonts.medium, 11.5f, InvoicePalette.INK)
-        val label = text(row.label, body, itemW)
-        val qty = text(row.quantity.toString(), body, qtyW, center = true)
-        val amount = text(row.amount, strong, amountW, opposite = true)
+        val label = text(row.label, body, ITEM_W)
+        val qty = text(row.quantity.toString(), body, QTY_W, center = true)
+        val amount = text(row.amount, strong, AMOUNT_W, opposite = true)
         val rowH = maxOf(label.height, qty.height, amount.height) + 2 * ROW_PAD
         ensure(rowH) {
             continuationHeader()
@@ -363,5 +361,11 @@ class InvoicePainter(
         private const val LOGO = 54f
         private const val CELL_PAD = 12f
         private const val ROW_PAD = 9f
+
+        // Table columns. Constants (not instance properties): layout() runs from init, before any
+        // property declared in the class body would be initialised.
+        private const val QTY_W = 64f
+        private const val AMOUNT_W = 112f
+        private const val ITEM_W = CONTENT_W - QTY_W - AMOUNT_W - 2 * CELL_PAD
     }
 }

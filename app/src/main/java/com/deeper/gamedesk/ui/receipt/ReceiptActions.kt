@@ -1,6 +1,7 @@
 package com.deeper.gamedesk.ui.receipt
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
@@ -25,8 +26,8 @@ import com.deeper.gamedesk.receipt.receiptCsv
 import com.deeper.gamedesk.receipt.invoiceContent
 import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.GDButtonStyle
-import com.deeper.gamedesk.ui.common.GDCard
 import com.deeper.gamedesk.ui.common.ShopLogoDecoder
+import com.deeper.gamedesk.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,7 +68,7 @@ fun rememberReceiptCsvHeaders(): ReceiptCsvHeaders = ReceiptCsvHeaders(
 )
 
 /**
- * A finished session's or a sale's receipt: a preview of the receipt text plus the three
+ * A finished session's or a sale's receipt: the invoice preview (a white sheet) plus the three
  * actions — print, share as PDF, export as CSV — and a dismiss button. The file work runs
  * off the main thread; only the share/print handoff runs on it. A failed action shows one
  * short error line in the card instead of failing silently.
@@ -91,7 +92,7 @@ fun ReceiptActionsCard(
     }
     val jobName = if (model.kind == ReceiptKind.SESSION) labels.sessionTitle else labels.saleTitle
 
-    GDCard(modifier = modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.md)) {
         InvoicePreview(content = content, logoUri = logoUri)
         GDButton(
             text = stringResource(R.string.receipt_print),
