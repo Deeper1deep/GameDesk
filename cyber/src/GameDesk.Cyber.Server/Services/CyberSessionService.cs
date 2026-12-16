@@ -96,6 +96,72 @@ public sealed class CyberSessionService(
         return sessions.OrderBy(x => x.StartedAtUtc).Select(ToView).ToList();
     }
 
+    public async Task<CyberSessionView?> GetSessionAsync(Guid sessionId, CancellationToken cancellationToken)
+    {
+        var session = await database.Sessions.AsNoTracking().Include(x => x.Device)
+            .SingleOrDefaultAsync(x => x.Id == sessionId, cancellationToken);
+        return session is null ? null : ToView(session);
+    }
+
+    public async Task<int> ExpireDueSessionsAsync(CancellationToken cancellationToken)
+    {
+        await using var transaction = await database.Database.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+
+        var candidates = await database.Sessions.Include(x => x.Device)
+            .Where(x => x.Status == CyberSessionStatus.Running && x.PlannedDurationMilliseconds != null)
+            .ToListAsync(cancellationToken);
+
+        var expiredCount = 0;
+        foreach (var session in candidates)
+        {
+            var plannedMilliseconds = session.PlannedDurationMilliseconds.GetValueOrDefault();
+            if (plannedMilliseconds <= 0)
+                continue;
+
+            var currentState = ToClockState(session);
+            var activeMilliseconds = SessionClock.ActiveMilliseconds(currentState, timeSource);
+            if (activeMilliseconds < plannedMilliseconds)
+                continue;
+
+            // Cap billable active time at the purchased duration. The worker may
+            // observe expiration one scan interval late, but that delay is never billed.
+            var completedState = new SessionClockState(
+                SessionStatus.Completed,
+                currentState.StartedAtWallMilliseconds,
+                plannedMilliseconds,
+                null,
+                timeSource.WallMilliseconds);
+
+            ApplyClockState(session, completedState);
+            var finalCharge = CalculateCharge(session, plannedMilliseconds).Minor;
+            session.FinalPlayChargeMinor = finalCharge;
+
+            // Preserve Offline and Maintenance if the PC is no longer available.
+            if (session.Device.Status == CyberDeviceStatus.Busy)
+                session.Device.Status = CyberDeviceStatus.Online;
+
+            database.SessionEvents.Add(new CyberSessionEvent
+            {
+                SessionId = session.Id,
+                EventType = "Expired",
+                IdempotencyKey = $"{session.Id:N}:expired",
+                ActorUserId = null,
+                OccurredAtUtc = timeProvider.GetUtcNow(),
+                AccumulatedActiveMilliseconds = plannedMilliseconds,
+                ChargeMinor = finalCharge
+            });
+
+            expiredCount++;
+        }
+
+        if (expiredCount > 0)
+            await database.SaveChangesAsync(cancellationToken);
+
+        await transaction.CommitAsync(cancellationToken);
+        return expiredCount;
+    }
+
     public async Task<CyberSessionView> StartAsync(
         Guid deviceId,
         string? customerName,
