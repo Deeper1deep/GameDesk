@@ -90,31 +90,134 @@ public sealed class AgentWorker(
             "GameDesk Cyber Agent enrolled as {DeviceCode}.",
             identity.DeviceCode);
 
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(settings.SafeHeartbeatSeconds));
+        await Task.WhenAll(
+            RunHeartbeatLoopAsync(identity, options, stoppingToken),
+            RunCommandLoopAsync(identity, options, stoppingToken));
+    }
+
+    private async Task RunHeartbeatLoopAsync(
+        AgentIdentity identity,
+        IOptionsMonitor<AgentOptions> currentOptions,
+        CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(
+            TimeSpan.FromSeconds(currentOptions.CurrentValue.SafeHeartbeatSeconds));
+
         do
         {
             try
             {
-                await api.SendHeartbeatAsync(identity, BuildHeartbeat(settings), stoppingToken);
+                await api.SendHeartbeatAsync(
+                    identity,
+                    BuildHeartbeat(currentOptions.CurrentValue),
+                    cancellationToken);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 break;
             }
-            catch (HttpRequestException exception)
+            catch (Exception exception)
             {
-                logger.LogWarning(exception, "GameDesk Cyber Server is unreachable; next heartbeat will retry.");
+                logger.LogWarning(exception, "GameDesk Cyber heartbeat failed; it will retry.");
             }
-            catch (TaskCanceledException)
+        }
+        while (await timer.WaitForNextTickAsync(cancellationToken));
+    }
+
+    private async Task RunCommandLoopAsync(
+        AgentIdentity identity,
+        IOptionsMonitor<AgentOptions> currentOptions,
+        CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
             {
-                logger.LogWarning("GameDesk Cyber heartbeat timed out; next heartbeat will retry.");
+                var command = await api.GetNextCommandAsync(identity, cancellationToken);
+                if (command is not null)
+                {
+                    if (string.Equals(command.CommandType, "RequestHealth", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await api.SendHeartbeatAsync(
+                            identity,
+                            BuildHeartbeat(currentOptions.CurrentValue),
+                            cancellationToken);
+                    }
+
+                    var completion = ExecuteCommand(command);
+                    await api.CompleteCommandAsync(
+                        identity, command.CommandId, completion, cancellationToken);
+
+                    logger.LogInformation(
+                        "Cyber command {CommandId} completed with {ResultCode}.",
+                        command.CommandId,
+                        completion.ResultCode);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
             }
             catch (Exception exception)
             {
-                logger.LogError(exception, "GameDesk Cyber Agent heartbeat failed.");
+                logger.LogWarning(exception, "GameDesk Cyber command polling or execution failed; it will retry.");
+            }
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
             }
         }
-        while (await timer.WaitForNextTickAsync(stoppingToken));
+    }
+
+    private static AgentCommandCompletion ExecuteCommand(AgentDeviceCommand command)
+    {
+        try
+        {
+            switch (command.CommandType)
+            {
+                case "RequestHealth":
+                    return new AgentCommandCompletion(true, "health-requested", "A fresh device heartbeat was sent.");
+
+                case "Restart":
+                    StartShutdownProcess("/r /t 15 /c \"Restart scheduled by GameDesk Cyber\"");
+                    return new AgentCommandCompletion(true, "restart-scheduled", "Windows accepted the restart request.");
+
+                case "Shutdown":
+                    StartShutdownProcess("/s /t 15 /c \"Shutdown scheduled by GameDesk Cyber\"");
+                    return new AgentCommandCompletion(true, "shutdown-scheduled", "Windows accepted the shutdown request.");
+
+                case "CancelShutdown":
+                    StartShutdownProcess("/a");
+                    return new AgentCommandCompletion(true, "shutdown-cancelled", "A pending Windows shutdown was cancelled.");
+
+                default:
+                    return new AgentCommandCompletion(false, "unsupported-command", "This Agent version does not support the requested command.");
+            }
+        }
+        catch (Exception exception)
+        {
+            return new AgentCommandCompletion(false, "command-failed", exception.GetType().Name);
+        }
+    }
+
+    private static void StartShutdownProcess(string arguments)
+    {
+        var shutdownPath = Path.Combine(Environment.SystemDirectory, "shutdown.exe");
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = shutdownPath,
+            Arguments = arguments,
+            UseShellExecute = false,
+            CreateNoWindow = true
+        });
+
+        if (process is null)
+            throw new InvalidOperationException("Windows did not start the shutdown utility.");
     }
 
     private async Task<AgentIdentity?> EnrollAsync(
