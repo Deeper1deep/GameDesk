@@ -282,6 +282,21 @@ jobs:
               throw "Logout did not revoke the manager access token."
             }
           }
+          catch {
+            if ($null -ne $server -and -not $server.HasExited) {
+              Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+              $server.WaitForExit(5000)
+            }
+            if (Test-Path $serverOut) {
+              Write-Host "===== GameDesk Cyber Server stdout ====="
+              Get-Content $serverOut -Tail 120
+            }
+            if (Test-Path $serverErr) {
+              Write-Host "===== GameDesk Cyber Server stderr ====="
+              Get-Content $serverErr -Tail 120
+            }
+            throw
+          }
           finally {
             Remove-Item Env:GameDesk__Cyber__BootstrapSecret -ErrorAction SilentlyContinue
             if ($null -ne $server -and -not $server.HasExited) {
