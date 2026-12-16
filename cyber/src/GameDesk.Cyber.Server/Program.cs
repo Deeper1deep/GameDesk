@@ -41,6 +41,7 @@ builder.Services.AddDbContext<CyberDbContext>(options => options.UseSqlite(conne
 builder.Services.AddScoped<CyberManagerAuthService>();
 builder.Services.AddScoped<CyberDevicePairingService>();
 builder.Services.AddScoped<CyberSessionService>();
+builder.Services.AddScoped<CyberDeviceCommandService>();
 builder.Services.AddSingleton<ITimeSource, ServerTimeSource>();
 builder.Services.AddHostedService<CyberDevicePresenceWorker>();
 builder.Services.AddHostedService<CyberSessionExpiryWorker>();
@@ -64,6 +65,16 @@ builder.Services.AddRateLimiter(options =>
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+    options.AddPolicy("AgentPolling", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 60,
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0,
                 AutoReplenishment = true
@@ -192,6 +203,33 @@ app.MapGet("/api/v1/devices", async (
     return Results.Ok(devices);
 }).RequireAuthorization();
 
+app.MapGet("/api/v1/devices/{deviceId:guid}/commands", async (
+    Guid deviceId,
+    CyberDeviceCommandService commands,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await commands.GetRecentAsync(deviceId, cancellationToken)))
+    .RequireAuthorization("ShopManagers");
+
+app.MapPost("/api/v1/devices/{deviceId:guid}/commands", async (
+    Guid deviceId,
+    QueueCyberCommandRequest request,
+    ClaimsPrincipal user,
+    CyberDeviceCommandService commands,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+
+    try
+    {
+        return Results.Ok(await commands.QueueAsync(deviceId, request, actorId, cancellationToken));
+    }
+    catch (CyberCommandException exception)
+    {
+        return MapCyberCommandError(exception);
+    }
+}).RequireAuthorization("ShopManagers");
+
 app.MapPost("/api/v1/devices/pairing-invitations", async (
     ClaimsPrincipal user,
     CyberDevicePairingService pairing,
@@ -230,6 +268,28 @@ app.MapPost("/api/v1/devices/heartbeat", async (
     return accepted ? Results.NoContent() : Results.Unauthorized();
 }).RequireRateLimiting("SensitiveApi");
 
+app.MapGet("/api/v1/agent/commands/next", async (
+    HttpContext context,
+    CyberDeviceCommandService commands,
+    CancellationToken cancellationToken) =>
+{
+    var result = await commands.ClaimNextAsync(ReadBearerCredential(context), cancellationToken);
+    if (!result.Authorized)
+        return Results.Unauthorized();
+    return result.Command is null ? Results.NoContent() : Results.Ok(result.Command);
+}).RequireRateLimiting("AgentPolling");
+
+app.MapPost("/api/v1/agent/commands/{commandId:guid}/complete", async (
+    Guid commandId,
+    CompleteCyberCommandRequest request,
+    HttpContext context,
+    CyberDeviceCommandService commands,
+    CancellationToken cancellationToken) =>
+{
+    var accepted = await commands.CompleteAsync(
+        ReadBearerCredential(context), commandId, request, cancellationToken);
+    return accepted ? Results.NoContent() : Results.Unauthorized();
+}).RequireRateLimiting("SensitiveApi");
 
 app.MapGet("/api/v1/settings/pricing", async (
     CyberSessionService sessions,
@@ -364,6 +424,23 @@ app.Run();
 
 static bool TryGetActorId(ClaimsPrincipal user, out Guid id) =>
     Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out id);
+
+static string? ReadBearerCredential(HttpContext context)
+{
+    var authorization = context.Request.Headers["Authorization"].ToString();
+    return authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+        ? authorization["Bearer ".Length..].Trim()
+        : null;
+}
+
+static IResult MapCyberCommandError(CyberCommandException exception) =>
+    exception.Error switch
+    {
+        CyberCommandError.NotFound => Results.NotFound(new { error = exception.Message }),
+        CyberCommandError.DeviceUnavailable or CyberCommandError.DeviceBusy or CyberCommandError.InvalidState =>
+            Results.Conflict(new { error = exception.Message }),
+        _ => Results.BadRequest(new { error = exception.Message })
+    };
 
 static IResult MapSessionError(SessionServiceException exception) =>
     exception.Error switch
