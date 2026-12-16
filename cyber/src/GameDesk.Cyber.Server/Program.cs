@@ -1,4 +1,12 @@
+using System.Net;
+using System.Security.Claims;
+using System.Threading.RateLimiting;
+using GameDesk.Cyber.Server.Contracts;
+using GameDesk.Cyber.Server.Devices;
 using GameDesk.Cyber.Server.Persistence;
+using GameDesk.Cyber.Server.Security;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -8,9 +16,7 @@ var dataRoot = OperatingSystem.IsWindows()
     : Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
 if (string.IsNullOrWhiteSpace(dataRoot))
-{
     dataRoot = AppContext.BaseDirectory;
-}
 
 var cyberDataDirectory = Path.Combine(dataRoot, "GameDesk", "Cyber");
 Directory.CreateDirectory(cyberDataDirectory);
@@ -22,7 +28,34 @@ var connectionString = !string.IsNullOrWhiteSpace(configuredConnectionString)
     : $"Data Source={defaultDatabasePath};Foreign Keys=True;Pooling=True";
 
 builder.Services.AddProblemDetails();
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddDbContext<CyberDbContext>(options => options.UseSqlite(connectionString));
+builder.Services.AddScoped<CyberManagerAuthService>();
+builder.Services.AddScoped<CyberDevicePairingService>();
+
+builder.Services
+    .AddAuthentication("CyberBearer")
+    .AddScheme<AuthenticationSchemeOptions, CyberBearerHandler>("CyberBearer", _ => { });
+
+builder.Services.AddAuthorization(options =>
+{
+    options.AddPolicy("ShopManagers", policy => policy.RequireRole("Owner", "Manager"));
+});
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("SensitiveApi", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+});
 
 var app = builder.Build();
 
@@ -33,6 +66,22 @@ await using (var startupScope = app.Services.CreateAsyncScope())
 }
 
 app.UseExceptionHandler();
+app.Use(async (context, next) =>
+{
+    // Credentials and device tokens must never cross a LAN in clear text.
+    // HTTP remains available on loopback only until TLS provisioning is complete.
+    if (!IsLoopback(context.Connection.RemoteIpAddress) && !context.Request.IsHttps)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await context.Response.WriteAsJsonAsync(new { error = "https-required" });
+        return;
+    }
+
+    await next();
+});
+app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
 
 app.MapGet("/health/live", () => Results.Ok(new
 {
@@ -48,7 +97,139 @@ app.MapGet("/health/ready", async (CyberDbContext database, CancellationToken ca
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 });
 
+// First-run owner setup is loopback-only and uses a one-time secret supplied
+// via GameDesk__Cyber__BootstrapSecret. That secret is never committed.
+app.MapPost("/api/v1/auth/bootstrap", async (
+    BootstrapRequest request,
+    HttpContext context,
+    CyberManagerAuthService auth,
+    CancellationToken cancellationToken) =>
+{
+    if (!IsLoopback(context.Connection.RemoteIpAddress))
+        return Results.Forbid();
+
+    var result = await auth.BootstrapAsync(
+        request.BootstrapSecret,
+        request.UserName,
+        request.DisplayName,
+        request.Password,
+        cancellationToken);
+
+    return result switch
+    {
+        BootstrapResult.Created => Results.Created("/api/v1/auth/me", new { status = "owner-created" }),
+        BootstrapResult.SecretNotConfigured => Results.Problem(
+            title: "Initial setup is not configured.",
+            statusCode: StatusCodes.Status503ServiceUnavailable),
+        BootstrapResult.AlreadyBootstrapped => Results.Conflict(new { error = "already-bootstrapped" }),
+        BootstrapResult.InvalidRequest => Results.BadRequest(new { error = "invalid-setup-input" }),
+        _ => Results.Unauthorized()
+    };
+}).RequireRateLimiting("SensitiveApi");
+
+app.MapPost("/api/v1/auth/login", async (
+    LoginRequest request,
+    CyberManagerAuthService auth,
+    CancellationToken cancellationToken) =>
+{
+    var result = await auth.LoginAsync(request.UserName, request.Password, cancellationToken);
+    return result is null ? Results.Unauthorized() : Results.Ok(result);
+}).RequireRateLimiting("SensitiveApi");
+
+app.MapGet("/api/v1/auth/me", (ClaimsPrincipal user) => Results.Ok(new
+{
+    userId = user.FindFirstValue(ClaimTypes.NameIdentifier),
+    displayName = user.Identity?.Name,
+    role = user.FindFirstValue(ClaimTypes.Role)
+})).RequireAuthorization();
+
+app.MapPost("/api/v1/auth/logout", async (
+    ClaimsPrincipal user,
+    CyberManagerAuthService auth,
+    CancellationToken cancellationToken) =>
+{
+    if (!Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var userId) ||
+        !Guid.TryParse(user.FindFirstValue("cyber_token_id"), out var tokenId))
+        return Results.Unauthorized();
+
+    await auth.RevokeTokenAsync(userId, tokenId, cancellationToken);
+    return Results.NoContent();
+}).RequireAuthorization();
+
+app.MapGet("/api/v1/devices", async (
+    CyberDbContext database,
+    CancellationToken cancellationToken) =>
+{
+    var devices = await database.Devices
+        .AsNoTracking()
+        .OrderBy(x => x.DisplayName)
+        .Select(x => new DeviceSummaryResponse(
+            x.Id,
+            x.DeviceCode,
+            x.DisplayName,
+            x.MachineName,
+            x.OperatingSystem,
+            x.AgentVersion,
+            x.LauncherVersion,
+            x.Status.ToString(),
+            x.LastSeenAtUtc,
+            x.CpuUsagePercent,
+            x.MemoryUsedBytes,
+            x.MemoryTotalBytes,
+            x.FreeDiskBytes))
+        .ToListAsync(cancellationToken);
+
+    return Results.Ok(devices);
+}).RequireAuthorization();
+
+app.MapPost("/api/v1/devices/pairing-invitations", async (
+    ClaimsPrincipal user,
+    CyberDevicePairingService pairing,
+    CancellationToken cancellationToken) =>
+{
+    if (!Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out var userId))
+        return Results.Unauthorized();
+
+    var code = await pairing.CreatePairingInvitationAsync(userId, cancellationToken);
+    return Results.Ok(new PairingInvitationResponse(code, DateTimeOffset.UtcNow.AddMinutes(5)));
+}).RequireAuthorization("ShopManagers");
+
+app.MapPost("/api/v1/devices/enroll", async (
+    DeviceEnrollmentRequest request,
+    CyberDevicePairingService pairing,
+    CancellationToken cancellationToken) =>
+{
+    var enrolled = await pairing.EnrollAsync(request, cancellationToken);
+    return enrolled is null
+        ? Results.Unauthorized()
+        : Results.Json(enrolled, statusCode: StatusCodes.Status201Created);
+}).RequireRateLimiting("SensitiveApi");
+
+app.MapPost("/api/v1/devices/heartbeat", async (
+    DeviceHeartbeatRequest request,
+    HttpContext context,
+    CyberDevicePairingService pairing,
+    CancellationToken cancellationToken) =>
+{
+    var authorization = context.Request.Headers["Authorization"].ToString();
+    var credential = authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
+        ? authorization["Bearer ".Length..].Trim()
+        : string.Empty;
+
+    var accepted = await pairing.RecordHeartbeatAsync(credential, request, cancellationToken);
+    return accepted ? Results.NoContent() : Results.Unauthorized();
+}).RequireRateLimiting("SensitiveApi");
+
 app.Run();
+
+static bool IsLoopback(IPAddress? address)
+{
+    if (address is null)
+        return false;
+
+    var normalized = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+    return IPAddress.IsLoopback(normalized);
+}
 
 public partial class Program
 {

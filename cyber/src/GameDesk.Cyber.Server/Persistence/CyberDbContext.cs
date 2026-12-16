@@ -8,6 +8,9 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
     public DbSet<CyberDevice> Devices => Set<CyberDevice>();
     public DbSet<CyberSession> Sessions => Set<CyberSession>();
     public DbSet<CyberCommandReceipt> CommandReceipts => Set<CyberCommandReceipt>();
+    public DbSet<CyberUser> Users => Set<CyberUser>();
+    public DbSet<CyberManagerToken> ManagerTokens => Set<CyberManagerToken>();
+    public DbSet<CyberPairingInvitation> PairingInvitations => Set<CyberPairingInvitation>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -21,10 +24,12 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.Property(x => x.OperatingSystem).HasMaxLength(120).IsRequired();
             entity.Property(x => x.AgentVersion).HasMaxLength(40).IsRequired();
             entity.Property(x => x.LauncherVersion).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.CredentialHash).HasMaxLength(64);
             entity.Property(x => x.PublicKeySpki).HasMaxLength(2048);
             entity.Property(x => x.CertificateThumbprint).HasMaxLength(128);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(32);
             entity.HasIndex(x => x.DeviceCode).IsUnique();
+            entity.HasIndex(x => x.CredentialHash).IsUnique();
             entity.HasIndex(x => x.MachineName);
             entity.HasIndex(x => x.Status);
             entity.HasIndex(x => x.LastSeenAtUtc);
@@ -42,10 +47,8 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(24);
             entity.Property(x => x.RoundingMode).HasMaxLength(16).IsRequired();
             entity.Property(x => x.IdempotencyKey).HasMaxLength(128);
-            entity.HasOne(x => x.Device)
-                .WithMany(x => x.Sessions)
-                .HasForeignKey(x => x.DeviceId)
-                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne(x => x.Device).WithMany(x => x.Sessions)
+                .HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => new { x.DeviceId, x.Status });
             entity.HasIndex(x => new { x.DeviceId, x.IdempotencyKey }).IsUnique();
         });
@@ -58,11 +61,44 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.Property(x => x.PayloadSha256).HasMaxLength(64).IsRequired();
             entity.Property(x => x.Status).HasMaxLength(24).IsRequired();
             entity.Property(x => x.ResultCode).HasMaxLength(64);
-            entity.HasOne(x => x.Device)
-                .WithMany()
-                .HasForeignKey(x => x.DeviceId)
+            entity.HasOne(x => x.Device).WithMany().HasForeignKey(x => x.DeviceId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => new { x.DeviceId, x.ReceivedAtUtc });
+        });
+
+        modelBuilder.Entity<CyberUser>(entity =>
+        {
+            entity.ToTable("CyberUsers");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.UserName).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.NormalizedUserName).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.DisplayName).HasMaxLength(120).IsRequired();
+            entity.Property(x => x.PasswordVerifier).HasMaxLength(512).IsRequired();
+            entity.Property(x => x.Role).HasConversion<string>().HasMaxLength(24);
+            entity.HasIndex(x => x.NormalizedUserName).IsUnique();
+            entity.HasIndex(x => x.IsEnabled);
+        });
+
+        modelBuilder.Entity<CyberManagerToken>(entity =>
+        {
+            entity.ToTable("CyberManagerTokens");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => x.TokenHash).IsUnique();
+            entity.HasIndex(x => new { x.UserId, x.ExpiresAtUtc });
+            entity.HasOne(x => x.User).WithMany(x => x.Tokens).HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CyberPairingInvitation>(entity =>
+        {
+            entity.ToTable("CyberPairingInvitations");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.CodeHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(x => x.CodeHash).IsUnique();
+            entity.HasIndex(x => new { x.ExpiresAtUtc, x.RedeemedAtUtc });
+            entity.HasOne(x => x.CreatedByUser).WithMany().HasForeignKey(x => x.CreatedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
     }
 }
