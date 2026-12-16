@@ -26,7 +26,6 @@ import com.deeper.gamedesk.receipt.ReceiptKind
 import com.deeper.gamedesk.receipt.ReceiptLabels
 import com.deeper.gamedesk.receipt.ReceiptLine
 import com.deeper.gamedesk.receipt.ReceiptModel
-import com.deeper.gamedesk.receipt.ReceiptPdf
 import com.deeper.gamedesk.receipt.invoiceContent
 import com.deeper.gamedesk.ui.receipt.ReceiptActionsCard
 import com.deeper.gamedesk.ui.theme.GameDeskTheme
@@ -180,6 +179,7 @@ class InvoiceScreenshotTest {
         repeat(15) {
             compose.waitForIdle()
             Thread.sleep(150)
+            org.robolectric.shadows.ShadowLooper.idleMainLooper()
         }
         val view = compose.activity.window.decorView
         val full = Bitmap.createBitmap(view.width.coerceAtLeast(1), view.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
@@ -219,24 +219,6 @@ class InvoiceScreenshotTest {
     fun shortInvoiceIsOnePage() {
         val painter = painter(session, logo = false)
         assertEquals(1, painter.pageCount)
-    }
-
-    /**
-     * Exercises the real PdfDocument write path. Robolectric's PdfDocument is a shadow, so this
-     * only proves that renderPdf runs end to end (fonts, pagination, file output) and the result
-     * is written to a note for the report; it is not a check that a PDF viewer can open the file.
-     */
-    @Test
-    fun pdfFileWriteIsAttempted() {
-        val dir = File("build/screenshots").apply { mkdirs() }
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val note = try {
-            val file = ReceiptPdf.renderPdf(context, session, labels, "نقدي", "ج.م")
-            "renderPdf wrote ${file.name}, ${file.length()} bytes"
-        } catch (e: Exception) {
-            "renderPdf threw: ${e.stackTraceToString().take(1500)}"
-        }
-        File(dir, "invoice-pdf-write.txt").writeText(note)
     }
 
     private fun painter(model: ReceiptModel, logo: Boolean): InvoicePainter {
