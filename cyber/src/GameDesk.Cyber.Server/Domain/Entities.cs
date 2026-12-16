@@ -146,3 +146,30 @@ public sealed class CyberDeviceCommand
     public string? ResultCode { get; set; }
     public string? ResultMessage { get; set; }
 }
+
+public sealed class CyberGame
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = string.Empty;
+    public string Description { get; set; } = string.Empty;
+    public string Category { get; set; } = "Other";
+    public int SortOrder { get; set; }
+    public bool IsEnabled { get; set; } = true;
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public ICollection<CyberGameInstallation> Installations { get; } = new List<CyberGameInstallation>();
+}
+
+public sealed class CyberGameInstallation
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid GameId { get; set; }
+    public CyberGame Game { get; set; } = null!;
+    public Guid DeviceId { get; set; }
+    public CyberDevice Device { get; set; } = null!;
+    public string ExecutablePath { get; set; } = string.Empty;
+    public string WorkingDirectory { get; set; } = string.Empty;
+    public string Arguments { get; set; } = string.Empty;
+    public bool IsEnabled { get; set; } = true;
+    public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
