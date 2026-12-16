@@ -129,6 +129,7 @@ class InvoiceScreenshotTest {
         points = 40,
     )
 
+    /** A stand-in shop logo served through the (shadowed) content resolver, like a picked image. */
     private fun logoFile(): String {
         val bmp = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
@@ -138,9 +139,11 @@ class InvoiceScreenshotTest {
         c.drawCircle(80f, 80f, 58f, p)
         p.color = AColor.WHITE
         c.drawRect(60f, 66f, 100f, 94f, p)
-        val f = File.createTempFile("logo", ".png")
-        f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        return "file://" + f.absolutePath
+        val bytes = java.io.ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        val uri = android.net.Uri.parse("content://invoice.test/logo.png")
+        org.robolectric.Shadows.shadowOf(compose.activity.contentResolver)
+            .registerInputStreamSupplier(uri) { java.io.ByteArrayInputStream(bytes) }
+        return uri.toString()
     }
 
     // ---- on-screen preview -----------------------------------------------------------------
