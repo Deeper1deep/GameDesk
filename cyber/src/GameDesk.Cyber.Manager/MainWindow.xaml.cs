@@ -12,6 +12,7 @@ public partial class MainWindow : Window
     private readonly ManagerSessionStore _sessionStore = new();
     private readonly ObservableCollection<DeviceRow> _devices = [];
     private readonly ObservableCollection<SessionRow> _sessions = [];
+    private readonly ObservableCollection<GameRow> _games = [];
     private CyberApiClient? _api;
     private PersistedManagerSession? _session;
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(5) };
@@ -22,6 +23,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         DevicesGrid.ItemsSource = _devices;
         SessionsGrid.ItemsSource = _sessions;
+        GameCatalogGrid.ItemsSource = _games;
+        GameTargetDeviceBox.ItemsSource = _devices;
         _refreshTimer.Tick += RefreshTimer_Tick;
         Closed += (_, _) => _refreshTimer.Stop();
         Loaded += MainWindow_Loaded;
@@ -159,6 +162,7 @@ public partial class MainWindow : Window
         {
             await RefreshDevicesAsync();
             await RefreshSessionsAsync();
+            await RefreshGamesAsync();
             ServerStatusText.Text = $"Connected • {_session?.ServerUrl}";
         }
         catch (Exception exception)
@@ -196,15 +200,24 @@ public partial class MainWindow : Window
         await RefreshDevicesAsync();
         await RefreshSessionsAsync();
         await RefreshPricingAsync();
+        await RefreshGamesAsync();
     }
 
     private async Task RefreshDevicesAsync()
     {
         if (_api is null) return;
+        var selectedDeviceId = (GameTargetDeviceBox.SelectedItem as DeviceRow)?.Id;
         var devices = await _api.GetDevicesAsync();
         _devices.Clear();
         foreach (var device in devices)
             _devices.Add(new DeviceRow(device));
+
+        GameTargetDeviceBox.SelectedItem = selectedDeviceId is { } previousDevice
+            ? _devices.FirstOrDefault(x => x.Id == previousDevice)
+            : _devices.FirstOrDefault();
+
+        if (GameTargetDeviceBox.SelectedItem is null && _devices.Count > 0)
+            GameTargetDeviceBox.SelectedIndex = 0;
 
         TotalDevicesText.Text = devices.Count.ToString(CultureInfo.CurrentCulture);
         OnlineDevicesText.Text = devices.Count(x => x.Status == "Online").ToString(CultureInfo.CurrentCulture);
@@ -219,6 +232,154 @@ public partial class MainWindow : Window
         _sessions.Clear();
         foreach (var session in sessions)
             _sessions.Add(new SessionRow(session));
+    }
+
+    private async Task RefreshGamesAsync()
+    {
+        if (_api is null) return;
+        var selectedGameId = (GameCatalogGrid.SelectedItem as GameRow)?.GameId;
+        var games = await _api.GetGamesAsync();
+        _games.Clear();
+        foreach (var game in games)
+            _games.Add(new GameRow(game));
+
+        GameCatalogGrid.SelectedItem = selectedGameId is { } previousGame
+            ? _games.FirstOrDefault(x => x.GameId == previousGame)
+            : null;
+    }
+
+    private async void GameCatalogGrid_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (GameCatalogGrid.SelectedItem is not GameRow game)
+        {
+            SaveGameButton.Content = "Create game";
+            return;
+        }
+
+        GameNameBox.Text = game.Name;
+        GameCategoryBox.Text = game.Category;
+        GameDescriptionBox.Text = game.Description;
+        GameSortOrderBox.Text = game.SortOrder.ToString(CultureInfo.InvariantCulture);
+        GameEnabledCheckBox.IsChecked = game.IsEnabled;
+        SaveGameButton.Content = "Save changes";
+        await LoadSelectedGameInstallationAsync();
+    }
+
+    private async void GameTargetDeviceBox_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (IsLoaded)
+            await LoadSelectedGameInstallationAsync();
+    }
+
+    private async Task LoadSelectedGameInstallationAsync()
+    {
+        if (_api is null ||
+            GameCatalogGrid.SelectedItem is not GameRow game ||
+            GameTargetDeviceBox.SelectedItem is not DeviceRow device)
+            return;
+
+        try
+        {
+            var installations = await _api.GetDeviceGameInstallationsAsync(device.Id);
+            var installation = installations.FirstOrDefault(x => x.GameId == game.GameId);
+            GameExecutablePathBox.Text = installation?.ExecutablePath ?? string.Empty;
+            GameWorkingDirectoryBox.Text = installation?.WorkingDirectory ?? string.Empty;
+            GameArgumentsBox.Text = installation?.Arguments ?? string.Empty;
+            GameInstallationEnabledCheckBox.IsChecked = installation?.IsEnabled ?? true;
+        }
+        catch (Exception exception)
+        {
+            GameEditorMessageText.Text = SafeMessage(exception);
+        }
+    }
+
+    private async void SaveGameButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (!int.TryParse(GameSortOrderBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sortOrder) ||
+            sortOrder < 0)
+        {
+            GameEditorMessageText.Text = "Sort order must be a non-negative whole number.";
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            var selected = GameCatalogGrid.SelectedItem as GameRow;
+            if (selected is null)
+            {
+                await _api.CreateGameAsync(
+                    GameNameBox.Text.Trim(),
+                    GameDescriptionBox.Text.Trim(),
+                    GameCategoryBox.Text.Trim(),
+                    sortOrder,
+                    GameEnabledCheckBox.IsChecked == true);
+                GameEditorMessageText.Text = "Game created.";
+            }
+            else
+            {
+                await _api.UpdateGameAsync(
+                    selected.GameId,
+                    GameNameBox.Text.Trim(),
+                    GameDescriptionBox.Text.Trim(),
+                    GameCategoryBox.Text.Trim(),
+                    sortOrder,
+                    GameEnabledCheckBox.IsChecked == true);
+                GameEditorMessageText.Text = "Game details saved.";
+            }
+
+            await RefreshGamesAsync();
+        }
+        catch (Exception exception)
+        {
+            GameEditorMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async void SaveGameInstallationButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (GameCatalogGrid.SelectedItem is not GameRow game)
+        {
+            GameEditorMessageText.Text = "Select a game before configuring its installation.";
+            return;
+        }
+        if (GameTargetDeviceBox.SelectedItem is not DeviceRow device)
+        {
+            GameEditorMessageText.Text = "Select a target PC.";
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            await _api.SaveGameInstallationAsync(
+                device.Id,
+                game.GameId,
+                GameExecutablePathBox.Text.Trim(),
+                string.IsNullOrWhiteSpace(GameWorkingDirectoryBox.Text)
+                    ? null
+                    : GameWorkingDirectoryBox.Text.Trim(),
+                GameArgumentsBox.Text,
+                GameInstallationEnabledCheckBox.IsChecked == true);
+
+            GameEditorMessageText.Text = $"Installation saved for {device.DisplayName}.";
+            await RefreshGamesAsync();
+            await LoadSelectedGameInstallationAsync();
+        }
+        catch (Exception exception)
+        {
+            GameEditorMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
     private async Task RefreshPricingAsync()
@@ -508,6 +669,7 @@ public partial class MainWindow : Window
             _api = null;
             _devices.Clear();
             _sessions.Clear();
+            _games.Clear();
             _refreshTimer.Stop();
             PairingCodeText.Text = string.Empty;
             DashboardView.Visibility = Visibility.Collapsed;
@@ -585,6 +747,28 @@ public sealed class DeviceRow
     public string CpuText { get; }
     public string MemoryText { get; }
     public string LastSeenText { get; }
+}
+
+public sealed class GameRow
+{
+    public GameRow(CyberGameCatalogItem game)
+    {
+        GameId = game.GameId;
+        Name = game.Name;
+        Description = game.Description;
+        Category = game.Category;
+        SortOrder = game.SortOrder;
+        IsEnabled = game.IsEnabled;
+        InstalledDeviceCount = game.InstalledDeviceCount;
+    }
+
+    public Guid GameId { get; }
+    public string Name { get; }
+    public string Description { get; }
+    public string Category { get; }
+    public int SortOrder { get; }
+    public bool IsEnabled { get; }
+    public int InstalledDeviceCount { get; }
 }
 
 public sealed class SessionRow
