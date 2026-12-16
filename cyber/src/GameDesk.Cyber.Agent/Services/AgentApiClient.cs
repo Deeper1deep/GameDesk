@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -19,6 +20,18 @@ public sealed record DeviceEnrollmentResult(
     string DeviceCode,
     string DeviceCredential,
     DateTimeOffset EnrolledAtUtc);
+
+public sealed record AgentDeviceCommand(
+    Guid CommandId,
+    string CommandType,
+    string PayloadJson,
+    DateTimeOffset ExpiresAtUtc,
+    int AttemptCount);
+
+public sealed record AgentCommandCompletion(
+    bool Succeeded,
+    string ResultCode,
+    string? ResultMessage);
 
 public sealed record DeviceHeartbeatRequest(
     bool HasActiveSession,
@@ -50,6 +63,42 @@ public sealed class AgentApiClient(HttpClient http)
         return await response.Content.ReadFromJsonAsync<DeviceEnrollmentResult>(
             JsonOptions, cancellationToken)
             ?? throw new InvalidOperationException("The server returned an empty enrollment response.");
+    }
+
+    public async Task<AgentDeviceCommand?> GetNextCommandAsync(
+        AgentIdentity identity,
+        CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Get, "api/v1/agent/commands/next");
+        message.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
+
+        using var response = await http.SendAsync(message, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NoContent)
+            return null;
+
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<AgentDeviceCommand>(
+            JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The server returned an empty command response.");
+    }
+
+    public async Task CompleteCommandAsync(
+        AgentIdentity identity,
+        Guid commandId,
+        AgentCommandCompletion completion,
+        CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(
+            HttpMethod.Post, $"api/v1/agent/commands/{commandId:D}/complete")
+        {
+            Content = JsonContent.Create(completion, options: JsonOptions)
+        };
+        message.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
+
+        using var response = await http.SendAsync(message, cancellationToken);
+        response.EnsureSuccessStatusCode();
     }
 
     public async Task SendHeartbeatAsync(
