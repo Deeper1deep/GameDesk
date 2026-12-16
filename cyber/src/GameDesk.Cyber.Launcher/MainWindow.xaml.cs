@@ -1,0 +1,136 @@
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Threading;
+using GameDesk.Cyber.Launcher.Services;
+
+namespace GameDesk.Cyber.Launcher;
+
+public partial class MainWindow : Window
+{
+    private readonly LauncherPipeClient _pipeClient = new();
+    private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool _refreshing;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        Loaded += MainWindow_Loaded;
+        Closed += (_, _) => _refreshTimer.Stop();
+        _refreshTimer.Tick += RefreshTimer_Tick;
+    }
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        await RefreshStateAsync();
+        _refreshTimer.Start();
+    }
+
+    private async void RefreshTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_refreshing)
+            return;
+
+        await RefreshStateAsync();
+    }
+
+    private async Task RefreshStateAsync()
+    {
+        if (_refreshing)
+            return;
+
+        _refreshing = true;
+        try
+        {
+            var state = await _pipeClient.GetStateAsync(CancellationToken.None);
+            UpdateInterface(state);
+        }
+        catch (Exception)
+        {
+            UpdateInterface(new LauncherStateSnapshot(
+                ServerConnected: false,
+                SessionActive: false,
+                CanLaunchGames: false,
+                StatusMessage: "The local Agent is unavailable. Please wait for staff.",
+                RemainingMilliseconds: null,
+                UpdatedAtUtc: DateTimeOffset.UtcNow));
+        }
+        finally
+        {
+            _refreshing = false;
+        }
+    }
+
+    private void UpdateInterface(LauncherStateSnapshot state)
+    {
+        LocalClockText.Text = DateTime.Now.ToString("HH:mm:ss");
+
+        ConnectionStatusText.Text = state.ServerConnected
+            ? "Connected to GameDesk"
+            : "Connection unavailable";
+        ConnectionDot.Fill = state.ServerConnected
+            ? Brushes.MediumSeaGreen
+            : Brushes.DarkOrange;
+
+        StatusBodyText.Text = state.StatusMessage;
+
+        if (!state.ServerConnected)
+        {
+            StatusTitleText.Text = "Connection unavailable";
+            StatusIconText.Text = "!";
+            StatusIconBorder.Background = new SolidColorBrush(Color.FromRgb(88, 64, 30));
+            RemainingTimePanel.Visibility = Visibility.Collapsed;
+            GameLibraryPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (state.CanLaunchGames)
+        {
+            StatusTitleText.Text = "Your session is active";
+            StatusIconText.Text = "✓";
+            StatusIconBorder.Background = new SolidColorBrush(Color.FromRgb(27, 92, 76));
+            GameLibraryPanel.Visibility = Visibility.Visible;
+
+            if (state.RemainingMilliseconds is { } remaining)
+            {
+                RemainingTimePanel.Visibility = Visibility.Visible;
+                RemainingTimeText.Text = FormatDuration(remaining);
+                RemainingTimeText.Foreground = remaining <= 60_000
+                    ? Brushes.Khaki
+                    : Brushes.White;
+            }
+            else
+            {
+                RemainingTimePanel.Visibility = Visibility.Collapsed;
+            }
+
+            return;
+        }
+
+        RemainingTimePanel.Visibility = Visibility.Collapsed;
+        GameLibraryPanel.Visibility = Visibility.Collapsed;
+        StatusIconBorder.Background = new SolidColorBrush(Color.FromRgb(38, 50, 71));
+
+        if (state.SessionActive)
+        {
+            StatusTitleText.Text = "Session paused";
+            StatusIconText.Text = "Ⅱ";
+        }
+        else if (state.StatusMessage.Contains("ended", StringComparison.OrdinalIgnoreCase))
+        {
+            StatusTitleText.Text = "Session ended";
+            StatusIconText.Text = "✓";
+        }
+        else
+        {
+            StatusTitleText.Text = "Welcome";
+            StatusIconText.Text = "G";
+        }
+    }
+
+    private static string FormatDuration(long milliseconds)
+    {
+        var duration = TimeSpan.FromMilliseconds(Math.Max(0, milliseconds));
+        var totalHours = (long)duration.TotalHours;
+        return $"{totalHours:00}:{duration.Minutes:00}:{duration.Seconds:00}";
+    }
+}
