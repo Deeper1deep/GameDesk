@@ -1,5 +1,7 @@
 using System.Net;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.RateLimiting;
 using GameDesk.Cyber.Server.Contracts;
 using GameDesk.Cyber.Server.Devices;
@@ -70,12 +72,38 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
                 AutoReplenishment = true
             }));
-    options.AddPolicy("AgentPolling", context =>
+    // Pairing is protected by short-lived, one-time invitations. A shop may
+    // legitimately enroll dozens of PCs from the same public IP during setup.
+    options.AddPolicy("DeviceEnrollment", context =>
         RateLimitPartition.GetFixedWindowLimiter(
             context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
             _ => new FixedWindowRateLimiterOptions
             {
-                PermitLimit = 60,
+                PermitLimit = 120,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+
+    // Agent traffic is keyed by a SHA-256 fingerprint of its bearer credential,
+    // not by the shop's shared NAT address. The raw credential is never retained
+    // as the partition key.
+    options.AddPolicy("AgentPolling", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            GetDeviceCredentialPartitionKey(context),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 120,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true
+            }));
+    options.AddPolicy("AgentMutation", context =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            GetDeviceCredentialPartitionKey(context),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 30,
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0,
                 AutoReplenishment = true
@@ -317,7 +345,7 @@ app.MapPost("/api/v1/devices/enroll", async (
     return enrolled is null
         ? Results.Unauthorized()
         : Results.Json(enrolled, statusCode: StatusCodes.Status201Created);
-}).RequireRateLimiting("SensitiveApi");
+}).RequireRateLimiting("DeviceEnrollment");
 
 app.MapPost("/api/v1/devices/heartbeat", async (
     DeviceHeartbeatRequest request,
@@ -332,7 +360,7 @@ app.MapPost("/api/v1/devices/heartbeat", async (
 
     var accepted = await pairing.RecordHeartbeatAsync(credential, request, cancellationToken);
     return accepted ? Results.NoContent() : Results.Unauthorized();
-}).RequireRateLimiting("SensitiveApi");
+}).RequireRateLimiting("AgentMutation");
 
 app.MapGet("/api/v1/agent/commands/next", async (
     HttpContext context,
@@ -355,7 +383,7 @@ app.MapPost("/api/v1/agent/commands/{commandId:guid}/complete", async (
     var accepted = await commands.CompleteAsync(
         ReadBearerCredential(context), commandId, request, cancellationToken);
     return accepted ? Results.NoContent() : Results.Unauthorized();
-}).RequireRateLimiting("SensitiveApi");
+}).RequireRateLimiting("AgentMutation");
 
 app.MapGet("/api/v1/agent/session-state", async (
     HttpContext context,
@@ -402,7 +430,7 @@ app.MapPost("/api/v1/agent/games/{gameId:guid}/launch", async (
     return grant is null
         ? Results.Conflict(new { error = "session-or-game-not-authorized" })
         : Results.Ok(grant);
-}).RequireRateLimiting("SensitiveApi");
+}).RequireRateLimiting("AgentMutation");
 
 app.MapGet("/api/v1/settings/pricing", async (
     CyberSessionService sessions,
@@ -537,6 +565,21 @@ app.Run();
 
 static bool TryGetActorId(ClaimsPrincipal user, out Guid id) =>
     Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out id);
+
+static string GetDeviceCredentialPartitionKey(HttpContext context)
+{
+    const string bearerPrefix = "Bearer ";
+    var authorization = context.Request.Headers.Authorization.ToString();
+    var credential = authorization.StartsWith(bearerPrefix, StringComparison.OrdinalIgnoreCase)
+        ? authorization[bearerPrefix.Length..].Trim()
+        : string.Empty;
+
+    if (credential.Length == 0)
+        return $"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+
+    var fingerprint = SHA256.HashData(Encoding.UTF8.GetBytes(credential));
+    return Convert.ToHexString(fingerprint);
+}
 
 static string? ReadBearerCredential(HttpContext context)
 {
