@@ -2,6 +2,7 @@ namespace GameDesk.Cyber.Server.Domain;
 
 public enum CyberDeviceStatus { PendingApproval, Online, Offline, Busy, Maintenance }
 public enum CyberSessionStatus { Running, Paused, Completed, Cancelled }
+public enum CyberDeviceCommandStatus { Pending, Leased, Completed, Failed, Expired }
 public enum CyberUserRole { Owner, Manager, Cashier }
 
 public sealed class CyberUser
@@ -16,6 +17,7 @@ public sealed class CyberUser
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? LastLoginAtUtc { get; set; }
     public ICollection<CyberManagerToken> Tokens { get; } = new List<CyberManagerToken>();
+    public ICollection<CyberDeviceCommand> CreatedDeviceCommands { get; } = new List<CyberDeviceCommand>();
 }
 
 public sealed class CyberManagerToken
@@ -61,6 +63,7 @@ public sealed class CyberDevice
     public long? MemoryTotalBytes { get; set; }
     public long? FreeDiskBytes { get; set; }
     public ICollection<CyberSession> Sessions { get; } = new List<CyberSession>();
+    public ICollection<CyberDeviceCommand> Commands { get; } = new List<CyberDeviceCommand>();
 }
 
 public sealed class CyberSession
@@ -121,4 +124,25 @@ public sealed class CyberCommandReceipt
     public DateTimeOffset ReceivedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CompletedAtUtc { get; set; }
     public string? ResultCode { get; set; }
+}
+
+public sealed class CyberDeviceCommand
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid DeviceId { get; set; }
+    public CyberDevice Device { get; set; } = null!;
+    public Guid CreatedByUserId { get; set; }
+    public CyberUser CreatedByUser { get; set; } = null!;
+    public string CommandType { get; set; } = string.Empty;
+    public string PayloadJson { get; set; } = "{}";
+    public Guid IdempotencyKey { get; set; }
+    public CyberDeviceCommandStatus Status { get; set; } = CyberDeviceCommandStatus.Pending;
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset ExpiresAtUtc { get; set; }
+    public DateTimeOffset? ClaimedAtUtc { get; set; }
+    public DateTimeOffset? LeaseExpiresAtUtc { get; set; }
+    public DateTimeOffset? CompletedAtUtc { get; set; }
+    public int AttemptCount { get; set; }
+    public string? ResultCode { get; set; }
+    public string? ResultMessage { get; set; }
 }
