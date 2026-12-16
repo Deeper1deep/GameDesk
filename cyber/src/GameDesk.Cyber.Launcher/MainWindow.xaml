@@ -81,10 +81,28 @@
                             Background="#0F1928" BorderBrush="#29384D" BorderThickness="1"
                             CornerRadius="16" Padding="22" Margin="0,24,0,0">
                         <StackPanel>
-                            <TextBlock Text="GAME LIBRARY" FontSize="12" FontWeight="Bold"
-                                       Foreground="{StaticResource LauncherAccent}"/>
-                            <TextBlock Text="The shop has not configured its game library yet."
-                                       FontSize="15" Foreground="{StaticResource LauncherMuted}" Margin="0,8,0,0"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="GAME LIBRARY" FontSize="12" FontWeight="Bold"
+                                               Foreground="{StaticResource LauncherAccent}"/>
+                                    <TextBlock x:Name="GameLibraryMessageText"
+                                               Text="Games assigned to this PC will appear here."
+                                               FontSize="12" Foreground="{StaticResource LauncherMuted}" Margin="0,5,0,10"/>
+                                    <ListBox x:Name="AvailableGamesList" Height="150" Width="520"
+                                             HorizontalAlignment="Left" Background="#162235"
+                                             Foreground="{StaticResource LauncherText}"
+                                             BorderBrush="#34445D" BorderThickness="1"
+                                             DisplayMemberPath="Name"/>
+                                </StackPanel>
+                                <Button x:Name="LaunchGameButton" Grid.Column="1"
+                                        Content="PLAY GAME" Width="150" Height="46"
+                                        VerticalAlignment="Bottom" Margin="24,0,0,0"
+                                        Click="LaunchGameButton_Click" IsEnabled="False"/>
+                            </Grid>
                         </StackPanel>
                     </Border>
                 </Grid>
