@@ -221,20 +221,17 @@ public partial class MainWindow : Window
         {
             // The process may have exited between the launch and wait calls.
         }
-
-        await Dispatcher.InvokeAsync(async () =>
+        finally
         {
             if (ReferenceEquals(_gameProcess, process))
-            {
-                process.Dispose();
                 _gameProcess = null;
-            }
 
+            process.Dispose();
             await RefreshStateAsync();
             if (!IsVisible)
                 Show();
             Activate();
-        });
+        }
     }
 
     private void StopTrackedGame()
@@ -243,6 +240,9 @@ public partial class MainWindow : Window
         if (process is null)
             return;
 
+        // Leave disposal to ObserveGameProcessAsync so it can finish waiting
+        // for the process handle after Windows terminates the process tree.
+        _gameProcess = null;
         try
         {
             if (!process.HasExited)
@@ -252,13 +252,9 @@ public partial class MainWindow : Window
         {
             // The process may have already exited or been stopped by Windows.
         }
-        finally
-        {
-            process.Dispose();
-            _gameProcess = null;
-            if (!IsVisible)
-                Show();
-        }
+
+        if (!IsVisible)
+            Show();
     }
 
     private static string FormatDuration(long milliseconds)
