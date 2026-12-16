@@ -40,6 +40,10 @@ fun AppPermission.labelRes(): Int = when (this) {
     AppPermission.BACKUP_IMPORT -> R.string.perm_backup_import
     AppPermission.MANAGE_STAFF -> R.string.perm_manage_staff
     AppPermission.MANAGE_PRODUCTS -> R.string.perm_manage_products
+    AppPermission.MANAGE_STATIONS -> R.string.perm_manage_stations
+    AppPermission.MANAGE_STATION_PRICING -> R.string.perm_manage_station_pricing
+    AppPermission.MANAGE_SUPPLIERS -> R.string.perm_manage_suppliers
+    AppPermission.SUPPLIER_TRANSACTIONS -> R.string.perm_supplier_transactions
 }
 
 /**

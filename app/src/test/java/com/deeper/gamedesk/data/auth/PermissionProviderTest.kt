@@ -35,14 +35,14 @@ class PermissionProviderTest {
     }
 
     @Test
-    fun ownerHasAllNine() = runBlocking {
+    fun ownerHasEveryPermission() = runBlocking {
         h.activateAndSignInOwner()
         assertEquals(AppPermission.entries.toSet(), allowedSet())
         assertEquals(AppPermission.entries.toSet(), h.auth.state.value.permissions)
     }
 
     @Test
-    fun managerHasExactlyTheSixOperational() = runBlocking {
+    fun managerHasExactlyTheOperationalTen() = runBlocking {
         h.activateAndSignInOwner()
         h.createStaff("مدير", StaffHarness.MANAGER_PHONE, StaffHarness.MANAGER_ROLE)
         h.signIn(StaffHarness.MANAGER_PHONE)
@@ -54,13 +54,17 @@ class PermissionProviderTest {
                 AppPermission.VIEW_REPORTS,
                 AppPermission.DAY_CLOSING,
                 AppPermission.MANAGE_PRODUCTS,
+                AppPermission.MANAGE_STATIONS,
+                AppPermission.MANAGE_STATION_PRICING,
+                AppPermission.MANAGE_SUPPLIERS,
+                AppPermission.SUPPLIER_TRANSACTIONS,
             ),
             allowedSet(),
         )
     }
 
     @Test
-    fun cashierHasNoneOfTheNine() = runBlocking {
+    fun cashierHasNoneOfThePermissions() = runBlocking {
         h.activateAndSignInOwner()
         h.createStaff("كاشير", StaffHarness.CASHIER_PHONE, StaffHarness.CASHIER_ROLE)
         h.signIn(StaffHarness.CASHIER_PHONE)

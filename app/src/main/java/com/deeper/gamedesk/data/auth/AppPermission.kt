@@ -5,7 +5,7 @@ package com.deeper.gamedesk.data.auth
  * name is the stable permission identifier stored in `role_permissions`; never
  * rename a constant once released. Ordinary work that is not listed here
  * (running sessions, selling, taking payments) keeps its existing access for
- * every role — a cashier with none of these nine can still run the shop floor.
+ * every role — a cashier with none of these can still run the shop floor.
  */
 enum class AppPermission {
     APPLY_DISCOUNT,
@@ -17,6 +17,18 @@ enum class AppPermission {
     BACKUP_IMPORT,
     MANAGE_STAFF,
     MANAGE_PRODUCTS,
+
+    /** Add, edit and archive stations/devices (everything except pricing fields). */
+    MANAGE_STATIONS,
+
+    /** Change a station's hourly rate, rounding policy or minimum charge. */
+    MANAGE_STATION_PRICING,
+
+    /** Add, edit, archive and delete suppliers. */
+    MANAGE_SUPPLIERS,
+
+    /** Record supplier purchases and supplier payments (money owed to / paid to suppliers). */
+    SUPPLIER_TRANSACTIONS,
 }
 
 /**
@@ -72,9 +84,9 @@ object BuiltInRoles {
 }
 
 /**
- * The seeded permission matrix: owner everything, manager the six operational
+ * The seeded permission matrix: owner everything, manager the ten operational
  * permissions (not backup export/import, not staff management), cashier none
- * of the nine. These are only the seed values — the rows in
+ * of them. These are only the seed values — the rows in
  * `role_permissions` are the source of truth at runtime, so the matrix can be
  * edited in the database without a code change. A missing row means denied.
  */
@@ -88,6 +100,10 @@ object PermissionMatrix {
             AppPermission.VIEW_REPORTS,
             AppPermission.DAY_CLOSING,
             AppPermission.MANAGE_PRODUCTS,
+            AppPermission.MANAGE_STATIONS,
+            AppPermission.MANAGE_STATION_PRICING,
+            AppPermission.MANAGE_SUPPLIERS,
+            AppPermission.SUPPLIER_TRANSACTIONS,
         ),
         BuiltInRoles.CASHIER_ID to emptySet(),
     )
@@ -97,8 +113,8 @@ object PermissionMatrix {
 }
 
 /**
- * INSERT OR IGNORE statements that seed the built-in roles and all 27
- * permission rows. The same statements run in MIGRATION_8_9, in the database
+ * INSERT OR IGNORE statements that seed the built-in roles and every
+ * permission row (3 roles x every [AppPermission]). The same statements run in MIGRATION_8_9, in the database
  * onCreate callback (fresh installs never run the migration), and after a
  * backup restore that predates staff data. OR IGNORE makes every run safe:
  * existing rows — including an edited matrix — are never overwritten.

@@ -3,6 +3,9 @@ package com.deeper.gamedesk.data.repo
 import androidx.room.withTransaction
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.billing.TimeSource
+import com.deeper.gamedesk.data.auth.AppPermission
+import com.deeper.gamedesk.data.auth.AuthSessionProvider
+import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.GameDeskDatabase
 import com.deeper.gamedesk.data.sync.SyncRoleProvider
 import com.deeper.gamedesk.data.sync.mirrorBlock
@@ -85,6 +88,7 @@ class SupplierRepository(
     private val time: TimeSource,
     private val audit: AuditLogger,
     private val syncPolicy: SyncRoleProvider? = null,
+    private val auth: AuthSessionProvider? = null,
 ) {
     private val suppliers = db.supplierDao()
     private val purchases = db.supplierPurchaseDao()
@@ -154,6 +158,7 @@ class SupplierRepository(
 
     suspend fun add(draft: SupplierDraft): Outcome<Long> {
         syncPolicy.mirrorBlock()?.let { return it }
+        if (!auth.allowed(AppPermission.MANAGE_SUPPLIERS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Long>> {
             val now = time.wallMillis()
@@ -174,6 +179,7 @@ class SupplierRepository(
 
     suspend fun update(id: Long, draft: SupplierDraft): Outcome<Unit> {
         syncPolicy.mirrorBlock()?.let { return it }
+        if (!auth.allowed(AppPermission.MANAGE_SUPPLIERS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Unit>> {
             val old = suppliers.get(id)
@@ -201,6 +207,7 @@ class SupplierRepository(
     suspend fun archive(id: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
         val blocked = syncPolicy.mirrorBlock()
         if (blocked != null) return@withTransaction blocked
+        if (!auth.allowed(AppPermission.MANAGE_SUPPLIERS)) return@withTransaction Outcome.Fail(FailReason.UNAUTHORIZED)
         val supplier = suppliers.get(id)
         if (supplier == null || supplier.isArchived) return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         suppliers.update(supplier.copy(isArchived = true, updatedAt = time.wallMillis()))
@@ -217,6 +224,7 @@ class SupplierRepository(
     suspend fun delete(id: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
         val blocked = syncPolicy.mirrorBlock()
         if (blocked != null) return@withTransaction blocked
+        if (!auth.allowed(AppPermission.MANAGE_SUPPLIERS)) return@withTransaction Outcome.Fail(FailReason.UNAUTHORIZED)
         val supplier = suppliers.get(id) ?: return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (purchases.countForSupplier(id) > 0 || payments.countForSupplier(id) > 0) {
             return@withTransaction Outcome.Fail(FailReason.INVALID_STATE)
@@ -239,6 +247,7 @@ class SupplierRepository(
      */
     suspend fun createPurchase(draft: PurchaseDraft): Outcome<Long> {
         syncPolicy.mirrorBlock()?.let { return it }
+        if (!auth.allowed(AppPermission.SUPPLIER_TRANSACTIONS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (draft.items.isEmpty() || draft.paidMinor < 0) return Outcome.Fail(FailReason.INVALID_INPUT)
         if (draft.items.any { it.quantity !in 1..MAX_QUANTITY || it.unitCostMinor < 0 }) {
             return Outcome.Fail(FailReason.INVALID_INPUT)
@@ -348,6 +357,7 @@ class SupplierRepository(
      */
     suspend fun recordPayment(draft: SupplierPaymentDraft): Outcome<Long> {
         syncPolicy.mirrorBlock()?.let { return it }
+        if (!auth.allowed(AppPermission.SUPPLIER_TRANSACTIONS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (draft.amountMinor <= 0) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Long>> {
             val supplier = suppliers.get(draft.supplierId)

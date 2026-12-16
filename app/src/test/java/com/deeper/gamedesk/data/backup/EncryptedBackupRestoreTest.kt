@@ -85,7 +85,7 @@ class EncryptedBackupRestoreTest {
             ),
         )
         assertEquals(3, h.db.staffRoleDao().all().size)
-        assertEquals(27, h.db.rolePermissionDao().all().size)
+        assertEquals(3 * AppPermission.entries.size, h.db.rolePermissionDao().all().size)
     }
 
     @Test

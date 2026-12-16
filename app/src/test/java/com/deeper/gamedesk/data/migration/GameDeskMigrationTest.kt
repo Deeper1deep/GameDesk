@@ -610,14 +610,14 @@ class GameDeskMigrationTest {
             assertEquals("MANAGER", migrated.stringValue("SELECT roleType FROM roles WHERE id = 2"))
             assertEquals("CASHIER", migrated.stringValue("SELECT roleType FROM roles WHERE id = 3"))
 
-            // All 27 permission cells, exact matrix: owner 9, manager 6, cashier 0.
-            assertEquals(27L, migrated.count("role_permissions"))
+            // All 39 permission cells (3 roles x 13), exact matrix: owner 13, manager 10, cashier 0.
+            assertEquals(39L, migrated.count("role_permissions"))
             assertEquals(
-                9L,
+                13L,
                 migrated.longValue("SELECT COUNT(*) FROM role_permissions WHERE roleId = 1 AND isGranted = 1"),
             )
             assertEquals(
-                6L,
+                10L,
                 migrated.longValue("SELECT COUNT(*) FROM role_permissions WHERE roleId = 2 AND isGranted = 1"),
             )
             assertEquals(
@@ -635,6 +635,7 @@ class GameDeskMigrationTest {
             for (granted in listOf(
                 "APPLY_DISCOUNT", "VOID_SALE", "RECORD_EXPENSE",
                 "VIEW_REPORTS", "DAY_CLOSING", "MANAGE_PRODUCTS",
+                "MANAGE_STATIONS", "MANAGE_STATION_PRICING", "MANAGE_SUPPLIERS", "SUPPLIER_TRANSACTIONS",
             )) {
                 assertEquals(
                     1L,

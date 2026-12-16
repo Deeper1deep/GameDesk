@@ -44,11 +44,26 @@ class AuthenticationRepository(
      * as proof someone is still authenticated.
      */
     suspend fun onColdStart() {
+        seedMissingPermissionRows()
         auth.refreshMode()
         if (auth.mode() == AuthenticationMode.STAFF_ACCOUNTS) {
             db.withTransaction {
                 sessionDao.endAllActive(time.wallMillis(), SessionEndReason.APP_RESTART.name)
             }
+        }
+    }
+
+    /**
+     * Gives every built-in role a row for every permission in the catalogue. A permission added by
+     * an app update (e.g. station/supplier management) has no row on an existing database, and a
+     * missing row means denied — so without this a manager would silently lose access after the
+     * update. INSERT OR IGNORE: rows that already exist (including an owner-edited matrix) are never
+     * touched, and no schema migration or user-data change is involved.
+     */
+    private suspend fun seedMissingPermissionRows() {
+        db.withTransaction {
+            val sqlite = db.openHelper.writableDatabase
+            StaffSeed.statements().forEach(sqlite::execSQL)
         }
     }
 

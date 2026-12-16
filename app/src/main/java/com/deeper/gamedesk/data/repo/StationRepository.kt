@@ -3,6 +3,9 @@ package com.deeper.gamedesk.data.repo
 import androidx.room.withTransaction
 import com.deeper.gamedesk.billing.RoundingPolicy
 import com.deeper.gamedesk.billing.TimeSource
+import com.deeper.gamedesk.data.auth.AppPermission
+import com.deeper.gamedesk.data.auth.AuthSessionProvider
+import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.GameDeskDatabase
 import com.deeper.gamedesk.data.sync.SyncRoleProvider
 import com.deeper.gamedesk.data.sync.mirrorBlock
@@ -32,6 +35,7 @@ class StationRepository(
     private val time: TimeSource,
     private val audit: AuditLogger,
     private val syncPolicy: SyncRoleProvider? = null,
+    private val auth: AuthSessionProvider? = null,
 ) {
 
     private val dao = db.stationDao()
@@ -42,6 +46,10 @@ class StationRepository(
 
     suspend fun add(draft: StationDraft): Outcome<Long> {
         syncPolicy.mirrorBlock()?.let { return it }
+        // A new station carries its hourly rate, so adding one needs the pricing grant too.
+        if (!auth.allowed(AppPermission.MANAGE_STATIONS) || !auth.allowed(AppPermission.MANAGE_STATION_PRICING)) {
+            return Outcome.Fail(FailReason.UNAUTHORIZED)
+        }
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Long>> {
             if (dao.countWithNumber(draft.number, 0L) > 0) {
@@ -66,11 +74,20 @@ class StationRepository(
 
     suspend fun update(id: Long, draft: StationDraft): Outcome<Unit> {
         syncPolicy.mirrorBlock()?.let { return it }
+        if (!auth.allowed(AppPermission.MANAGE_STATIONS)) return Outcome.Fail(FailReason.UNAUTHORIZED)
         if (!draft.isValid()) return Outcome.Fail(FailReason.INVALID_INPUT)
         return db.withTransaction<Outcome<Unit>> {
             val old = dao.get(id)
             if (old == null || old.archived) return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
 
+            // Pricing fields are guarded separately: a station can be renamed or put in maintenance
+            // without the rate grant, but changing what customers are charged needs MANAGE_STATION_PRICING.
+            val pricingTouched = old.hourlyRateMinor != draft.hourlyRateMinor ||
+                old.roundingPolicy != draft.roundingPolicy ||
+                old.minimumChargeMinor != draft.minimumChargeMinor
+            if (pricingTouched && !auth.allowed(AppPermission.MANAGE_STATION_PRICING)) {
+                return@withTransaction Outcome.Fail(FailReason.UNAUTHORIZED)
+            }
             if (dao.countWithNumber(draft.number, id) > 0) {
                 return@withTransaction Outcome.Fail(FailReason.DUPLICATE_NUMBER)
             }
@@ -110,6 +127,7 @@ class StationRepository(
     suspend fun archive(id: Long): Outcome<Unit> = db.withTransaction<Outcome<Unit>> {
         val blocked = syncPolicy.mirrorBlock()
         if (blocked != null) return@withTransaction blocked
+        if (!auth.allowed(AppPermission.MANAGE_STATIONS)) return@withTransaction Outcome.Fail(FailReason.UNAUTHORIZED)
         val station = dao.get(id)
         if (station == null || station.archived) return@withTransaction Outcome.Fail(FailReason.NOT_FOUND)
         if (station.activeSessionId != null) return@withTransaction Outcome.Fail(FailReason.STATION_BUSY)

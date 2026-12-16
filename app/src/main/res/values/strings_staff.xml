@@ -98,4 +98,8 @@
     <string name="perm_backup_import">استيراد نسخة احتياطية</string>
     <string name="perm_manage_staff">إدارة الموظفين</string>
     <string name="perm_manage_products">إدارة المنتجات والمخزون</string>
+    <string name="perm_manage_stations">إدارة الأجهزة والمحطات</string>
+    <string name="perm_manage_station_pricing">تعديل أسعار الساعة والتسعير</string>
+    <string name="perm_manage_suppliers">إدارة الموردين</string>
+    <string name="perm_supplier_transactions">تسجيل مشتريات ومدفوعات الموردين</string>
 </resources>

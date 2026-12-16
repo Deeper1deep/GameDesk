@@ -55,7 +55,7 @@ class ProtectedOperationTest {
     @Before
     fun setUp() {
         h = StaffHarness()
-        stations = StationRepository(h.db, h.time, h.audit)
+        stations = StationRepository(h.db, h.time, h.audit, null, h.auth)
         sessions = SessionRepository(h.db, h.time, h.audit, h.auth)
         sales = SalesRepository(h.db, h.time, h.audit, h.auth)
         expenses = ExpenseRepository(h.db, h.time, h.audit, h.auth)

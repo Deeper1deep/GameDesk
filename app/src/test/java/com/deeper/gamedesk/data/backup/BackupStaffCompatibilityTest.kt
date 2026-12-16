@@ -72,7 +72,7 @@ class BackupStaffCompatibilityTest {
         assertEquals(5, root.getInt("formatVersion"))
         assertEquals(2, root.getJSONArray("staff").length())
         assertEquals(3, root.getJSONArray("roles").length())
-        assertEquals(27, root.getJSONArray("rolePermissions").length())
+        assertEquals(3 * AppPermission.entries.size, root.getJSONArray("rolePermissions").length())
         assertEquals(
             "STAFF_ACCOUNTS",
             root.getJSONObject("settings").getString("authenticationMode"),
@@ -163,7 +163,7 @@ class BackupStaffCompatibilityTest {
             assertTrue(legacy.db.backupDao().allStaff().isEmpty())
             // Built-in roles/matrix re-seeded so activation remains possible.
             assertEquals(3, legacy.db.backupDao().allRoles().size)
-            assertEquals(27, legacy.db.backupDao().allRolePermissions().size)
+            assertEquals(3 * AppPermission.entries.size, legacy.db.backupDao().allRolePermissions().size)
         } finally {
             legacy.close()
         }

@@ -66,9 +66,9 @@ class AppContainer(context: Context) {
     private val credentials = CredentialService()
 
     val settings = SettingsRepository(database, audit, auth, syncRole)
-    val stations = StationRepository(database, time, audit, syncRole)
+    val stations = StationRepository(database, time, audit, syncRole, auth)
     val customers = CustomerRepository(database, time, audit, syncRole)
-    val suppliers = SupplierRepository(database, time, audit, syncRole)
+    val suppliers = SupplierRepository(database, time, audit, syncRole, auth)
     val sessions = SessionRepository(database, time, audit, auth, syncRole)
     val payments = PaymentRepository(database, time, audit, syncRole)
     val products = ProductRepository(database, audit, auth, syncRole)
