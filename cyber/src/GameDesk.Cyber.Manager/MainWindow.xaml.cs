@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Net.Http;
 using System.Windows;
+using System.Windows.Threading;
 using GameDesk.Cyber.Manager.Services;
 
 namespace GameDesk.Cyber.Manager;
@@ -13,6 +14,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<SessionRow> _sessions = [];
     private CyberApiClient? _api;
     private PersistedManagerSession? _session;
+    private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool _busy;
 
     public MainWindow()
@@ -20,6 +22,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         DevicesGrid.ItemsSource = _devices;
         SessionsGrid.ItemsSource = _sessions;
+        _refreshTimer.Tick += RefreshTimer_Tick;
+        Closed += (_, _) => _refreshTimer.Stop();
         Loaded += MainWindow_Loaded;
     }
 
@@ -142,6 +146,30 @@ public partial class MainWindow : Window
         DashboardView.Visibility = Visibility.Visible;
         ServerStatusText.Text = $"Connected • {_session?.ServerUrl}";
         await RefreshDashboardAsync();
+        _refreshTimer.Start();
+    }
+
+    private async void RefreshTimer_Tick(object? sender, EventArgs e)
+    {
+        if (_busy || _api is null || DashboardView.Visibility != Visibility.Visible)
+            return;
+
+        SetBusy(true);
+        try
+        {
+            await RefreshDevicesAsync();
+            await RefreshSessionsAsync();
+            ServerStatusText.Text = $"Connected • {_session?.ServerUrl}";
+        }
+        catch (Exception exception)
+        {
+            ServerStatusText.Text = "Server connection interrupted";
+            DashboardMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e)
@@ -406,6 +434,7 @@ public partial class MainWindow : Window
             _api = null;
             _devices.Clear();
             _sessions.Clear();
+            _refreshTimer.Stop();
             PairingCodeText.Text = string.Empty;
             DashboardView.Visibility = Visibility.Collapsed;
             ShowLogin();
