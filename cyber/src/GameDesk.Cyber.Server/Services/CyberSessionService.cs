@@ -1,0 +1,356 @@
+using System.Data;
+using GameDesk.Cyber.Domain.Billing;
+using GameDesk.Cyber.Domain.Sessions;
+using GameDesk.Cyber.Server.Domain;
+using GameDesk.Cyber.Server.Persistence;
+using Microsoft.EntityFrameworkCore;
+
+namespace GameDesk.Cyber.Server.Services;
+
+public enum SessionServiceError
+{
+    NotFound,
+    DeviceUnavailable,
+    AlreadyActive,
+    InvalidState,
+    PricingNotConfigured,
+    InvalidRequest
+}
+
+public sealed class SessionServiceException(SessionServiceError error, string message) : Exception(message)
+{
+    public SessionServiceError Error { get; } = error;
+}
+
+public sealed record CyberPricingView(
+    long HourlyRateMinor,
+    long MinimumChargeMinor,
+    long RoundingBucketMilliseconds,
+    string RoundingMode,
+    DateTimeOffset UpdatedAtUtc);
+
+public sealed record CyberSessionView(
+    Guid SessionId,
+    Guid DeviceId,
+    string DeviceName,
+    string? CustomerName,
+    string Status,
+    DateTimeOffset StartedAtUtc,
+    DateTimeOffset? EndedAtUtc,
+    long ActiveMilliseconds,
+    long EstimatedPlayChargeMinor,
+    long HourlyRateMinor,
+    long? PlannedDurationMilliseconds);
+
+public sealed class CyberSessionService(
+    CyberDbContext database,
+    ITimeSource timeSource,
+    TimeProvider timeProvider)
+{
+    public async Task<CyberPricingView> GetPricingAsync(CancellationToken cancellationToken)
+    {
+        var settings = await database.PricingSettings.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
+        if (settings is null)
+            throw new InvalidOperationException("Cyber pricing settings have not been initialized.");
+        return ToPricingView(settings);
+    }
+
+    public async Task<CyberPricingView> UpdatePricingAsync(
+        long hourlyRateMinor,
+        long minimumChargeMinor,
+        long roundingBucketMilliseconds,
+        string roundingMode,
+        CancellationToken cancellationToken)
+    {
+        if (hourlyRateMinor < 0 || minimumChargeMinor < 0 ||
+            roundingBucketMilliseconds is < 1_000 or > 3_600_000 ||
+            !Enum.TryParse<BucketMode>(roundingMode, true, out var mode))
+            throw new SessionServiceException(SessionServiceError.InvalidRequest, "Pricing values are invalid.");
+
+        await using var transaction = await database.Database.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+        var settings = await database.PricingSettings.SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
+        if (settings is null)
+        {
+            settings = new CyberPricingSettings { Id = 1 };
+            database.PricingSettings.Add(settings);
+        }
+
+        settings.HourlyRateMinor = hourlyRateMinor;
+        settings.MinimumChargeMinor = minimumChargeMinor;
+        settings.RoundingBucketMilliseconds = roundingBucketMilliseconds;
+        settings.RoundingMode = mode.ToString();
+        settings.UpdatedAtUtc = timeProvider.GetUtcNow();
+
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return ToPricingView(settings);
+    }
+
+    public async Task<IReadOnlyList<CyberSessionView>> GetOpenSessionsAsync(CancellationToken cancellationToken)
+    {
+        var sessions = await database.Sessions.AsNoTracking().Include(x => x.Device)
+            .Where(x => x.Status == CyberSessionStatus.Running || x.Status == CyberSessionStatus.Paused)
+            .ToListAsync(cancellationToken);
+        return sessions.OrderBy(x => x.StartedAtUtc).Select(ToView).ToList();
+    }
+
+    public async Task<CyberSessionView> StartAsync(
+        Guid deviceId,
+        string? customerName,
+        long? plannedDurationMilliseconds,
+        Guid idempotencyKey,
+        Guid actorUserId,
+        CancellationToken cancellationToken)
+    {
+        if (deviceId == Guid.Empty || idempotencyKey == Guid.Empty ||
+            (plannedDurationMilliseconds is <= 0 or > 86_400_000) ||
+            customerName?.Trim().Length > 120)
+            throw new SessionServiceException(SessionServiceError.InvalidRequest, "Session start request is invalid.");
+
+        await using var transaction = await database.Database.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+
+        var key = idempotencyKey.ToString("D");
+        var replay = await database.Sessions.Include(x => x.Device)
+            .SingleOrDefaultAsync(x => x.DeviceId == deviceId && x.IdempotencyKey == key, cancellationToken);
+        if (replay is not null)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return ToView(replay);
+        }
+
+        var device = await database.Devices.SingleOrDefaultAsync(
+            x => x.Id == deviceId && x.IsEnabled, cancellationToken);
+        if (device is null)
+            throw new SessionServiceException(SessionServiceError.NotFound, "Device was not found.");
+        if (device.Status != CyberDeviceStatus.Online)
+            throw new SessionServiceException(SessionServiceError.DeviceUnavailable, "Device is not online and available.");
+
+        var activeExists = await database.Sessions.AnyAsync(
+            x => x.DeviceId == deviceId &&
+                 (x.Status == CyberSessionStatus.Running || x.Status == CyberSessionStatus.Paused),
+            cancellationToken);
+        if (activeExists)
+            throw new SessionServiceException(SessionServiceError.AlreadyActive, "This device already has an active session.");
+
+        var pricing = await database.PricingSettings.SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
+        if (pricing is null || pricing.HourlyRateMinor <= 0)
+            throw new SessionServiceException(SessionServiceError.PricingNotConfigured, "Configure an hourly rate before starting sessions.");
+
+        if (!Enum.TryParse<BucketMode>(pricing.RoundingMode, true, out var bucketMode))
+            throw new InvalidOperationException("Stored pricing rounding mode is invalid.");
+
+        var initialClock = SessionClock.Start(timeSource);
+        var mark = initialClock.RunningSince ?? throw new InvalidOperationException("Session clock did not create a running mark.");
+
+        var session = new CyberSession
+        {
+            DeviceId = deviceId,
+            CustomerName = customerName?.Trim(),
+            Status = CyberSessionStatus.Running,
+            StartedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(initialClock.StartedAtWallMilliseconds),
+            AccumulatedActiveMilliseconds = initialClock.AccumulatedMilliseconds,
+            RunningSinceWallMilliseconds = mark.WallMilliseconds,
+            RunningSinceMonotonicMilliseconds = mark.MonotonicMilliseconds,
+            RunningSinceBootId = mark.BootId,
+            HourlyRateMinor = pricing.HourlyRateMinor,
+            MinimumChargeMinor = pricing.MinimumChargeMinor,
+            RoundingBucketMilliseconds = pricing.RoundingBucketMilliseconds,
+            RoundingMode = bucketMode.ToString(),
+            PlannedDurationMilliseconds = plannedDurationMilliseconds,
+            IdempotencyKey = key
+        };
+
+        database.Sessions.Add(session);
+        database.SessionEvents.Add(new CyberSessionEvent
+        {
+            SessionId = session.Id,
+            EventType = "Started",
+            IdempotencyKey = $"{deviceId:N}:start:{idempotencyKey:N}",
+            ActorUserId = actorUserId,
+            OccurredAtUtc = timeProvider.GetUtcNow(),
+            AccumulatedActiveMilliseconds = 0
+        });
+        device.Status = CyberDeviceStatus.Busy;
+
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        session.Device = device;
+        return ToView(session);
+    }
+
+    public Task<CyberSessionView> PauseAsync(Guid sessionId, Guid key, Guid actor, CancellationToken ct) =>
+        ApplyActionAsync("Paused", sessionId, key, actor, ct);
+
+    public Task<CyberSessionView> ResumeAsync(Guid sessionId, Guid key, Guid actor, CancellationToken ct) =>
+        ApplyActionAsync("Resumed", sessionId, key, actor, ct);
+
+    public Task<CyberSessionView> EndAsync(Guid sessionId, Guid key, Guid actor, CancellationToken ct) =>
+        ApplyActionAsync("Ended", sessionId, key, actor, ct);
+
+    private async Task<CyberSessionView> ApplyActionAsync(
+        string action, Guid sessionId, Guid idempotencyKey, Guid actorUserId, CancellationToken cancellationToken)
+    {
+        if (sessionId == Guid.Empty || idempotencyKey == Guid.Empty)
+            throw new SessionServiceException(SessionServiceError.InvalidRequest, "Session action request is invalid.");
+
+        await using var transaction = await database.Database.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+
+        var eventKey = $"{sessionId:N}:{action.ToLowerInvariant()}:{idempotencyKey:N}";
+        var replay = await database.SessionEvents.AnyAsync(x => x.IdempotencyKey == eventKey, cancellationToken);
+        var session = await database.Sessions.Include(x => x.Device)
+            .SingleOrDefaultAsync(x => x.Id == sessionId, cancellationToken);
+        if (session is null)
+            throw new SessionServiceException(SessionServiceError.NotFound, "Session was not found.");
+
+        if (replay)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return ToView(session);
+        }
+
+        var state = ToClockState(session);
+        SessionClockState next;
+        long? chargeMinor = null;
+
+        switch (action)
+        {
+            case "Paused":
+                if (state.Status != SessionStatus.Running)
+                    throw new SessionServiceException(SessionServiceError.InvalidState, "Only a running session can be paused.");
+                next = SessionClock.Pause(state, timeSource);
+                session.Status = CyberSessionStatus.Paused;
+                break;
+            case "Resumed":
+                if (state.Status != SessionStatus.Paused)
+                    throw new SessionServiceException(SessionServiceError.InvalidState, "Only a paused session can be resumed.");
+                next = SessionClock.Resume(state, timeSource);
+                session.Status = CyberSessionStatus.Running;
+                session.LastResumedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(timeSource.WallMilliseconds);
+                break;
+            case "Ended":
+                if (state.Status is not (SessionStatus.Running or SessionStatus.Paused))
+                    throw new SessionServiceException(SessionServiceError.InvalidState, "Session is already finished.");
+                next = SessionClock.Finish(state, timeSource);
+                chargeMinor = CalculateCharge(session, next.AccumulatedMilliseconds).Minor;
+                session.Status = CyberSessionStatus.Completed;
+                session.FinalPlayChargeMinor = chargeMinor;
+                if (session.Device.Status != CyberDeviceStatus.Maintenance)
+                    session.Device.Status = CyberDeviceStatus.Online;
+                break;
+            default:
+                throw new InvalidOperationException($"Unknown session action '{action}'.");
+        }
+
+        ApplyClockState(session, next);
+        database.SessionEvents.Add(new CyberSessionEvent
+        {
+            SessionId = session.Id,
+            EventType = action,
+            IdempotencyKey = eventKey,
+            ActorUserId = actorUserId,
+            OccurredAtUtc = timeProvider.GetUtcNow(),
+            AccumulatedActiveMilliseconds = next.AccumulatedMilliseconds,
+            ChargeMinor = chargeMinor
+        });
+
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return ToView(session);
+    }
+
+    private CyberSessionView ToView(CyberSession session)
+    {
+        var state = ToClockState(session);
+        var active = SessionClock.ActiveMilliseconds(state, timeSource);
+        var charge = session.FinalPlayChargeMinor ?? CalculateCharge(session, active).Minor;
+        return new CyberSessionView(
+            session.Id, session.DeviceId, session.Device.DisplayName, session.CustomerName,
+            session.Status.ToString(), session.StartedAtUtc, session.EndedAtUtc,
+            active, charge, session.HourlyRateMinor, session.PlannedDurationMilliseconds);
+    }
+
+    private static SessionClockState ToClockState(CyberSession session)
+    {
+        var status = session.Status switch
+        {
+            CyberSessionStatus.Running => SessionStatus.Running,
+            CyberSessionStatus.Paused => SessionStatus.Paused,
+            CyberSessionStatus.Completed or CyberSessionStatus.Cancelled => SessionStatus.Completed,
+            _ => throw new InvalidOperationException("Unknown persisted session status.")
+        };
+
+        ClockMark? mark = null;
+        if (status == SessionStatus.Running)
+        {
+            if (session.RunningSinceWallMilliseconds is null ||
+                session.RunningSinceMonotonicMilliseconds is null ||
+                session.RunningSinceBootId is null)
+                throw new InvalidOperationException("Running session clock checkpoint is incomplete.");
+
+            mark = new ClockMark(
+                session.RunningSinceWallMilliseconds.Value,
+                session.RunningSinceMonotonicMilliseconds.Value,
+                session.RunningSinceBootId.Value);
+        }
+
+        var endedAt = status == SessionStatus.Completed
+            ? session.EndedAtUtc?.ToUnixTimeMilliseconds()
+                ?? throw new InvalidOperationException("Completed session has no end timestamp.")
+            : (long?)null;
+
+        return new SessionClockState(
+            status,
+            session.StartedAtUtc.ToUnixTimeMilliseconds(),
+            session.AccumulatedActiveMilliseconds,
+            mark,
+            endedAt);
+    }
+
+    private static void ApplyClockState(CyberSession session, SessionClockState state)
+    {
+        session.AccumulatedActiveMilliseconds = state.AccumulatedMilliseconds;
+        if (state.Status == SessionStatus.Running && state.RunningSince is { } mark)
+        {
+            session.RunningSinceWallMilliseconds = mark.WallMilliseconds;
+            session.RunningSinceMonotonicMilliseconds = mark.MonotonicMilliseconds;
+            session.RunningSinceBootId = mark.BootId;
+            session.EndedAtUtc = null;
+            session.Status = CyberSessionStatus.Running;
+            return;
+        }
+
+        session.RunningSinceWallMilliseconds = null;
+        session.RunningSinceMonotonicMilliseconds = null;
+        session.RunningSinceBootId = null;
+
+        if (state.Status == SessionStatus.Completed)
+        {
+            session.EndedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(
+                state.EndedAtWallMilliseconds ?? throw new InvalidOperationException("Completed clock state has no end time."));
+            session.Status = CyberSessionStatus.Completed;
+        }
+        else
+        {
+            session.EndedAtUtc = null;
+            session.Status = CyberSessionStatus.Paused;
+        }
+    }
+
+    private static Money CalculateCharge(CyberSession session, long activeMilliseconds)
+    {
+        var mode = Enum.Parse<BucketMode>(session.RoundingMode, true);
+        var config = new PricingConfig(
+            new Money(session.HourlyRateMinor),
+            new RoundingPolicy(session.RoundingBucketMilliseconds, mode),
+            new Money(session.MinimumChargeMinor));
+        return BillingEngine.SessionCharge(activeMilliseconds, config);
+    }
+
+    private static CyberPricingView ToPricingView(CyberPricingSettings settings) =>
+        new(settings.HourlyRateMinor, settings.MinimumChargeMinor,
+            settings.RoundingBucketMilliseconds, settings.RoundingMode, settings.UpdatedAtUtc);
+}

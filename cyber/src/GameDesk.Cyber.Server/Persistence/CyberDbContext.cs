@@ -11,6 +11,8 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
     public DbSet<CyberUser> Users => Set<CyberUser>();
     public DbSet<CyberManagerToken> ManagerTokens => Set<CyberManagerToken>();
     public DbSet<CyberPairingInvitation> PairingInvitations => Set<CyberPairingInvitation>();
+    public DbSet<CyberPricingSettings> PricingSettings => Set<CyberPricingSettings>();
+    public DbSet<CyberSessionEvent> SessionEvents => Set<CyberSessionEvent>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -44,6 +46,7 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
                 table.HasCheckConstraint("CK_CyberSessions_RoundingBucketPositive", "RoundingBucketMilliseconds > 0");
             });
             entity.HasKey(x => x.Id);
+            entity.Property(x => x.CustomerName).HasMaxLength(120);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(24);
             entity.Property(x => x.RoundingMode).HasMaxLength(16).IsRequired();
             entity.Property(x => x.IdempotencyKey).HasMaxLength(128);
@@ -51,6 +54,9 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
                 .HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => new { x.DeviceId, x.Status });
             entity.HasIndex(x => new { x.DeviceId, x.IdempotencyKey }).IsUnique();
+            entity.HasIndex(x => x.DeviceId)
+                .IsUnique()
+                .HasFilter("Status IN ('Running','Paused')");
         });
 
         modelBuilder.Entity<CyberCommandReceipt>(entity =>
@@ -99,6 +105,34 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.HasIndex(x => new { x.ExpiresAtUtc, x.RedeemedAtUtc });
             entity.HasOne(x => x.CreatedByUser).WithMany().HasForeignKey(x => x.CreatedByUserId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<CyberPricingSettings>(entity =>
+        {
+            entity.ToTable("CyberPricingSettings", table =>
+            {
+                table.HasCheckConstraint("CK_CyberPricingSettings_Singleton", "Id = 1");
+                table.HasCheckConstraint("CK_CyberPricingSettings_AmountsNonNegative", "HourlyRateMinor >= 0 AND MinimumChargeMinor >= 0");
+                table.HasCheckConstraint("CK_CyberPricingSettings_RoundingBucketPositive", "RoundingBucketMilliseconds > 0");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.RoundingMode).HasMaxLength(16).IsRequired();
+        });
+
+        modelBuilder.Entity<CyberSessionEvent>(entity =>
+        {
+            entity.ToTable("CyberSessionEvents", table =>
+            {
+                table.HasCheckConstraint("CK_CyberSessionEvents_AccumulatedNonNegative", "AccumulatedActiveMilliseconds >= 0");
+                table.HasCheckConstraint("CK_CyberSessionEvents_ChargeNonNegative", "ChargeMinor IS NULL OR ChargeMinor >= 0");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.EventType).HasMaxLength(24).IsRequired();
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(128).IsRequired();
+            entity.HasIndex(x => x.IdempotencyKey).IsUnique();
+            entity.HasIndex(x => new { x.SessionId, x.OccurredAtUtc });
+            entity.HasOne(x => x.Session).WithMany(x => x.Events)
+                .HasForeignKey(x => x.SessionId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

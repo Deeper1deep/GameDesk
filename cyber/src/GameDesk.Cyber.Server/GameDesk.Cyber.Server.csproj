@@ -4,11 +4,10 @@
     <RootNamespace>GameDesk.Cyber.Server</RootNamespace>
     <AssemblyName>GameDesk.Cyber.Server</AssemblyName>
   </PropertyGroup>
-
   <ItemGroup>
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
+    <PackageReference Include="System.Management" Version="10.0.16" />
   </ItemGroup>
-
   <ItemGroup>
     <ProjectReference Include="../GameDesk.Cyber.Domain/GameDesk.Cyber.Domain.csproj" />
   </ItemGroup>

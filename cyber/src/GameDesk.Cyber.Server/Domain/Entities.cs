@@ -68,6 +68,7 @@ public sealed class CyberSession
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid DeviceId { get; set; }
     public CyberDevice Device { get; set; } = null!;
+    public string? CustomerName { get; set; }
     public CyberSessionStatus Status { get; set; } = CyberSessionStatus.Running;
     public DateTimeOffset StartedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? LastResumedAtUtc { get; set; }
@@ -76,10 +77,37 @@ public sealed class CyberSession
     public long HourlyRateMinor { get; set; }
     public long MinimumChargeMinor { get; set; }
     public long RoundingBucketMilliseconds { get; set; }
-    public string RoundingMode { get; set; } = "Up";
+    public string RoundingMode { get; set; } = "Nearest";
     public long? PlannedDurationMilliseconds { get; set; }
     public long? FinalPlayChargeMinor { get; set; }
     public string? IdempotencyKey { get; set; }
+    public long? RunningSinceWallMilliseconds { get; set; }
+    public long? RunningSinceMonotonicMilliseconds { get; set; }
+    public long? RunningSinceBootId { get; set; }
+    public ICollection<CyberSessionEvent> Events { get; } = new List<CyberSessionEvent>();
+}
+
+public sealed class CyberPricingSettings
+{
+    public int Id { get; set; } = 1;
+    public long HourlyRateMinor { get; set; }
+    public long MinimumChargeMinor { get; set; }
+    public long RoundingBucketMilliseconds { get; set; } = 60_000;
+    public string RoundingMode { get; set; } = "Nearest";
+    public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UnixEpoch;
+}
+
+public sealed class CyberSessionEvent
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid SessionId { get; set; }
+    public CyberSession Session { get; set; } = null!;
+    public string EventType { get; set; } = string.Empty;
+    public string IdempotencyKey { get; set; } = string.Empty;
+    public Guid? ActorUserId { get; set; }
+    public DateTimeOffset OccurredAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public long AccumulatedActiveMilliseconds { get; set; }
+    public long? ChargeMinor { get; set; }
 }
 
 public sealed class CyberCommandReceipt

@@ -42,13 +42,14 @@ public sealed class CyberDevicePairingService(CyberDbContext database, TimeProvi
         {
             var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
             var codeHash = CyberTokenHash.Hash(code);
-            var now = timeProvider.GetUtcNow();
 
+            // Avoid DateTimeOffset comparisons in SQLite SQL. The code hash has
+            // a unique index, and all previously issued codes must never be reused.
             if (await database.PairingInvitations.AnyAsync(
-                x => x.CodeHash == codeHash && x.RedeemedAtUtc == null &&
-                     x.ExpiresAtUtc > now, cancellationToken))
+                x => x.CodeHash == codeHash, cancellationToken))
                 continue;
 
+            var now = timeProvider.GetUtcNow();
             database.PairingInvitations.Add(new CyberPairingInvitation
             {
                 CodeHash = codeHash,
@@ -92,6 +93,7 @@ public sealed class CyberDevicePairingService(CyberDbContext database, TimeProvi
         var invitation = await database.PairingInvitations.SingleOrDefaultAsync(
             x => x.CodeHash == codeHash, cancellationToken);
 
+        // Expiry is checked in managed code, not in a SQLite DateTimeOffset predicate.
         if (invitation is null || invitation.RedeemedAtUtc is not null || invitation.ExpiresAtUtc <= now)
             return null;
 
@@ -145,8 +147,15 @@ public sealed class CyberDevicePairingService(CyberDbContext database, TimeProvi
         if (device is null)
             return false;
 
+        var hasActiveSession = await database.Sessions.AnyAsync(
+            x => x.DeviceId == device.Id &&
+                 (x.Status == CyberSessionStatus.Running || x.Status == CyberSessionStatus.Paused),
+            cancellationToken);
+
         device.LastSeenAtUtc = timeProvider.GetUtcNow();
-        device.Status = request.HasActiveSession ? CyberDeviceStatus.Busy : CyberDeviceStatus.Online;
+        device.Status = device.Status == CyberDeviceStatus.Maintenance
+            ? CyberDeviceStatus.Maintenance
+            : hasActiveSession ? CyberDeviceStatus.Busy : CyberDeviceStatus.Online;
         device.CpuUsagePercent = request.CpuUsagePercent;
         device.MemoryUsedBytes = request.MemoryUsedBytes;
         device.MemoryTotalBytes = request.MemoryTotalBytes;

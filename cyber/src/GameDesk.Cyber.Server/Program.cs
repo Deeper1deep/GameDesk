@@ -5,6 +5,8 @@ using GameDesk.Cyber.Server.Contracts;
 using GameDesk.Cyber.Server.Devices;
 using GameDesk.Cyber.Server.Persistence;
 using GameDesk.Cyber.Server.Security;
+using GameDesk.Cyber.Domain.Sessions;
+using GameDesk.Cyber.Server.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -33,6 +35,9 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddDbContext<CyberDbContext>(options => options.UseSqlite(connectionString));
 builder.Services.AddScoped<CyberManagerAuthService>();
 builder.Services.AddScoped<CyberDevicePairingService>();
+builder.Services.AddScoped<CyberSessionService>();
+builder.Services.AddSingleton<ITimeSource, ServerTimeSource>();
+builder.Services.AddHostedService<CyberDevicePresenceWorker>();
 
 builder.Services
     .AddAuthentication("CyberBearer")
@@ -41,6 +46,7 @@ builder.Services
 builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("ShopManagers", policy => policy.RequireRole("Owner", "Manager"));
+    options.AddPolicy("ShopStaff", policy => policy.RequireRole("Owner", "Manager", "Cashier"));
 });
 
 builder.Services.AddRateLimiter(options =>
@@ -221,7 +227,143 @@ app.MapPost("/api/v1/devices/heartbeat", async (
     return accepted ? Results.NoContent() : Results.Unauthorized();
 }).RequireRateLimiting("SensitiveApi");
 
+
+app.MapGet("/api/v1/settings/pricing", async (
+    CyberSessionService sessions,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        return Results.Ok(await sessions.GetPricingAsync(cancellationToken));
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.Problem(title: exception.Message, statusCode: StatusCodes.Status503ServiceUnavailable);
+    }
+}).RequireAuthorization("ShopStaff");
+
+app.MapPut("/api/v1/settings/pricing", async (
+    UpdateCyberPricingRequest request,
+    CyberSessionService sessions,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var result = await sessions.UpdatePricingAsync(
+            request.HourlyRateMinor,
+            request.MinimumChargeMinor,
+            request.RoundingBucketMilliseconds,
+            request.RoundingMode,
+            cancellationToken);
+        return Results.Ok(result);
+    }
+    catch (SessionServiceException exception)
+    {
+        return MapSessionError(exception);
+    }
+}).RequireAuthorization("ShopManagers");
+
+app.MapGet("/api/v1/sessions/open", async (
+    CyberSessionService sessions,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await sessions.GetOpenSessionsAsync(cancellationToken)))
+    .RequireAuthorization("ShopStaff");
+
+app.MapPost("/api/v1/sessions/start", async (
+    StartCyberSessionRequest request,
+    ClaimsPrincipal user,
+    CyberSessionService sessions,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+
+    try
+    {
+        var result = await sessions.StartAsync(
+            request.DeviceId, request.CustomerName, request.PlannedDurationMilliseconds,
+            request.IdempotencyKey, actorId, cancellationToken);
+        return Results.Ok(result);
+    }
+    catch (SessionServiceException exception)
+    {
+        return MapSessionError(exception);
+    }
+}).RequireAuthorization("ShopStaff");
+
+app.MapPost("/api/v1/sessions/{sessionId:guid}/pause", async (
+    Guid sessionId,
+    CyberSessionActionRequest request,
+    ClaimsPrincipal user,
+    CyberSessionService sessions,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        return Results.Ok(await sessions.PauseAsync(sessionId, request.IdempotencyKey, actorId, cancellationToken));
+    }
+    catch (SessionServiceException exception)
+    {
+        return MapSessionError(exception);
+    }
+}).RequireAuthorization("ShopStaff");
+
+app.MapPost("/api/v1/sessions/{sessionId:guid}/resume", async (
+    Guid sessionId,
+    CyberSessionActionRequest request,
+    ClaimsPrincipal user,
+    CyberSessionService sessions,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        return Results.Ok(await sessions.ResumeAsync(sessionId, request.IdempotencyKey, actorId, cancellationToken));
+    }
+    catch (SessionServiceException exception)
+    {
+        return MapSessionError(exception);
+    }
+}).RequireAuthorization("ShopStaff");
+
+app.MapPost("/api/v1/sessions/{sessionId:guid}/end", async (
+    Guid sessionId,
+    CyberSessionActionRequest request,
+    ClaimsPrincipal user,
+    CyberSessionService sessions,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        return Results.Ok(await sessions.EndAsync(sessionId, request.IdempotencyKey, actorId, cancellationToken));
+    }
+    catch (SessionServiceException exception)
+    {
+        return MapSessionError(exception);
+    }
+}).RequireAuthorization("ShopStaff");
+
 app.Run();
+
+static bool TryGetActorId(ClaimsPrincipal user, out Guid id) =>
+    Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out id);
+
+static IResult MapSessionError(SessionServiceException exception) =>
+    exception.Error switch
+    {
+        SessionServiceError.NotFound => Results.NotFound(new { error = exception.Message }),
+        SessionServiceError.DeviceUnavailable or SessionServiceError.AlreadyActive or SessionServiceError.InvalidState =>
+            Results.Conflict(new { error = exception.Message }),
+        SessionServiceError.PricingNotConfigured => Results.Problem(
+            title: exception.Message,
+            statusCode: StatusCodes.Status503ServiceUnavailable),
+        _ => Results.BadRequest(new { error = exception.Message })
+    };
 
 static bool IsLoopback(IPAddress? address)
 {
