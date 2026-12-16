@@ -61,7 +61,8 @@ public sealed class LauncherStateStore
                     CanLaunchGames: false,
                     StatusMessage: "No active session. Please speak to the cashier.",
                     RemainingMilliseconds: null,
-                    UpdatedAtUtc: lastUpdatedAtUtc);
+                    UpdatedAtUtc: lastUpdatedAtUtc,
+                    AvailableGames: []);
             }
 
             if (!string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase))
