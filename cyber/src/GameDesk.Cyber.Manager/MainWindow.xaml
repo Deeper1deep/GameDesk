@@ -130,7 +130,13 @@
                                 <TextBox x:Name="NewSessionCustomerBox" Width="150" Margin="0,0,12,0"/>
                                 <TextBlock Text="Minutes (0 = open)" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,6,0"/>
                                 <TextBox x:Name="NewSessionMinutesBox" Text="60" Width="70" Margin="0,0,12,0"/>
-                                <Button Content="Start session" Click="StartSessionButton_Click"/>
+                                <Button Content="Start session" Click="StartSessionButton_Click" Margin="0,0,12,0"/>
+                                <Button Content="Restart PC" Click="RestartDeviceButton_Click" Margin="0,0,6,0"
+                                        Background="{StaticResource SurfaceRaisedBrush}"/>
+                                <Button Content="Shut down PC" Click="ShutdownDeviceButton_Click" Margin="0,0,6,0"
+                                        Background="#8F3038"/>
+                                <Button Content="Cancel shutdown" Click="CancelShutdownButton_Click"
+                                        Background="{StaticResource SurfaceRaisedBrush}"/>
                             </StackPanel>
                         </Border>
                     </Grid>
