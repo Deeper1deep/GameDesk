@@ -90,7 +90,9 @@ public sealed class LauncherPipeServer(
             AutoFlush = true
         };
 
-        var line = await reader.ReadLineAsync(cancellationToken);
+        using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        requestTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+        var line = await reader.ReadLineAsync(requestTimeout.Token);
         if (string.IsNullOrWhiteSpace(line) || line.Length > 4096)
         {
             await writer.WriteLineAsync("{\"error\":\"invalid-request\"}");
