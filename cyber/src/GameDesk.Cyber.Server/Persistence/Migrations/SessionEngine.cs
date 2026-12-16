@@ -38,10 +38,15 @@ public sealed class SessionEngine : Migration
                 table.CheckConstraint("CK_CyberPricingSettings_RoundingBucketPositive", "RoundingBucketMilliseconds > 0");
             });
 
-        migrationBuilder.InsertData(
-            table: "CyberPricingSettings",
-            columns: new[] { "Id", "HourlyRateMinor", "MinimumChargeMinor", "RoundingBucketMilliseconds", "RoundingMode", "UpdatedAtUtc" },
-            values: new object[] { 1, 0L, 0L, 60_000L, "Nearest", DateTimeOffset.UnixEpoch });
+        // This repository keeps hand-authored migrations without generated model snapshots.
+        // Use provider SQL for the singleton seed so migration SQL generation does not
+        // depend on an absent target-model entity mapping.
+        migrationBuilder.Sql("""
+            INSERT INTO "CyberPricingSettings"
+                ("Id", "HourlyRateMinor", "MinimumChargeMinor", "RoundingBucketMilliseconds", "RoundingMode", "UpdatedAtUtc")
+            VALUES
+                (1, 0, 0, 60000, 'Nearest', '1970-01-01 00:00:00+00:00');
+            """);
 
         migrationBuilder.CreateTable(
             name: "CyberSessionEvents",
