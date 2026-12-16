@@ -77,14 +77,14 @@ class InvoiceDeviceTest {
 
     @Before
     fun setUp() {
-        out = File(context.getExternalFilesDir(null), "invoice").apply { deleteRecursively(); mkdirs() }
+        out = File(context.getExternalFilesDir(null), "invoice").apply { mkdirs() }
     }
 
     @After
     fun export() {
-        File(out, "notes.txt").writeText(notes.toString())
-        device.executeShellCommand("rm -rf /data/local/tmp/invoice")
-        device.executeShellCommand("cp -r ${out.absolutePath} /data/local/tmp/invoice")
+        File(out, "notes-${System.nanoTime()}.txt").writeText(notes.toString())
+        device.executeShellCommand("mkdir -p /data/local/tmp/invoice")
+        device.executeShellCommand("cp -r ${out.absolutePath}/. /data/local/tmp/invoice/")
         device.executeShellCommand("chmod -R a+rX /data/local/tmp/invoice")
     }
 

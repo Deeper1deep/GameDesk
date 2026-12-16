@@ -49,7 +49,7 @@ jobs:
             echo
             echo "=====END $(basename "$f")====="
           done
-          [ -f evidence/invoice/notes.txt ] && sed 's/^/NOTE: /' evidence/invoice/notes.txt || true
+          for n in evidence/invoice/notes-*.txt; do [ -f "$n" ] && sed "s/^/NOTE: /" "$n"; done || true
       - name: Test report
         if: always()
         run: |
