@@ -22,22 +22,27 @@ A Windows background service installed per client PC. It maintains device identi
 
 ### GameDesk Launcher
 
-A separate interactive application running in the customer's Windows user session. It shows the approved game library, session time, notices, and expiry state. It communicates with the Agent through a restricted local IPC channel. A Windows Service must not attempt to display UI in Session 0.
+A separate interactive application running in the customer's Windows user session. It shows the approved game library, session time, notices, and expiry state. It communicates with the Agent through a restricted local IPC channel. A Windows Service must not attempt to show UI in Session 0.
 
 ### Android
 
 The existing Android application remains standalone-capable. Connected mode is optional and uses a versioned API. It must not connect to or share the server's SQLite file directly.
 
+## Language and UI decision
+
+Use C#/.NET 10 LTS for server, Windows Manager, PC Agent, and Launcher. Use ASP.NET Core for server APIs, Worker Services/Windows Service hosting for background processes, and WPF/MVVM for the desktop UIs. Continue using Kotlin/Jetpack Compose for Android.
+
+Rust is technically capable of Windows integration, but is not selected for the initial implementation because 50 client PCs do not justify the added cross-language/tooling boundary. Reconsider Rust only for a measured, isolated component with a demonstrated performance need.
+
 ## Initial technology decisions
 
-- Target framework: .NET 10 LTS for a stable production baseline.
+- Target framework: .NET 10 LTS, with current monthly servicing patches.
 - Server: ASP.NET Core minimal APIs and hosted background services.
 - Persistence: EF Core with SQLite for the first local deployment.
 - Real-time events: SignalR after authentication and authorization are implemented.
 - Windows integrations: separate .NET Worker Service and interactive desktop processes.
+- Desktop UI: WPF with MVVM for stable Windows-specific workflows.
 - Android: retain Kotlin, Jetpack Compose, Room, and the current standalone architecture.
-
-.NET 10 is selected as the LTS track rather than moving production infrastructure to the newly released STS track. Keep runtime and NuGet packages on supported servicing patches. See Microsoft's current [support policy](https://dotnet.microsoft.com/en-us/platform/support/policy).
 
 ## Data ownership
 
@@ -76,4 +81,4 @@ The server must continue session accounting when Manager closes. Agents must rec
 
 ## Repository boundary
 
-Cyber source is isolated under \`cyber/\` on a feature branch. The Android project and its production update repository are unchanged. A later repository split can be done without changing the API contracts.
+Cyber source is isolated under `cyber/` on a feature branch. The Android project and its production update repository are unchanged. A later repository split can be done without changing the API contracts.

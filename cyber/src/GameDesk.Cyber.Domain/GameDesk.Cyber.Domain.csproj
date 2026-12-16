@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>GameDesk.Cyber.Domain</RootNamespace>
+    <AssemblyName>GameDesk.Cyber.Domain</AssemblyName>
+  </PropertyGroup>
+</Project>
