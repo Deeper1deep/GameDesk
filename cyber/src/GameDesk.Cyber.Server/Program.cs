@@ -42,6 +42,7 @@ builder.Services.AddScoped<CyberManagerAuthService>();
 builder.Services.AddScoped<CyberDevicePairingService>();
 builder.Services.AddScoped<CyberSessionService>();
 builder.Services.AddScoped<CyberDeviceCommandService>();
+builder.Services.AddScoped<CyberGameService>();
 builder.Services.AddSingleton<ITimeSource, ServerTimeSource>();
 builder.Services.AddHostedService<CyberDevicePresenceWorker>();
 builder.Services.AddHostedService<CyberSessionExpiryWorker>();
@@ -230,6 +231,71 @@ app.MapPost("/api/v1/devices/{deviceId:guid}/commands", async (
     }
 }).RequireAuthorization("ShopManagers");
 
+app.MapGet("/api/v1/games", async (
+    CyberGameService games,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await games.GetCatalogAsync(cancellationToken)))
+    .RequireAuthorization("ShopManagers");
+
+app.MapPost("/api/v1/games", async (
+    SaveCyberGameRequest request,
+    CyberGameService games,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        return Results.Created(
+            "/api/v1/games",
+            await games.CreateAsync(request, cancellationToken));
+    }
+    catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+}).RequireAuthorization("ShopManagers");
+
+app.MapPut("/api/v1/games/{gameId:guid}", async (
+    Guid gameId,
+    SaveCyberGameRequest request,
+    CyberGameService games,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var updated = await games.UpdateAsync(gameId, request, cancellationToken);
+        return updated is null ? Results.NotFound() : Results.Ok(updated);
+    }
+    catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+}).RequireAuthorization("ShopManagers");
+
+app.MapGet("/api/v1/devices/{deviceId:guid}/games/installations", async (
+    Guid deviceId,
+    CyberGameService games,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await games.GetDeviceInstallationsAsync(deviceId, cancellationToken)))
+    .RequireAuthorization("ShopManagers");
+
+app.MapPut("/api/v1/devices/{deviceId:guid}/games/{gameId:guid}/installation", async (
+    Guid deviceId,
+    Guid gameId,
+    SaveCyberGameInstallationRequest request,
+    CyberGameService games,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        var saved = await games.SaveInstallationAsync(deviceId, gameId, request, cancellationToken);
+        return saved is null ? Results.NotFound() : Results.Ok(saved);
+    }
+    catch (ArgumentException exception)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+}).RequireAuthorization("ShopManagers");
+
 app.MapPost("/api/v1/devices/pairing-invitations", async (
     ClaimsPrincipal user,
     CyberDevicePairingService pairing,
@@ -305,6 +371,38 @@ app.MapGet("/api/v1/agent/session-state", async (
     var session = await sessions.GetOpenSessionForDeviceAsync(deviceId.Value, cancellationToken);
     return Results.Ok(session);
 }).RequireRateLimiting("AgentPolling");
+
+app.MapGet("/api/v1/agent/games", async (
+    HttpContext context,
+    CyberDevicePairingService pairing,
+    CyberGameService games,
+    CancellationToken cancellationToken) =>
+{
+    var deviceId = await pairing.GetAuthenticatedDeviceIdAsync(
+        ReadBearerCredential(context), cancellationToken);
+    if (deviceId is null)
+        return Results.Unauthorized();
+
+    return Results.Ok(await games.GetAvailableGamesForDeviceAsync(deviceId.Value, cancellationToken));
+}).RequireRateLimiting("AgentPolling");
+
+app.MapPost("/api/v1/agent/games/{gameId:guid}/launch", async (
+    Guid gameId,
+    HttpContext context,
+    CyberDevicePairingService pairing,
+    CyberGameService games,
+    CancellationToken cancellationToken) =>
+{
+    var deviceId = await pairing.GetAuthenticatedDeviceIdAsync(
+        ReadBearerCredential(context), cancellationToken);
+    if (deviceId is null)
+        return Results.Unauthorized();
+
+    var grant = await games.AuthorizeLaunchAsync(deviceId.Value, gameId, cancellationToken);
+    return grant is null
+        ? Results.Conflict(new { error = "session-or-game-not-authorized" })
+        : Results.Ok(grant);
+}).RequireRateLimiting("SensitiveApi");
 
 app.MapGet("/api/v1/settings/pricing", async (
     CyberSessionService sessions,
