@@ -64,6 +64,14 @@ public sealed class AuthAndPairing : Migration
 
         migrationBuilder.AddColumn<string>(
             name: "CredentialHash", table: "CyberDevices", type: "TEXT", maxLength: 64, nullable: true);
+        migrationBuilder.AddColumn<double>(
+            name: "CpuUsagePercent", table: "CyberDevices", type: "REAL", nullable: true);
+        migrationBuilder.AddColumn<long>(
+            name: "MemoryUsedBytes", table: "CyberDevices", type: "INTEGER", nullable: true);
+        migrationBuilder.AddColumn<long>(
+            name: "MemoryTotalBytes", table: "CyberDevices", type: "INTEGER", nullable: true);
+        migrationBuilder.AddColumn<long>(
+            name: "FreeDiskBytes", table: "CyberDevices", type: "INTEGER", nullable: true);
 
         migrationBuilder.CreateIndex("IX_CyberUsers_NormalizedUserName", "CyberUsers", "NormalizedUserName", unique: true);
         migrationBuilder.CreateIndex("IX_CyberUsers_IsEnabled", "CyberUsers", "IsEnabled");
@@ -79,6 +87,10 @@ public sealed class AuthAndPairing : Migration
     {
         migrationBuilder.DropIndex("IX_CyberDevices_CredentialHash", "CyberDevices");
         migrationBuilder.DropColumn("CredentialHash", "CyberDevices");
+        migrationBuilder.DropColumn("CpuUsagePercent", "CyberDevices");
+        migrationBuilder.DropColumn("MemoryUsedBytes", "CyberDevices");
+        migrationBuilder.DropColumn("MemoryTotalBytes", "CyberDevices");
+        migrationBuilder.DropColumn("FreeDiskBytes", "CyberDevices");
         migrationBuilder.DropTable("CyberPairingInvitations");
         migrationBuilder.DropTable("CyberManagerTokens");
         migrationBuilder.DropTable("CyberUsers");

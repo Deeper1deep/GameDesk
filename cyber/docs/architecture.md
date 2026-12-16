@@ -53,6 +53,20 @@ Rust is technically capable of Windows integration, but is not selected for the 
 - No automatic full-snapshot overwrite of active server data.
 - Synchronization uses stable IDs, API versions, idempotency keys, audit records, explicit conflict handling, and verified backups.
 
+## Authentication and device enrollment
+
+- First-run Owner bootstrap is loopback-only and requires an out-of-repository secret supplied through the server environment.
+- Manager passwords use salted PBKDF2-SHA256 verifiers; plaintext passwords are never persisted.
+- Manager access tokens are random 256-bit opaque credentials; only SHA-256 hashes are stored. Sessions expire after eight hours and support revocation.
+- Role authorization protects device pairing and management operations.
+- Device pairing invitations are one-use, six-digit codes with a five-minute expiry.
+- Each enrolled Agent receives a unique device credential once; the server stores only its hash.
+- Agent credentials must be stored using Windows DPAPI, never in plain-text files or logs.
+- Authentication and enrollment endpoints are rate-limited.
+- Non-loopback HTTP is rejected. LAN operation remains disabled until TLS provisioning and firewall configuration are available.
+
+This is a foundation: remote device commands, certificate lifecycle, full audit coverage, and device revocation UI still need implementation.
+
 ## Session timing and crash recovery
 
 The server is the only billing authority. Client-reported time is informational only.

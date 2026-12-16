@@ -75,7 +75,8 @@ public sealed class CyberDevicePairingService(CyberDbContext database, TimeProvi
         DeviceEnrollmentRequest request,
         CancellationToken cancellationToken)
     {
-        if (request.PairingCode.Length != 6 ||
+        if (string.IsNullOrWhiteSpace(request.PairingCode) ||
+            request.PairingCode.Length != 6 ||
             !request.PairingCode.All(char.IsDigit) ||
             !Guid.TryParse(request.DeviceCode, out var installId) ||
             !ValidText(request.DisplayName, 120) ||

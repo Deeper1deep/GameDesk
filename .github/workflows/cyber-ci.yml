@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Build, test, and smoke test Cyber Server
+    name: Build, test, and end-to-end smoke test Cyber Server
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -40,19 +40,22 @@ jobs:
         working-directory: cyber
         run: dotnet test tests/GameDesk.Cyber.Domain.Tests/GameDesk.Cyber.Domain.Tests.csproj --configuration Release
 
-      - name: Verify database migration and health endpoints
+      - name: Verify migrations, owner login, pairing, and device heartbeat
         working-directory: cyber
         shell: pwsh
         run: |
-          $server = Start-Process -FilePath "dotnet" -ArgumentList @("run", "--project", "src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj", "--configuration", "Release", "--no-build") -PassThru -WindowStyle Hidden
+          $env:GameDesk__Cyber__BootstrapSecret = "ci-only-bootstrap-secret-with-at-least-32-characters"
+          $server = $null
           try {
+            $server = Start-Process -FilePath "dotnet" -ArgumentList @("run", "--project", "src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj", "--configuration", "Release", "--no-build") -PassThru -WindowStyle Hidden
+            $baseUrl = "http://127.0.0.1:5180"
             $ready = $false
             for ($attempt = 0; $attempt -lt 30; $attempt++) {
               if ($server.HasExited) {
                 throw "Cyber Server exited before becoming ready."
               }
               try {
-                $response = Invoke-RestMethod -Uri "http://127.0.0.1:5180/health/ready" -TimeoutSec 2
+                $response = Invoke-RestMethod -Uri "$baseUrl/health/ready" -TimeoutSec 2
                 if ($response.status -eq "ready") {
                   $ready = $true
                   break
@@ -65,9 +68,84 @@ jobs:
             if (-not $ready) {
               throw "Cyber Server did not become ready within 30 seconds."
             }
+
+            $bootstrapBody = @{
+              bootstrapSecret = $env:GameDesk__Cyber__BootstrapSecret
+              userName = "ci-owner"
+              displayName = "CI Owner"
+              password = "Test Owner Password 2026!"
+            } | ConvertTo-Json -Compress
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/auth/bootstrap" -ContentType "application/json" -Body $bootstrapBody | Out-Null
+
+            $loginBody = @{
+              userName = "ci-owner"
+              password = "Test Owner Password 2026!"
+            } | ConvertTo-Json -Compress
+            $login = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/auth/login" -ContentType "application/json" -Body $loginBody
+            if ([string]::IsNullOrWhiteSpace($login.accessToken)) {
+              throw "Login did not return an access token."
+            }
+            $managerHeaders = @{ Authorization = "Bearer $($login.accessToken)" }
+
+            $me = Invoke-RestMethod -Uri "$baseUrl/api/v1/auth/me" -Headers $managerHeaders
+            if ($me.role -ne "Owner") {
+              throw "The authenticated user did not have the Owner role."
+            }
+
+            $pairing = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/devices/pairing-invitations" -Headers $managerHeaders
+            if ($pairing.code.Length -ne 6) {
+              throw "The server did not issue a six-digit device pairing code."
+            }
+
+            $deviceCode = [guid]::NewGuid().ToString()
+            $enrollBody = @{
+              pairingCode = $pairing.code
+              deviceCode = $deviceCode
+              displayName = "CI PC 01"
+              machineName = "CI-PC-01"
+              operatingSystem = "Windows Server CI"
+              agentVersion = "0.0.1-ci"
+              launcherVersion = "0.0.1-ci"
+            } | ConvertTo-Json -Compress
+            $device = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/devices/enroll" -ContentType "application/json" -Body $enrollBody
+            if ([string]::IsNullOrWhiteSpace($device.deviceCredential)) {
+              throw "Device enrollment did not return a device credential."
+            }
+
+            $deviceHeaders = @{ Authorization = "Bearer $($device.deviceCredential)" }
+            $heartbeatBody = @{
+              hasActiveSession = $true
+              cpuUsagePercent = 12.5
+              memoryUsedBytes = 1048576
+              memoryTotalBytes = 2097152
+              freeDiskBytes = 1073741824
+              agentVersion = "0.0.2-ci"
+              launcherVersion = "0.0.2-ci"
+            } | ConvertTo-Json -Compress
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/devices/heartbeat" -Headers $deviceHeaders -ContentType "application/json" -Body $heartbeatBody | Out-Null
+
+            $devices = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
+            $registered = $devices | Where-Object { $_.deviceCode -eq $deviceCode } | Select-Object -First 1
+            if ($null -eq $registered -or $registered.status -ne "Busy" -or $registered.cpuUsagePercent -ne 12.5) {
+              throw "Device heartbeat state was not persisted correctly."
+            }
+
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/auth/logout" -Headers $managerHeaders | Out-Null
+            $revoked = $false
+            try {
+              Invoke-RestMethod -Uri "$baseUrl/api/v1/auth/me" -Headers $managerHeaders | Out-Null
+            }
+            catch {
+              $statusCode = $_.Exception.Response.StatusCode.value__
+              if ($statusCode -eq 401) { $revoked = $true } else { throw }
+            }
+            if (-not $revoked) {
+              throw "Logout did not revoke the manager access token."
+            }
           }
           finally {
-            if (-not $server.HasExited) {
+            Remove-Item Env:GameDesk__Cyber__BootstrapSecret -ErrorAction SilentlyContinue
+            if ($null -ne $server -and -not $server.HasExited) {
               Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
             }
           }

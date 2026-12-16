@@ -40,4 +40,8 @@ The initial server binds to loopback only. Do not expose it to the LAN until aut
 
 ## Current scope
 
-The initial server provides process liveness/readiness endpoints and a versioned SQLite schema foundation. The domain library now carries the first exact billing implementation with regression vectors from Android. The server deliberately does not expose device-control or financial-write endpoints yet. Those operations must not be enabled before authentication, authorization, idempotency, audit logging, and recovery rules are implemented.
+The server now provides process health endpoints, owner bootstrap, password login, revocable manager tokens, role-protected pairing invitations, one-use device enrollment, per-device credentials, and device heartbeats. It still does not expose remote device-control commands or financial-write endpoints.
+
+For first-run owner setup, set `GameDesk__Cyber__BootstrapSecret` in the dedicated server process environment to a random secret of at least 32 characters. Call `POST /api/v1/auth/bootstrap` from loopback once with that secret, a username, display name, and a password of at least 12 characters. Remove the bootstrap secret after setup. The owner signs in using `POST /api/v1/auth/login`; subsequent Manager requests use the returned Bearer token. Pairing invitations are created through `POST /api/v1/devices/pairing-invitations`, expire after five minutes, and can be redeemed once at `POST /api/v1/devices/enroll`. The Agent receives its device credential once and must persist it using Windows DPAPI. Heartbeats are sent to `POST /api/v1/devices/heartbeat`.
+
+The server remains loopback-bound by default. Non-loopback HTTP is rejected; LAN operation requires TLS configuration. Do not consider the PC Agent, Windows Manager, Launcher, remote commands, or the complete security lifecycle finished yet.
