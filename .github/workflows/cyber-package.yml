@@ -23,14 +23,19 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Restore all Cyber projects
+      - name: Restore all Cyber projects for Windows x64
         working-directory: cyber
         shell: pwsh
         run: |
-          dotnet restore src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj
-          dotnet restore src/GameDesk.Cyber.Manager/GameDesk.Cyber.Manager.csproj
-          dotnet restore src/GameDesk.Cyber.Agent/GameDesk.Cyber.Agent.csproj
-          dotnet restore src/GameDesk.Cyber.Launcher/GameDesk.Cyber.Launcher.csproj
+          $ErrorActionPreference = "Stop"
+          dotnet restore src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj --runtime win-x64
+          if ($LASTEXITCODE -ne 0) { throw "Server restore failed." }
+          dotnet restore src/GameDesk.Cyber.Manager/GameDesk.Cyber.Manager.csproj --runtime win-x64
+          if ($LASTEXITCODE -ne 0) { throw "Manager restore failed." }
+          dotnet restore src/GameDesk.Cyber.Agent/GameDesk.Cyber.Agent.csproj --runtime win-x64
+          if ($LASTEXITCODE -ne 0) { throw "Agent restore failed." }
+          dotnet restore src/GameDesk.Cyber.Launcher/GameDesk.Cyber.Launcher.csproj --runtime win-x64
+          if ($LASTEXITCODE -ne 0) { throw "Launcher restore failed." }
       - name: Publish self-contained Windows x64 components
         working-directory: cyber
         shell: pwsh
@@ -48,10 +53,12 @@ jobs:
             $destination = Join-Path $root $item.Name
             dotnet publish $item.Project --configuration Release --runtime win-x64 --self-contained true --no-restore -p:PublishSingleFile=false -p:PublishTrimmed=false -o $destination
             if ($LASTEXITCODE -ne 0) { throw "Publish failed for $($item.Name)." }
+            $exe = Join-Path $destination ("GameDesk.Cyber." + $item.Name + ".exe")
+            if (-not (Test-Path $exe)) { throw "Expected executable missing for $($item.Name): $exe" }
           }
           Copy-Item "package/Start-Demo.ps1" $root
           Copy-Item "package/README-TESTING.md" $root
-          $sha = "\${{ github.sha }}"
+          $sha = $env:GITHUB_SHA
           Set-Content -Path (Join-Path $root "BUILD.txt") -Value ("GameDesk Cyber test build" + [Environment]::NewLine + "Commit: " + $sha + [Environment]::NewLine + "Runtime: self-contained win-x64")
           $zip = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Windows-x64-Test.zip"
           Compress-Archive -Path (Join-Path $root "*") -DestinationPath $zip -CompressionLevel Optimal
@@ -61,6 +68,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: GameDesk-Cyber-Windows-x64-Test
-          path: \${{ env.PACKAGE_PATH }}
+          path: ${{ env.PACKAGE_PATH }}
           if-no-files-found: error
           retention-days: 14
