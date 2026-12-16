@@ -9,6 +9,8 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
     public DbSet<CyberSession> Sessions => Set<CyberSession>();
     public DbSet<CyberCommandReceipt> CommandReceipts => Set<CyberCommandReceipt>();
     public DbSet<CyberDeviceCommand> DeviceCommands => Set<CyberDeviceCommand>();
+    public DbSet<CyberGame> Games => Set<CyberGame>();
+    public DbSet<CyberGameInstallation> GameInstallations => Set<CyberGameInstallation>();
     public DbSet<CyberUser> Users => Set<CyberUser>();
     public DbSet<CyberManagerToken> ManagerTokens => Set<CyberManagerToken>();
     public DbSet<CyberPairingInvitation> PairingInvitations => Set<CyberPairingInvitation>();
@@ -93,6 +95,35 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.HasIndex(x => new { x.DeviceId, x.Status, x.CreatedAtUtc });
             entity.HasIndex(x => new { x.Status, x.LeaseExpiresAtUtc });
             entity.HasIndex(x => x.ExpiresAtUtc);
+        });
+
+        modelBuilder.Entity<CyberGame>(entity =>
+        {
+            entity.ToTable("CyberGames", table =>
+            {
+                table.HasCheckConstraint("CK_CyberGames_SortOrderNonNegative", "SortOrder >= 0");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).HasMaxLength(100).IsRequired();
+            entity.Property(x => x.Description).HasMaxLength(500).IsRequired();
+            entity.Property(x => x.Category).HasMaxLength(40).IsRequired();
+            entity.HasIndex(x => x.Name).IsUnique();
+            entity.HasIndex(x => new { x.IsEnabled, x.SortOrder });
+        });
+
+        modelBuilder.Entity<CyberGameInstallation>(entity =>
+        {
+            entity.ToTable("CyberGameInstallations");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.ExecutablePath).HasMaxLength(1024).IsRequired();
+            entity.Property(x => x.WorkingDirectory).HasMaxLength(1024).IsRequired();
+            entity.Property(x => x.Arguments).HasMaxLength(1024).IsRequired();
+            entity.HasOne(x => x.Game).WithMany(x => x.Installations)
+                .HasForeignKey(x => x.GameId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Device).WithMany().HasForeignKey(x => x.DeviceId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(x => new { x.DeviceId, x.GameId }).IsUnique();
+            entity.HasIndex(x => new { x.DeviceId, x.IsEnabled });
         });
 
         modelBuilder.Entity<CyberUser>(entity =>
