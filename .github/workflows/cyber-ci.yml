@@ -240,6 +240,35 @@ jobs:
               throw "Automatic session expiry did not return the connected PC to Online."
             }
 
+            # Verify the authenticated server-to-Agent command delivery and receipt path.
+            $commandBody = @{
+              commandType = "RequestHealth"
+              idempotencyKey = [guid]::NewGuid().ToString()
+            } | ConvertTo-Json -Compress
+            $queuedCommand = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/devices/$($device.deviceId)/commands" -Headers $managerHeaders -ContentType "application/json" -Body $commandBody
+            if ($queuedCommand.status -ne "Pending") {
+              throw "Manager command was not persisted as Pending."
+            }
+
+            $agentHeaders = @{ Authorization = "Bearer $($device.deviceCredential)" }
+            $agentCommand = Invoke-RestMethod -Uri "$baseUrl/api/v1/agent/commands/next" -Headers $agentHeaders
+            if ($agentCommand.commandId -ne $queuedCommand.commandId -or $agentCommand.commandType -ne "RequestHealth") {
+              throw "Agent did not receive the queued command for its own device."
+            }
+
+            $completionBody = @{
+              succeeded = $true
+              resultCode = "health-requested"
+              resultMessage = "CI Agent sent a fresh heartbeat."
+            } | ConvertTo-Json -Compress
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/agent/commands/$($agentCommand.commandId)/complete" -Headers $agentHeaders -ContentType "application/json" -Body $completionBody | Out-Null
+
+            $commandHistory = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices/$($device.deviceId)/commands" -Headers $managerHeaders
+            $completedCommand = $commandHistory | Where-Object { $_.commandId -eq $queuedCommand.commandId } | Select-Object -First 1
+            if ($null -eq $completedCommand -or $completedCommand.status -ne "Completed" -or $completedCommand.resultCode -ne "health-requested") {
+              throw "Agent command completion was not recorded in the command history."
+            }
+
             Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/auth/logout" -Headers $managerHeaders | Out-Null
             $revoked = $false
             try {
