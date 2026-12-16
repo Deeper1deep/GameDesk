@@ -6,10 +6,13 @@ using System.Text.Json;
 
 namespace GameDesk.Cyber.Agent.Services;
 
-public sealed record LauncherPipeRequest(string Type);
+public sealed record LauncherPipeRequest(string Type, Guid? GameId = null);
+public sealed record LauncherPipeError(string ErrorCode, string Message);
 
 public sealed class LauncherPipeServer(
     LauncherStateStore stateStore,
+    AgentApiClient api,
+    AgentIdentityStore identityStore,
     ILogger<LauncherPipeServer> logger) : BackgroundService
 {
     private const string PipeName = "GameDeskCyberLauncher";
@@ -109,14 +112,63 @@ public sealed class LauncherPipeServer(
             return;
         }
 
-        if (!string.Equals(request?.Type, "GetState", StringComparison.Ordinal))
+        if (string.Equals(request?.Type, "GetState", StringComparison.Ordinal))
         {
-            await writer.WriteLineAsync("{\"error\":\"unsupported-operation\"}");
+            var snapshot = stateStore.GetSnapshot();
+            await writer.WriteLineAsync(JsonSerializer.Serialize(snapshot, JsonOptions));
             return;
         }
 
-        var snapshot = stateStore.GetSnapshot();
-        var response = JsonSerializer.Serialize(snapshot, JsonOptions);
-        await writer.WriteLineAsync(response);
+        if (!string.Equals(request?.Type, "LaunchGame", StringComparison.Ordinal) ||
+            request.GameId is null || request.GameId == Guid.Empty)
+        {
+            await writer.WriteLineAsync(JsonSerializer.Serialize(
+                new LauncherPipeError("unsupported-operation", "The requested local operation is not supported."),
+                JsonOptions));
+            return;
+        }
+
+        var currentState = stateStore.GetSnapshot();
+        if (!currentState.ServerConnected || !currentState.CanLaunchGames ||
+            !currentState.AvailableGames.Any(x => x.GameId == request.GameId.Value))
+        {
+            await writer.WriteLineAsync(JsonSerializer.Serialize(
+                new LauncherPipeError("session-not-authorized", "An active session and an assigned game are required."),
+                JsonOptions));
+            return;
+        }
+
+        try
+        {
+            var identity = identityStore.Load();
+            if (identity is null)
+                throw new InvalidOperationException("The PC Agent has not been paired.");
+
+            var grant = await api.RequestGameLaunchAsync(identity, request.GameId.Value, requestTimeout.Token);
+            if (!Path.IsPathFullyQualified(grant.ExecutablePath) ||
+                !string.Equals(Path.GetExtension(grant.ExecutablePath), ".exe", StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(grant.ExecutablePath) ||
+                !Path.IsPathFullyQualified(grant.WorkingDirectory) ||
+                !Directory.Exists(grant.WorkingDirectory))
+            {
+                await writer.WriteLineAsync(JsonSerializer.Serialize(
+                    new LauncherPipeError("game-not-installed", "The configured game executable or working directory is missing on this PC."),
+                    JsonOptions));
+                return;
+            }
+
+            await writer.WriteLineAsync(JsonSerializer.Serialize(grant, JsonOptions));
+        }
+        catch (Exception exception) when (
+            exception is HttpRequestException or
+            InvalidOperationException or
+            IOException or
+            UnauthorizedAccessException)
+        {
+            logger.LogWarning(exception, "GameDesk denied a local game launch request.");
+            await writer.WriteLineAsync(JsonSerializer.Serialize(
+                new LauncherPipeError("launch-denied", "The server could not authorize this game launch."),
+                JsonOptions));
+        }
     }
 }
