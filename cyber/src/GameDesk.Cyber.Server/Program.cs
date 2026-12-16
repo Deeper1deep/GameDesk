@@ -569,7 +569,7 @@ static bool TryGetActorId(ClaimsPrincipal user, out Guid id) =>
 static string GetDeviceCredentialPartitionKey(HttpContext context)
 {
     const string bearerPrefix = "Bearer ";
-    var authorization = context.Request.Headers.Authorization.ToString();
+    var authorization = context.Request.Headers["Authorization"].ToString();
     var credential = authorization.StartsWith(bearerPrefix, StringComparison.OrdinalIgnoreCase)
         ? authorization[bearerPrefix.Length..].Trim()
         : string.Empty;
