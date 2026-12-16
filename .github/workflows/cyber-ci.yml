@@ -1,0 +1,35 @@
+name: GameDesk Cyber CI
+
+on:
+  push:
+    branches:
+      - feature/cyber-foundation
+    paths:
+      - "cyber/**"
+      - ".github/workflows/cyber-ci.yml"
+  pull_request:
+    paths:
+      - "cyber/**"
+      - ".github/workflows/cyber-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-server:
+    name: Build Cyber Server
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore cyber/src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj
+
+      - name: Build
+        run: dotnet build cyber/src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj --configuration Release --no-restore
