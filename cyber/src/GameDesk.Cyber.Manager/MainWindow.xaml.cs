@@ -265,7 +265,7 @@ public partial class MainWindow : Window
         SetBusy(true);
         try
         {
-            var duration = minutes == 0 ? null : checked(minutes * 60_000L);
+            long? duration = minutes == 0 ? null : checked(minutes * 60_000L);
             var customer = string.IsNullOrWhiteSpace(NewSessionCustomerBox.Text)
                 ? null
                 : NewSessionCustomerBox.Text.Trim();
