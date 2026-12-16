@@ -1,0 +1,13 @@
+<Application x:Class="GameDesk.Cyber.Launcher.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             StartupUri="MainWindow.xaml">
+    <Application.Resources>
+        <SolidColorBrush x:Key="LauncherBackground" Color="#0B1220"/>
+        <SolidColorBrush x:Key="LauncherSurface" Color="#131F31"/>
+        <SolidColorBrush x:Key="LauncherPrimary" Color="#8175DF"/>
+        <SolidColorBrush x:Key="LauncherAccent" Color="#38A6A0"/>
+        <SolidColorBrush x:Key="LauncherText" Color="#EEF2F8"/>
+        <SolidColorBrush x:Key="LauncherMuted" Color="#A7B2C3"/>
+    </Application.Resources>
+</Application>
