@@ -291,6 +291,21 @@ app.MapPost("/api/v1/agent/commands/{commandId:guid}/complete", async (
     return accepted ? Results.NoContent() : Results.Unauthorized();
 }).RequireRateLimiting("SensitiveApi");
 
+app.MapGet("/api/v1/agent/session-state", async (
+    HttpContext context,
+    CyberDevicePairingService pairing,
+    CyberSessionService sessions,
+    CancellationToken cancellationToken) =>
+{
+    var deviceId = await pairing.GetAuthenticatedDeviceIdAsync(
+        ReadBearerCredential(context), cancellationToken);
+    if (deviceId is null)
+        return Results.Unauthorized();
+
+    var session = await sessions.GetOpenSessionForDeviceAsync(deviceId.Value, cancellationToken);
+    return Results.Ok(session);
+}).RequireRateLimiting("AgentPolling");
+
 app.MapGet("/api/v1/settings/pricing", async (
     CyberSessionService sessions,
     CancellationToken cancellationToken) =>
