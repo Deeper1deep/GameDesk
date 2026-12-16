@@ -9,7 +9,8 @@ public sealed class AgentWorker(
     ILogger<AgentWorker> logger,
     IOptionsMonitor<AgentOptions> options,
     AgentApiClient api,
-    AgentIdentityStore identityStore) : BackgroundService
+    AgentIdentityStore identityStore,
+    LauncherStateStore launcherState) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -92,7 +93,8 @@ public sealed class AgentWorker(
 
         await Task.WhenAll(
             RunHeartbeatLoopAsync(identity, options, stoppingToken),
-            RunCommandLoopAsync(identity, options, stoppingToken));
+            RunCommandLoopAsync(identity, options, stoppingToken),
+            RunSessionStateLoopAsync(identity, launcherState, stoppingToken));
     }
 
     private async Task RunHeartbeatLoopAsync(
@@ -122,6 +124,38 @@ public sealed class AgentWorker(
             }
         }
         while (await timer.WaitForNextTickAsync(cancellationToken));
+    }
+
+    private async Task RunSessionStateLoopAsync(
+        AgentIdentity identity,
+        LauncherStateStore stateStore,
+        CancellationToken cancellationToken)
+    {
+        while (!cancellationToken.IsCancellationRequested)
+        {
+            try
+            {
+                var session = await api.GetSessionStateAsync(identity, cancellationToken);
+                stateStore.Update(session, DateTimeOffset.UtcNow);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                logger.LogWarning(exception, "Could not refresh the local GameDesk Launcher session state.");
+            }
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+        }
     }
 
     private async Task RunCommandLoopAsync(
