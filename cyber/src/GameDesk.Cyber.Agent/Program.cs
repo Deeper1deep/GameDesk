@@ -15,5 +15,6 @@ builder.Services.AddHttpClient<AgentApiClient>();
 builder.Services.AddSingleton<AgentIdentityStore>();
 builder.Services.AddSingleton<LauncherStateStore>();
 builder.Services.AddHostedService<AgentWorker>();
+builder.Services.AddHostedService<LauncherPipeServer>();
 
 await builder.Build().RunAsync();
