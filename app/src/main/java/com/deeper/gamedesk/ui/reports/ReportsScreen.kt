@@ -338,6 +338,7 @@ fun ReportsScreen(viewModel: ReportsViewModel = appViewModel { ReportsViewModel(
                             paymentMethodLabel = model.paymentMethod?.label(),
                             symbol = symbol,
                             csvHeaders = receiptCsvHeaders,
+                            logoUri = state.logoUri,
                             onDismiss = { viewModel.dismissReceipt() },
                         )
                     }

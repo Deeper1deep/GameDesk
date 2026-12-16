@@ -204,6 +204,7 @@ fun HomeScreen(
                         paymentMethodLabel = model.paymentMethod?.label(),
                         symbol = symbol,
                         csvHeaders = receiptCsvHeaders,
+                        logoUri = state.logoUri,
                         onDismiss = { viewModel.dismissReceipt() },
                     )
                 }

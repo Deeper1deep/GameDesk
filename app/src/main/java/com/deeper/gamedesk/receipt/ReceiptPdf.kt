@@ -2,7 +2,7 @@ package com.deeper.gamedesk.receipt
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.Paint
+import android.graphics.Bitmap
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
@@ -19,7 +19,7 @@ import java.util.Locale
 /**
  * Renders a receipt to a PDF and hands the receipt files (PDF and CSV) to other apps: share
  * through the receipts FileProvider, or print through [PrintManager]. The PDF is drawn
- * right-aligned, one text line per row, paginated when a long receipt runs past one A4 page.
+ * by [InvoicePainter] (right-to-left, paginated when a long receipt runs past one A4 page).
  * No new dependencies: [PdfDocument], [PdfRenderer], [PrintManager], and FileProvider are
  * platform or androidx.core, which the app already uses.
  */
@@ -27,59 +27,37 @@ object ReceiptPdf {
 
     private const val PAGE_WIDTH = 595
     private const val PAGE_HEIGHT = 842
-    private const val MARGIN = 36f
-    private const val LINE_HEIGHT = 22f
 
-    /** Renders [model] to `cacheDir/receipts/receipt-<kind>-<now>.pdf` and returns the file. */
+    /**
+     * Renders [model] to `cacheDir/receipts/receipt-<kind>-<now>.pdf` and returns the file. The page
+     * is the branded invoice: [InvoicePainter] lays [invoiceContent] out (the same structure the
+     * on-screen preview shows), with the shop [logo] when there is one.
+     */
     fun renderPdf(
         context: Context,
         model: ReceiptModel,
         labels: ReceiptLabels,
         paymentMethodLabel: String?,
         symbol: String,
+        logo: Bitmap? = null,
     ): File {
-        val lines = receiptText(model, labels, paymentMethodLabel, symbol)
-        val titlePaint = Paint().apply {
-            textSize = 18f
-            isFakeBoldText = true
-            textAlign = Paint.Align.RIGHT
-        }
-        val totalPaint = Paint().apply {
-            textSize = 13f
-            isFakeBoldText = true
-            textAlign = Paint.Align.RIGHT
-        }
-        val linePaint = Paint().apply {
-            textSize = 12f
-            textAlign = Paint.Align.RIGHT
-        }
+        val content = invoiceContent(model, labels, paymentMethodLabel, symbol)
+        val painter = InvoicePainter(InvoiceFonts.load(context), content, logo)
         val document = PdfDocument()
         try {
-            var pageNumber = 1
-            var page = document.startPage(
-                PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create(),
-            )
-            var y = MARGIN + LINE_HEIGHT
-            lines.forEachIndexed { index, line ->
-                if (y + LINE_HEIGHT > PAGE_HEIGHT - MARGIN) {
-                    document.finishPage(page)
-                    pageNumber++
-                    page = document.startPage(
-                        PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create(),
-                    )
-                    y = MARGIN + LINE_HEIGHT
+            val count = painter.pageCount
+            for (index in 0 until count) {
+                val page = document.startPage(
+                    PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, index + 1).create(),
+                )
+                val pageLabel = if (count > 1) {
+                    context.getString(R.string.receipt_page_of, index + 1, count)
+                } else {
+                    null
                 }
-                val paint = when {
-                    index == 0 -> titlePaint
-                    line.startsWith(labels.total) -> totalPaint
-                    else -> linePaint
-                }
-                if (line.isNotEmpty()) {
-                    page.canvas.drawText(line, PAGE_WIDTH - MARGIN, y, paint)
-                }
-                y += LINE_HEIGHT
+                painter.drawPage(page.canvas, index, pageLabel)
+                document.finishPage(page)
             }
-            document.finishPage(page)
             val dir = File(context.cacheDir, "receipts").apply { mkdirs() }
             val file = File(
                 dir,

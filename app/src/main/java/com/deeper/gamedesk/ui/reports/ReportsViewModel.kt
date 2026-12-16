@@ -58,6 +58,8 @@ data class ReportsUiState(
     val currencySymbol: String = "",
     /** Shop name from settings; blank means the screen should use the app name. */
     val shopName: String = "",
+    /** Shop logo URI from settings, or null when none was chosen. */
+    val logoUri: String? = null,
     /** Payment methods the debt-payment dialog may offer, from settings. */
     val paymentMethods: List<PaymentMethod> = PaymentMethod.entries,
     /** Presentation gate for the closing actions; the repository enforces DAY_CLOSING. */
@@ -141,6 +143,7 @@ class ReportsViewModel(private val container: AppContainer) : ActionViewModel() 
             closings = closings,
             currencySymbol = settings.currencySymbol,
             shopName = settings.shopName,
+            logoUri = settings.logoUri,
             paymentMethods = settings.enabledMethods(),
         )
     }

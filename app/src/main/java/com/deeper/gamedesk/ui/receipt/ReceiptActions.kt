@@ -1,7 +1,6 @@
 package com.deeper.gamedesk.ui.receipt
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
@@ -16,7 +15,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import com.deeper.gamedesk.R
 import com.deeper.gamedesk.receipt.ReceiptCsvHeaders
 import com.deeper.gamedesk.receipt.ReceiptKind
@@ -24,11 +22,11 @@ import com.deeper.gamedesk.receipt.ReceiptLabels
 import com.deeper.gamedesk.receipt.ReceiptModel
 import com.deeper.gamedesk.receipt.ReceiptPdf
 import com.deeper.gamedesk.receipt.receiptCsv
-import com.deeper.gamedesk.receipt.receiptText
+import com.deeper.gamedesk.receipt.invoiceContent
 import com.deeper.gamedesk.ui.common.GDButton
 import com.deeper.gamedesk.ui.common.GDButtonStyle
 import com.deeper.gamedesk.ui.common.GDCard
-import com.deeper.gamedesk.ui.theme.Spacing
+import com.deeper.gamedesk.ui.common.ShopLogoDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,6 +43,13 @@ fun rememberReceiptLabels(): ReceiptLabels = ReceiptLabels(
     paymentMethod = stringResource(R.string.receipt_payment_method),
     customer = stringResource(R.string.receipt_customer),
     points = stringResource(R.string.receipt_points),
+    itemHeader = stringResource(R.string.receipt_col_item),
+    quantityHeader = stringResource(R.string.receipt_col_qty),
+    amountHeader = stringResource(R.string.receipt_col_amount),
+    dateLabel = stringResource(R.string.receipt_date),
+    sessionReferenceLabel = stringResource(R.string.receipt_ref_session),
+    saleReferenceLabel = stringResource(R.string.receipt_ref_sale),
+    thanks = stringResource(R.string.receipt_thanks),
 )
 
 /** The CSV column headers from resources. */
@@ -76,30 +81,18 @@ fun ReceiptActionsCard(
     csvHeaders: ReceiptCsvHeaders,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    logoUri: String? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var failed by remember { mutableStateOf(false) }
-    val lines = remember(model, labels, paymentMethodLabel, symbol) {
-        receiptText(model, labels, paymentMethodLabel, symbol)
+    val content = remember(model, labels, paymentMethodLabel, symbol) {
+        invoiceContent(model, labels, paymentMethodLabel, symbol)
     }
     val jobName = if (model.kind == ReceiptKind.SESSION) labels.sessionTitle else labels.saleTitle
 
     GDCard(modifier = modifier.fillMaxWidth()) {
-        Text(
-            text = jobName,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-            lines.filter { it.isNotEmpty() }.forEach { line ->
-                Text(
-                    text = line,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        InvoicePreview(content = content, logoUri = logoUri)
         GDButton(
             text = stringResource(R.string.receipt_print),
             onClick = {
@@ -107,7 +100,10 @@ fun ReceiptActionsCard(
                     failed = false
                     try {
                         val file = withContext(Dispatchers.IO) {
-                            ReceiptPdf.renderPdf(context, model, labels, paymentMethodLabel, symbol)
+                            // The logo is decoded here, off the main thread; no logo, or one that
+                            // cannot be read, simply leaves the invoice without it.
+                            val logo = logoUri?.let { ShopLogoDecoder.decode(context.contentResolver, it, 256) }
+                            ReceiptPdf.renderPdf(context, model, labels, paymentMethodLabel, symbol, logo)
                         }
                         ReceiptPdf.printPdf(context, file, jobName)
                     } catch (e: Exception) {
@@ -124,7 +120,10 @@ fun ReceiptActionsCard(
                     failed = false
                     try {
                         val file = withContext(Dispatchers.IO) {
-                            ReceiptPdf.renderPdf(context, model, labels, paymentMethodLabel, symbol)
+                            // The logo is decoded here, off the main thread; no logo, or one that
+                            // cannot be read, simply leaves the invoice without it.
+                            val logo = logoUri?.let { ShopLogoDecoder.decode(context.contentResolver, it, 256) }
+                            ReceiptPdf.renderPdf(context, model, labels, paymentMethodLabel, symbol, logo)
                         }
                         ReceiptPdf.sharePdf(context, file)
                     } catch (e: Exception) {
