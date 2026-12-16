@@ -31,6 +31,26 @@ public sealed record DeviceSummary(
 
 public sealed record PairingInvitation(string Code, DateTimeOffset ExpiresAtUtc);
 
+public sealed record CyberPricing(
+    long HourlyRateMinor,
+    long MinimumChargeMinor,
+    long RoundingBucketMilliseconds,
+    string RoundingMode,
+    DateTimeOffset UpdatedAtUtc);
+
+public sealed record CyberSessionSummary(
+    Guid SessionId,
+    Guid DeviceId,
+    string DeviceName,
+    string? CustomerName,
+    string Status,
+    DateTimeOffset StartedAtUtc,
+    DateTimeOffset? EndedAtUtc,
+    long ActiveMilliseconds,
+    long EstimatedPlayChargeMinor,
+    long HourlyRateMinor,
+    long? PlannedDurationMilliseconds);
+
 public sealed class CyberApiClient : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -66,6 +86,7 @@ public sealed class CyberApiClient : IDisposable
         var message = response.StatusCode switch
         {
             System.Net.HttpStatusCode.Unauthorized => "The one-time setup secret is incorrect.",
+            System.Net.HttpStatusCode.Forbidden => "Owner setup must be completed from the server's secure setup flow.",
             System.Net.HttpStatusCode.Conflict => "An owner account has already been created.",
             System.Net.HttpStatusCode.BadRequest => "Check the username, display name, and password. Passwords must contain at least 12 characters.",
             System.Net.HttpStatusCode.ServiceUnavailable => "The server has no bootstrap secret configured. Set GameDesk__Cyber__BootstrapSecret on the server first.",
@@ -102,33 +123,64 @@ public sealed class CyberApiClient : IDisposable
             : accessToken;
     }
 
-    public async Task<ManagerIdentity> GetIdentityAsync(CancellationToken cancellationToken = default)
-    {
-        using var request = AuthorizedRequest(HttpMethod.Get, "api/v1/auth/me");
-        using var response = await _http.SendAsync(request, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<ManagerIdentity>(JsonOptions, cancellationToken)
-            ?? throw new InvalidOperationException("The server returned an empty identity.");
-    }
+    public Task<ManagerIdentity> GetIdentityAsync(CancellationToken cancellationToken = default) =>
+        GetAuthorizedAsync<ManagerIdentity>("api/v1/auth/me", cancellationToken);
 
-    public async Task<IReadOnlyList<DeviceSummary>> GetDevicesAsync(CancellationToken cancellationToken = default)
-    {
-        using var request = AuthorizedRequest(HttpMethod.Get, "api/v1/devices");
-        using var response = await _http.SendAsync(request, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<List<DeviceSummary>>(JsonOptions, cancellationToken)
-            ?? [];
-    }
+    public Task<IReadOnlyList<DeviceSummary>> GetDevicesAsync(CancellationToken cancellationToken = default) =>
+        GetAuthorizedListAsync<DeviceSummary>("api/v1/devices", cancellationToken);
 
-    public async Task<PairingInvitation> CreatePairingInvitationAsync(CancellationToken cancellationToken = default)
-    {
-        using var request = AuthorizedRequest(HttpMethod.Post, "api/v1/devices/pairing-invitations");
-        request.Content = JsonContent.Create(new { });
-        using var response = await _http.SendAsync(request, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<PairingInvitation>(JsonOptions, cancellationToken)
-            ?? throw new InvalidOperationException("The server returned an empty pairing invitation.");
-    }
+    public Task<PairingInvitation> CreatePairingInvitationAsync(CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<PairingInvitation>("api/v1/devices/pairing-invitations", new { }, cancellationToken);
+
+    public Task<CyberPricing> GetPricingAsync(CancellationToken cancellationToken = default) =>
+        GetAuthorizedAsync<CyberPricing>("api/v1/settings/pricing", cancellationToken);
+
+    public Task<CyberPricing> UpdatePricingAsync(
+        long hourlyRateMinor,
+        long minimumChargeMinor,
+        long roundingBucketMilliseconds,
+        string roundingMode,
+        CancellationToken cancellationToken = default) =>
+        SendAuthorizedAsync<CyberPricing>(
+            HttpMethod.Put,
+            "api/v1/settings/pricing",
+            new { hourlyRateMinor, minimumChargeMinor, roundingBucketMilliseconds, roundingMode },
+            cancellationToken);
+
+    public Task<IReadOnlyList<CyberSessionSummary>> GetOpenSessionsAsync(
+        CancellationToken cancellationToken = default) =>
+        GetAuthorizedListAsync<CyberSessionSummary>("api/v1/sessions/open", cancellationToken);
+
+    public Task<CyberSessionSummary> StartSessionAsync(
+        Guid deviceId,
+        string? customerName,
+        long? plannedDurationMilliseconds,
+        CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<CyberSessionSummary>(
+            "api/v1/sessions/start",
+            new
+            {
+                deviceId,
+                customerName,
+                plannedDurationMilliseconds,
+                idempotencyKey = Guid.NewGuid()
+            },
+            cancellationToken);
+
+    public Task<CyberSessionSummary> PauseSessionAsync(
+        Guid sessionId,
+        CancellationToken cancellationToken = default) =>
+        SessionActionAsync(sessionId, "pause", cancellationToken);
+
+    public Task<CyberSessionSummary> ResumeSessionAsync(
+        Guid sessionId,
+        CancellationToken cancellationToken = default) =>
+        SessionActionAsync(sessionId, "resume", cancellationToken);
+
+    public Task<CyberSessionSummary> EndSessionAsync(
+        Guid sessionId,
+        CancellationToken cancellationToken = default) =>
+        SessionActionAsync(sessionId, "end", cancellationToken);
 
     public async Task LogoutAsync(CancellationToken cancellationToken = default)
     {
@@ -137,6 +189,55 @@ public sealed class CyberApiClient : IDisposable
         if (!response.IsSuccessStatusCode && response.StatusCode != System.Net.HttpStatusCode.Unauthorized)
             response.EnsureSuccessStatusCode();
         _accessToken = null;
+    }
+
+    private Task<CyberSessionSummary> SessionActionAsync(
+        Guid sessionId,
+        string action,
+        CancellationToken cancellationToken) =>
+        PostAuthorizedAsync<CyberSessionSummary>(
+            $"api/v1/sessions/{sessionId:D}/{action}",
+            new { idempotencyKey = Guid.NewGuid() },
+            cancellationToken);
+
+    private async Task<T> GetAuthorizedAsync<T>(string path, CancellationToken cancellationToken)
+    {
+        using var request = AuthorizedRequest(HttpMethod.Get, path);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The server returned an empty response.");
+    }
+
+    private async Task<IReadOnlyList<T>> GetAuthorizedListAsync<T>(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        using var request = AuthorizedRequest(HttpMethod.Get, path);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<List<T>>(JsonOptions, cancellationToken)
+            ?? [];
+    }
+
+    private async Task<T> PostAuthorizedAsync<T>(
+        string path,
+        object body,
+        CancellationToken cancellationToken) =>
+        await SendAuthorizedAsync<T>(HttpMethod.Post, path, body, cancellationToken);
+
+    private async Task<T> SendAuthorizedAsync<T>(
+        HttpMethod method,
+        string path,
+        object body,
+        CancellationToken cancellationToken)
+    {
+        using var request = AuthorizedRequest(method, path);
+        request.Content = JsonContent.Create(body, options: JsonOptions);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The server returned an empty response.");
     }
 
     private HttpRequestMessage AuthorizedRequest(HttpMethod method, string path)
