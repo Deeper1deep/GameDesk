@@ -23,8 +23,7 @@
                 </Border>
                 <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
                     <TextBlock Text="GAMEDESK" FontSize="21" FontWeight="Bold" />
-                    <TextBlock Text="CYBER LAUNCHER" FontSize="10" Foreground="{StaticResource LauncherMuted}"
-                               CharacterSpacing="220"/>
+                    <TextBlock Text="CYBER LAUNCHER" FontSize="10" Foreground="{StaticResource LauncherMuted}"/>
                 </StackPanel>
             </StackPanel>
             <Border HorizontalAlignment="Right" VerticalAlignment="Center"
@@ -68,7 +67,7 @@
                                 CornerRadius="20" Padding="34,22" Margin="0,30,0,0">
                             <StackPanel>
                                 <TextBlock Text="TIME REMAINING" FontSize="11" FontWeight="SemiBold"
-                                           Foreground="{StaticResource LauncherMuted}" CharacterSpacing="180"
+                                           Foreground="{StaticResource LauncherMuted}"
                                            HorizontalAlignment="Center"/>
                                 <TextBlock x:Name="RemainingTimeText" Text="00:00:00"
                                            FontSize="56" FontWeight="Bold"
@@ -83,7 +82,7 @@
                             CornerRadius="16" Padding="22" Margin="0,24,0,0">
                         <StackPanel>
                             <TextBlock Text="GAME LIBRARY" FontSize="12" FontWeight="Bold"
-                                       Foreground="{StaticResource LauncherAccent}" CharacterSpacing="180"/>
+                                       Foreground="{StaticResource LauncherAccent}"/>
                             <TextBlock Text="The shop has not configured its game library yet."
                                        FontSize="15" Foreground="{StaticResource LauncherMuted}" Margin="0,8,0,0"/>
                         </StackPanel>
