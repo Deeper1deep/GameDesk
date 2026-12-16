@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   build-and-test:
-    name: Build, test, and end-to-end smoke test Cyber Server
+    name: Build, test, and end-to-end smoke test Cyber
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -35,6 +35,14 @@ jobs:
       - name: Build server
         working-directory: cyber
         run: dotnet build src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj --configuration Release --no-restore
+
+      - name: Restore Windows Manager
+        working-directory: cyber
+        run: dotnet restore src/GameDesk.Cyber.Manager/GameDesk.Cyber.Manager.csproj
+
+      - name: Build Windows Manager
+        working-directory: cyber
+        run: dotnet build src/GameDesk.Cyber.Manager/GameDesk.Cyber.Manager.csproj --configuration Release --no-restore
 
       - name: Test domain business rules
         working-directory: cyber

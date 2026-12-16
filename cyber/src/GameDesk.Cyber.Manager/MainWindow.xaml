@@ -1,0 +1,102 @@
+<Window x:Class="GameDesk.Cyber.Manager.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="GameDesk Cyber Manager"
+        Width="1240" Height="780" MinWidth="980" MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource WindowBrush}">
+    <Grid Margin="28">
+        <Grid x:Name="LoginView" Visibility="Visible">
+            <Border Width="440" Padding="34" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="18">
+                <StackPanel>
+                    <TextBlock Text="GAMEDESK" FontSize="15" FontWeight="Bold" Foreground="{StaticResource SecondaryBrush}"/>
+                    <TextBlock Text="CYBER MANAGER" FontSize="30" FontWeight="Bold" Margin="0,4,0,5"/>
+                    <TextBlock Text="Connect to your shop server" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,26"/>
+                    <TextBlock Text="Server address" Margin="0,0,0,7" Foreground="{StaticResource MutedBrush}"/>
+                    <TextBox x:Name="ServerUrlBox" Text="http://127.0.0.1:5180" Margin="0,0,0,16"/>
+                    <TextBlock Text="Username" Margin="0,0,0,7" Foreground="{StaticResource MutedBrush}"/>
+                    <TextBox x:Name="UserNameBox" Margin="0,0,0,16"/>
+                    <TextBlock Text="Password" Margin="0,0,0,7" Foreground="{StaticResource MutedBrush}"/>
+                    <PasswordBox x:Name="PasswordBox" Margin="0,0,0,20"/>
+                    <Button x:Name="LoginButton" Content="Sign in" Height="44" Click="LoginButton_Click"/>
+                    <TextBlock x:Name="LoginErrorText" Foreground="#F28B82" TextWrapping="Wrap" Margin="0,14,0,0"/>
+                    <TextBlock Text="Local network operations • Android stays independent"
+                               Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,22,0,0"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Grid x:Name="DashboardView" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Margin="0,0,0,24">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="GAMEDESK CYBER" FontSize="13" FontWeight="Bold" Foreground="{StaticResource SecondaryBrush}"/>
+                    <TextBlock Text="Device management" FontSize="28" FontWeight="Bold" Margin="0,3,0,0"/>
+                    <TextBlock x:Name="ServerStatusText" Text="Connected to server" Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="SignedInText" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,18,0"/>
+                    <Button Content="Refresh" Click="RefreshButton_Click" Margin="0,0,10,0"/>
+                    <Button Content="Sign out" Background="{StaticResource SurfaceRaisedBrush}" Click="LogoutButton_Click"/>
+                </StackPanel>
+            </Grid>
+
+            <UniformGrid Grid.Row="1" Columns="4" Margin="0,0,0,18">
+                <Border Background="{StaticResource SurfaceBrush}" CornerRadius="12" Padding="16" Margin="0,0,10,0">
+                    <StackPanel><TextBlock Text="TOTAL DEVICES" Foreground="{StaticResource MutedBrush}" FontSize="11"/><TextBlock x:Name="TotalDevicesText" Text="0" FontSize="26" FontWeight="Bold" Margin="0,5,0,0"/></StackPanel>
+                </Border>
+                <Border Background="{StaticResource SurfaceBrush}" CornerRadius="12" Padding="16" Margin="0,0,10,0">
+                    <StackPanel><TextBlock Text="ONLINE" Foreground="{StaticResource MutedBrush}" FontSize="11"/><TextBlock x:Name="OnlineDevicesText" Text="0" FontSize="26" FontWeight="Bold" Foreground="{StaticResource SecondaryBrush}" Margin="0,5,0,0"/></StackPanel>
+                </Border>
+                <Border Background="{StaticResource SurfaceBrush}" CornerRadius="12" Padding="16" Margin="0,0,10,0">
+                    <StackPanel><TextBlock Text="BUSY" Foreground="{StaticResource MutedBrush}" FontSize="11"/><TextBlock x:Name="BusyDevicesText" Text="0" FontSize="26" FontWeight="Bold" Margin="0,5,0,0"/></StackPanel>
+                </Border>
+                <Border Background="{StaticResource SurfaceBrush}" CornerRadius="12" Padding="16">
+                    <StackPanel><TextBlock Text="OFFLINE" Foreground="{StaticResource MutedBrush}" FontSize="11"/><TextBlock x:Name="OfflineDevicesText" Text="0" FontSize="26" FontWeight="Bold" Foreground="#D99A32" Margin="0,5,0,0"/></StackPanel>
+                </Border>
+            </UniformGrid>
+
+            <Border Grid.Row="2" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="14" Padding="14">
+                <DataGrid x:Name="DevicesGrid" AutoGenerateColumns="False" IsReadOnly="True"
+                          CanUserAddRows="False" HeadersVisibility="Column"
+                          GridLinesVisibility="Horizontal" RowHeaderWidth="0"
+                          Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"
+                          BorderThickness="0" HorizontalGridLinesBrush="{StaticResource BorderBrush}"
+                          AlternatingRowBackground="#172438" RowBackground="#131D2D"
+                          ColumnHeaderHeight="40" RowHeight="42">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="DEVICE" Binding="{Binding DisplayName}" Width="1.5*"/>
+                        <DataGridTextColumn Header="STATUS" Binding="{Binding Status}" Width="*"/>
+                        <DataGridTextColumn Header="MACHINE" Binding="{Binding MachineName}" Width="*"/>
+                        <DataGridTextColumn Header="AGENT" Binding="{Binding AgentVersion}" Width="*"/>
+                        <DataGridTextColumn Header="CPU" Binding="{Binding CpuText}" Width="70"/>
+                        <DataGridTextColumn Header="RAM" Binding="{Binding MemoryText}" Width="100"/>
+                        <DataGridTextColumn Header="LAST SEEN" Binding="{Binding LastSeenText}" Width="1.2*"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Border>
+
+            <DockPanel Grid.Row="3" Margin="0,16,0,0">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                    <Button Content="Generate PC pairing code" Click="PairingButton_Click" Margin="0,0,12,0"/>
+                    <TextBlock x:Name="PairingCodeText" FontSize="20" FontWeight="Bold" VerticalAlignment="Center"
+                               Foreground="{StaticResource SecondaryBrush}"/>
+                </StackPanel>
+                <TextBlock x:Name="DashboardMessageText" DockPanel.Dock="Right" Foreground="{StaticResource MutedBrush}"
+                           VerticalAlignment="Center" HorizontalAlignment="Right"/>
+            </DockPanel>
+        </Grid>
+    </Grid>
+</Window>

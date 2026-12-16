@@ -36,7 +36,7 @@ From this directory:
     dotnet build src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj --no-restore
     dotnet test tests/GameDesk.Cyber.Domain.Tests/GameDesk.Cyber.Domain.Tests.csproj
 
-The initial server binds to loopback only. Do not expose it to the LAN until authenticated transport, device enrollment, firewall configuration, and TLS certificate provisioning are implemented and tested.
+The server binds to loopback by default. It rejects non-loopback HTTP until TLS is configured. For first-run owner setup, set `GameDesk__Cyber__BootstrapSecret` in the dedicated server process environment to a random value of at least 32 characters, then call `POST /api/v1/auth/bootstrap` once from the server machine. Remove the bootstrap secret after the owner account is created.
 
 ## Current scope
 

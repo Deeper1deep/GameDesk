@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration.AddEnvironmentVariables(prefix: "GameDesk__");
 
 var dataRoot = OperatingSystem.IsWindows()
     ? Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData)
