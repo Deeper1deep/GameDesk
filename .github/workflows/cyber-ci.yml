@@ -147,8 +147,60 @@ jobs:
 
             $devices = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
             $registered = $devices | Where-Object { $_.deviceCode -eq $deviceCode } | Select-Object -First 1
-            if ($null -eq $registered -or $registered.status -ne "Busy" -or $registered.cpuUsagePercent -ne 12.5) {
-              throw "Device heartbeat state was not persisted correctly."
+            if ($null -eq $registered -or $registered.status -ne "Online" -or $registered.cpuUsagePercent -ne 12.5) {
+              throw "Device heartbeat was not persisted, or the server incorrectly trusted client-reported session state."
+            }
+
+            # Pricing and session lifecycle are server-authoritative and idempotent.
+            $pricingBody = @{
+              hourlyRateMinor = 6000
+              minimumChargeMinor = 100
+              roundingBucketMilliseconds = 60000
+              roundingMode = "Nearest"
+            } | ConvertTo-Json -Compress
+            Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/settings/pricing" -Headers $managerHeaders -ContentType "application/json" -Body $pricingBody | Out-Null
+
+            $startKey = [guid]::NewGuid().ToString()
+            $startBody = @{
+              deviceId = $device.deviceId
+              customerName = "CI Customer"
+              plannedDurationMilliseconds = 3600000
+              idempotencyKey = $startKey
+            } | ConvertTo-Json -Compress
+            $started = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/start" -Headers $managerHeaders -ContentType "application/json" -Body $startBody
+            $replayed = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/start" -Headers $managerHeaders -ContentType "application/json" -Body $startBody
+            if ($started.sessionId -ne $replayed.sessionId -or $started.status -ne "Running") {
+              throw "Session start idempotency or initial state verification failed."
+            }
+
+            $duringSession = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
+            $busyDevice = $duringSession | Where-Object { $_.id -eq $device.deviceId } | Select-Object -First 1
+            if ($null -eq $busyDevice -or $busyDevice.status -ne "Busy") {
+              throw "Starting a session did not mark the PC as Busy."
+            }
+
+            $pauseBody = @{ idempotencyKey = [guid]::NewGuid().ToString() } | ConvertTo-Json -Compress
+            $paused = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)/pause" -Headers $managerHeaders -ContentType "application/json" -Body $pauseBody
+            if ($paused.status -ne "Paused") {
+              throw "Session pause failed."
+            }
+
+            $resumeBody = @{ idempotencyKey = [guid]::NewGuid().ToString() } | ConvertTo-Json -Compress
+            $resumed = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)/resume" -Headers $managerHeaders -ContentType "application/json" -Body $resumeBody
+            if ($resumed.status -ne "Running") {
+              throw "Session resume failed."
+            }
+
+            $endBody = @{ idempotencyKey = [guid]::NewGuid().ToString() } | ConvertTo-Json -Compress
+            $ended = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)/end" -Headers $managerHeaders -ContentType "application/json" -Body $endBody
+            if ($ended.status -ne "Completed" -or $ended.estimatedPlayChargeMinor -lt 100) {
+              throw "Session end or minimum-charge calculation failed."
+            }
+
+            $afterSession = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
+            $availableDevice = $afterSession | Where-Object { $_.id -eq $device.deviceId } | Select-Object -First 1
+            if ($null -eq $availableDevice -or $availableDevice.status -ne "Online") {
+              throw "Ending a session did not return the PC to Online."
             }
 
             Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/auth/logout" -Headers $managerHeaders | Out-Null
