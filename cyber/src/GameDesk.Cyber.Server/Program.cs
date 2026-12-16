@@ -16,8 +16,10 @@ var cyberDataDirectory = Path.Combine(dataRoot, "GameDesk", "Cyber");
 Directory.CreateDirectory(cyberDataDirectory);
 
 var defaultDatabasePath = Path.Combine(cyberDataDirectory, "gamedesk-cyber.db");
-var connectionString = builder.Configuration.GetConnectionString("CyberDatabase")
-    ?? $"Data Source={defaultDatabasePath};Foreign Keys=True;Pooling=True";
+var configuredConnectionString = builder.Configuration.GetConnectionString("CyberDatabase");
+var connectionString = !string.IsNullOrWhiteSpace(configuredConnectionString)
+    ? configuredConnectionString
+    : $"Data Source={defaultDatabasePath};Foreign Keys=True;Pooling=True";
 
 builder.Services.AddProblemDetails();
 builder.Services.AddDbContext<CyberDbContext>(options => options.UseSqlite(connectionString));
@@ -48,4 +50,6 @@ app.MapGet("/health/ready", async (CyberDbContext database, CancellationToken ca
 
 app.Run();
 
-public partial class Program;
+public partial class Program
+{
+}
