@@ -32,6 +32,20 @@ public sealed record DeviceHeartbeatRequest(
 
 public sealed class CyberDevicePairingService(CyberDbContext database, TimeProvider timeProvider)
 {
+    public async Task<Guid?> GetAuthenticatedDeviceIdAsync(
+        string? credential,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(credential))
+            return null;
+
+        var credentialHash = CyberTokenHash.Hash(credential);
+        return await database.Devices
+            .Where(x => x.CredentialHash == credentialHash && x.IsEnabled)
+            .Select(x => (Guid?)x.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+    }
+
     private static readonly TimeSpan PairingLifetime = TimeSpan.FromMinutes(5);
 
     public async Task<string> CreatePairingInvitationAsync(
