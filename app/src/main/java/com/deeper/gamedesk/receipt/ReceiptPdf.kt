@@ -89,12 +89,16 @@ object ReceiptPdf {
     }
 
     private fun shareFile(context: Context, file: File, mimeType: String, chooserTitle: String) {
+        context.startActivity(Intent.createChooser(sendIntent(context, file, mimeType), chooserTitle))
+    }
+
+    /** The ACTION_SEND intent for [file], read-only through the receipts FileProvider. */
+    fun sendIntent(context: Context, file: File, mimeType: String): Intent {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.receipts", file)
-        val intent = Intent(Intent.ACTION_SEND)
+        return Intent(Intent.ACTION_SEND)
             .setType(mimeType)
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        context.startActivity(Intent.createChooser(intent, chooserTitle))
     }
 
     /**
@@ -104,7 +108,12 @@ object ReceiptPdf {
      */
     fun printPdf(context: Context, file: File, jobName: String) {
         val printManager = context.getSystemService(Context.PRINT_SERVICE) as PrintManager
-        val adapter = object : PrintDocumentAdapter() {
+        printManager.print(jobName, printAdapter(file, jobName), null)
+    }
+
+    /** The adapter that hands [file]'s own bytes to the print framework. */
+    fun printAdapter(file: File, jobName: String): PrintDocumentAdapter {
+        return object : PrintDocumentAdapter() {
             override fun onLayout(
                 oldAttributes: android.print.PrintAttributes?,
                 newAttributes: android.print.PrintAttributes?,
@@ -148,6 +157,5 @@ object ReceiptPdf {
                 }
             }
         }
-        printManager.print(jobName, adapter, null)
     }
 }
