@@ -1,0 +1,66 @@
+name: GameDesk Cyber Test Package
+
+on:
+  push:
+    branches:
+      - feature/cyber-foundation
+    paths:
+      - "cyber/**"
+      - ".github/workflows/cyber-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package-windows:
+    name: Publish Windows Cyber test package
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Restore all Cyber projects
+        working-directory: cyber
+        shell: pwsh
+        run: |
+          dotnet restore src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj
+          dotnet restore src/GameDesk.Cyber.Manager/GameDesk.Cyber.Manager.csproj
+          dotnet restore src/GameDesk.Cyber.Agent/GameDesk.Cyber.Agent.csproj
+          dotnet restore src/GameDesk.Cyber.Launcher/GameDesk.Cyber.Launcher.csproj
+      - name: Publish self-contained Windows x64 components
+        working-directory: cyber
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $root = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Test"
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $projects = @(
+            @{ Name = "Server"; Project = "src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj" },
+            @{ Name = "Manager"; Project = "src/GameDesk.Cyber.Manager/GameDesk.Cyber.Manager.csproj" },
+            @{ Name = "Agent"; Project = "src/GameDesk.Cyber.Agent/GameDesk.Cyber.Agent.csproj" },
+            @{ Name = "Launcher"; Project = "src/GameDesk.Cyber.Launcher/GameDesk.Cyber.Launcher.csproj" }
+          )
+          foreach ($item in $projects) {
+            $destination = Join-Path $root $item.Name
+            dotnet publish $item.Project --configuration Release --runtime win-x64 --self-contained true --no-restore -p:PublishSingleFile=false -p:PublishTrimmed=false -o $destination
+            if ($LASTEXITCODE -ne 0) { throw "Publish failed for $($item.Name)." }
+          }
+          Copy-Item "package/Start-Demo.ps1" $root
+          Copy-Item "package/README-TESTING.md" $root
+          $sha = "\${{ github.sha }}"
+          Set-Content -Path (Join-Path $root "BUILD.txt") -Value ("GameDesk Cyber test build" + [Environment]::NewLine + "Commit: " + $sha + [Environment]::NewLine + "Runtime: self-contained win-x64")
+          $zip = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Windows-x64-Test.zip"
+          Compress-Archive -Path (Join-Path $root "*") -DestinationPath $zip -CompressionLevel Optimal
+          if ((Get-Item $zip).Length -lt 1000000) { throw "Package ZIP is unexpectedly small." }
+          "PACKAGE_PATH=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Upload Windows Cyber test package
+        uses: actions/upload-artifact@v4
+        with:
+          name: GameDesk-Cyber-Windows-x64-Test
+          path: \${{ env.PACKAGE_PATH }}
+          if-no-files-found: error
+          retention-days: 14
