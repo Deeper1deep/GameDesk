@@ -335,6 +335,89 @@ jobs:
               throw "Agent command completion was not recorded in the command history."
             }
 
+            # Exercise the intended 50-PC shop size using 49 additional
+            # separately paired devices and independent bearer credentials.
+            $simulatedDevices = @(
+              [pscustomobject]@{
+                DeviceId = $device.deviceId
+                DeviceCode = $device.deviceCode
+                Credential = $device.deviceCredential
+              }
+            )
+
+            for ($index = 2; $index -le 50; $index++) {
+              $invitation = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/devices/pairing-invitations" -Headers $managerHeaders
+              $simulatedCode = [guid]::NewGuid().ToString()
+              $simulatedEnrollment = @{
+                pairingCode = $invitation.code
+                deviceCode = $simulatedCode
+                displayName = "CI PC $('{0:D2}' -f $index)"
+                machineName = "CI-PC-$('{0:D2}' -f $index)"
+                operatingSystem = "Windows Server CI"
+                agentVersion = "0.0.1-ci"
+                launcherVersion = "0.0.1-ci"
+              } | ConvertTo-Json -Compress
+              $simulatedDevice = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/devices/enroll" -ContentType "application/json" -Body $simulatedEnrollment
+              if ([string]::IsNullOrWhiteSpace($simulatedDevice.deviceCredential)) {
+                throw "Device $index did not receive its own credential."
+              }
+              $simulatedDevices += [pscustomobject]@{
+                DeviceId = $simulatedDevice.deviceId
+                DeviceCode = $simulatedDevice.deviceCode
+                Credential = $simulatedDevice.deviceCredential
+              }
+            }
+
+            # Independent heartbeats must make all 50 devices online without
+            # allowing the client-supplied HasActiveSession flag to change billing state.
+            foreach ($simulated in $simulatedDevices) {
+              $simHeaders = @{ Authorization = "Bearer $($simulated.Credential)" }
+              Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/devices/heartbeat" -Headers $simHeaders -ContentType "application/json" -Body $heartbeatBody | Out-Null
+            }
+
+            $allDevices = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
+            $onlineCount = @($allDevices | Where-Object { $_.status -eq "Online" }).Count
+            if (@($allDevices).Count -ne 50 -or $onlineCount -ne 50) {
+              throw "The 50-device enrollment/heartbeat test failed. Total=$(@($allDevices).Count), online=$onlineCount."
+            }
+
+            # Start a separate paid session on every simulated PC, then verify that
+            # the authoritative open-session view contains all 50 unique devices.
+            $stressSessions = @()
+            foreach ($simulated in $simulatedDevices) {
+              $stressStart = @{
+                deviceId = $simulated.DeviceId
+                customerName = "CI 50-PC load test"
+                plannedDurationMilliseconds = 3600000
+                idempotencyKey = [guid]::NewGuid().ToString()
+              } | ConvertTo-Json -Compress
+              $stressSessions += Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/start" -Headers $managerHeaders -ContentType "application/json" -Body $stressStart
+            }
+
+            $openAfterStressStart = Invoke-RestMethod -Uri "$baseUrl/api/v1/sessions/open" -Headers $managerHeaders
+            if (@($stressSessions).Count -ne 50 -or @($openAfterStressStart).Count -ne 50) {
+              throw "The 50-device concurrent-session capacity test did not retain 50 open sessions."
+            }
+
+            # Every Agent credential must only resolve its own assigned session.
+            foreach ($simulated in $simulatedDevices) {
+              $simHeaders = @{ Authorization = "Bearer $($simulated.Credential)" }
+              $ownSession = Invoke-RestMethod -Uri "$baseUrl/api/v1/agent/session-state" -Headers $simHeaders
+              if ($ownSession.deviceId -ne $simulated.DeviceId -or $ownSession.status -ne "Running") {
+                throw "A simulated Agent received an invalid or cross-device session state."
+              }
+            }
+
+            foreach ($stressSession in $stressSessions) {
+              $stressEnd = @{ idempotencyKey = [guid]::NewGuid().ToString() } | ConvertTo-Json -Compress
+              Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($stressSession.sessionId)/end" -Headers $managerHeaders -ContentType "application/json" -Body $stressEnd | Out-Null
+            }
+
+            $openAfterStressEnd = Invoke-RestMethod -Uri "$baseUrl/api/v1/sessions/open" -Headers $managerHeaders
+            if (@($openAfterStressEnd).Count -ne 0) {
+              throw "The 50-device load test left open sessions after all end requests succeeded."
+            }
+
             Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/auth/logout" -Headers $managerHeaders | Out-Null
             $revoked = $false
             try {
