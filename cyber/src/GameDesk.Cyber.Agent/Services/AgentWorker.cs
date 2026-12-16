@@ -136,7 +136,11 @@ public sealed class AgentWorker(
             try
             {
                 var session = await api.GetSessionStateAsync(identity, cancellationToken);
-                stateStore.Update(session, DateTimeOffset.UtcNow);
+                var games = session is not null &&
+                            string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase)
+                    ? await api.GetAvailableGamesAsync(identity, cancellationToken)
+                    : [];
+                stateStore.Update(session, games, DateTimeOffset.UtcNow);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
