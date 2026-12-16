@@ -204,8 +204,8 @@ class InvoiceScreenshotTest {
 
     // ---- PDF pages -------------------------------------------------------------------------
 
-    @Test fun pdfSession() = pdf(session, logo = true, name = "invoice-pdf-session")
-    @Test fun pdfLongSale() = pdf(longSale, logo = false, name = "invoice-pdf-long-sale")
+    @Test fun pdfSession() { pdf(session, logo = true, name = "invoice-pdf-session") }
+    @Test fun pdfLongSale() { pdf(longSale, logo = false, name = "invoice-pdf-long-sale") }
 
     @Test
     fun pdfManyItemsPaginates() {
