@@ -63,12 +63,17 @@ jobs:
           $env:GameDesk__Cyber__BootstrapSecret = "ci-only-bootstrap-secret-with-at-least-32-characters"
           $server = $null
           try {
-            $server = Start-Process -FilePath "dotnet" -ArgumentList @("run", "--project", "src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj", "--configuration", "Release", "--no-build") -PassThru -WindowStyle Hidden
+            $serverOut = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-server.out.log"
+            $serverErr = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-server.err.log"
+            $serverDll = Join-Path $PWD "src/GameDesk.Cyber.Server/bin/Release/net10.0/GameDesk.Cyber.Server.dll"
+            $server = Start-Process -FilePath "dotnet" -ArgumentList @($serverDll) -PassThru -WindowStyle Hidden -RedirectStandardOutput $serverOut -RedirectStandardError $serverErr
             $baseUrl = "http://127.0.0.1:5180"
             $ready = $false
             for ($attempt = 0; $attempt -lt 30; $attempt++) {
               if ($server.HasExited) {
-                throw "Cyber Server exited before becoming ready."
+                $stdout = if (Test-Path $serverOut) { Get-Content $serverOut -Raw } else { "" }
+                $stderr = if (Test-Path $serverErr) { Get-Content $serverErr -Raw } else { "" }
+                throw "Cyber Server exited before becoming ready.`nSTDOUT:`n$stdout`nSTDERR:`n$stderr"
               }
               try {
                 $response = Invoke-RestMethod -Uri "$baseUrl/health/ready" -TimeoutSec 2
