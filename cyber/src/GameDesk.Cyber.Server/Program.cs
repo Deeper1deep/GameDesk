@@ -10,8 +10,13 @@ using GameDesk.Cyber.Server.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Hosting;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Host.UseWindowsService(options =>
+{
+    options.ServiceName = "GameDesk Cyber Server";
+});
 builder.Configuration.AddEnvironmentVariables(prefix: "GameDesk__");
 
 var dataRoot = OperatingSystem.IsWindows()
