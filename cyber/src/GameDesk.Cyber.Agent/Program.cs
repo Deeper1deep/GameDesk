@@ -13,6 +13,7 @@ builder.Services.Configure<AgentOptions>(
 
 builder.Services.AddHttpClient<AgentApiClient>();
 builder.Services.AddSingleton<AgentIdentityStore>();
+builder.Services.AddSingleton<LauncherStateStore>();
 builder.Services.AddHostedService<AgentWorker>();
 
 await builder.Build().RunAsync();
