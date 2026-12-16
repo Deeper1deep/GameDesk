@@ -63,6 +63,24 @@ public sealed record CyberSessionSummary(
     long HourlyRateMinor,
     long? PlannedDurationMilliseconds);
 
+public sealed record CyberGameCatalogItem(
+    Guid GameId,
+    string Name,
+    string Description,
+    string Category,
+    int SortOrder,
+    bool IsEnabled,
+    int InstalledDeviceCount);
+
+public sealed record CyberGameInstallationView(
+    Guid GameId,
+    Guid DeviceId,
+    string ExecutablePath,
+    string WorkingDirectory,
+    string Arguments,
+    bool IsEnabled,
+    DateTimeOffset UpdatedAtUtc);
+
 public sealed class CyberApiClient : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -158,6 +176,57 @@ public sealed class CyberApiClient : IDisposable
         PostAuthorizedAsync<CyberDeviceCommandView>(
             $"api/v1/devices/{deviceId:D}/commands",
             new { commandType, idempotencyKey = Guid.NewGuid() },
+            cancellationToken);
+
+    public Task<IReadOnlyList<CyberGameCatalogItem>> GetGamesAsync(
+        CancellationToken cancellationToken = default) =>
+        GetAuthorizedListAsync<CyberGameCatalogItem>("api/v1/games", cancellationToken);
+
+    public Task<CyberGameCatalogItem> CreateGameAsync(
+        string name,
+        string description,
+        string category,
+        int sortOrder,
+        bool isEnabled,
+        CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<CyberGameCatalogItem>(
+            "api/v1/games",
+            new { name, description, category, sortOrder, isEnabled },
+            cancellationToken);
+
+    public Task<CyberGameCatalogItem> UpdateGameAsync(
+        Guid gameId,
+        string name,
+        string description,
+        string category,
+        int sortOrder,
+        bool isEnabled,
+        CancellationToken cancellationToken = default) =>
+        SendAuthorizedAsync<CyberGameCatalogItem>(
+            HttpMethod.Put,
+            $"api/v1/games/{gameId:D}",
+            new { name, description, category, sortOrder, isEnabled },
+            cancellationToken);
+
+    public Task<IReadOnlyList<CyberGameInstallationView>> GetDeviceGameInstallationsAsync(
+        Guid deviceId,
+        CancellationToken cancellationToken = default) =>
+        GetAuthorizedListAsync<CyberGameInstallationView>(
+            $"api/v1/devices/{deviceId:D}/games/installations",
+            cancellationToken);
+
+    public Task<CyberGameInstallationView> SaveGameInstallationAsync(
+        Guid deviceId,
+        Guid gameId,
+        string executablePath,
+        string? workingDirectory,
+        string? arguments,
+        bool isEnabled,
+        CancellationToken cancellationToken = default) =>
+        SendAuthorizedAsync<CyberGameInstallationView>(
+            HttpMethod.Put,
+            $"api/v1/devices/{deviceId:D}/games/{gameId:D}/installation",
+            new { executablePath, workingDirectory, arguments, isEnabled },
             cancellationToken);
 
     public Task<CyberPricing> GetPricingAsync(CancellationToken cancellationToken = default) =>
