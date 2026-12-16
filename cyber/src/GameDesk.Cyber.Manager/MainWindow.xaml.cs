@@ -250,6 +250,9 @@ public partial class MainWindow : Window
 
     private async void GameCatalogGrid_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
+        if (_busy)
+            return;
+
         if (GameCatalogGrid.SelectedItem is not GameRow game)
         {
             SaveGameButton.Content = "Create game";
@@ -267,6 +270,9 @@ public partial class MainWindow : Window
 
     private async void GameTargetDeviceBox_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
+        if (_busy)
+            return;
+
         if (IsLoaded)
             await LoadSelectedGameInstallationAsync();
     }
