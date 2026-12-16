@@ -96,3 +96,35 @@ The server must continue session accounting when Manager closes. Agents must rec
 ## Repository boundary
 
 Cyber source is isolated under `cyber/` on a feature branch. The Android project and its production update repository are unchanged. A later repository split can be done without changing the API contracts.
+
+
+## Current implementation status — December 2026
+
+### Server-authoritative session lifecycle
+- The server owns session state, pricing snapshots, active-time calculations, and final charges.
+- A background expiry worker scans prepaid running sessions every second.
+- When a planned duration is reached, billable active time is capped at the purchased duration; the worker does not bill its scan delay.
+- Device status returns to Online only when it was still Busy; Offline and Maintenance states are preserved.
+- The manager can read active sessions and individual session history.
+
+### Durable device command queue
+- Manager commands are persisted with an idempotency key, creator identity, expiry, lease, attempt count, and execution result.
+- Agents claim commands using their own device credential and acknowledge completion.
+- Expired leases permit controlled redelivery; expired commands are not delivered.
+- The supported command allowlist currently includes Restart, Shutdown, CancelShutdown, and RequestHealth.
+- Restart and Shutdown are rejected while a device is Busy with an active session.
+- Arbitrary shell or process commands are not supported.
+
+### PC Agent and Launcher state channel
+- The Agent maintains separate heartbeat, command-polling, and session-state loops.
+- The Agent polls session state for its own paired device only.
+- The local Launcher state cache fails closed if no successful server refresh has been received for 12 seconds.
+- The Agent exposes a local read-only named pipe to interactive Windows users. The pipe denies network logons and only supports GetState.
+- The standalone WPF Launcher displays connection state, session state, and remaining time. It does not receive or store the device credential.
+
+### Current limitations — not production-complete
+- The Launcher game library is a placeholder; game catalog CRUD, per-device assignment, and approved game launching are not implemented yet.
+- Full Windows kiosk enforcement / Assigned Access setup and administrator recovery workflow are not implemented yet. Full-screen UI alone is not a security boundary.
+- The Server, Manager, Agent, and Launcher have CI build coverage; the Launcher has not yet been interactively validated on a physical Windows client.
+- A 50-device load test, signed installers, production TLS provisioning, operational backup/restore rehearsal, and Android connected-mode regression tests remain required.
+- The existing Android app and its production update channel must remain unchanged until its separate integration phase passes regression checks.
