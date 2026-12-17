@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -241,6 +242,10 @@ public sealed class GameDeploymentInstaller
             {
                 TryDeleteFile(manifestTemporary);
             }
+
+            // Disposable standard customer accounts must be able to execute and
+            // read the managed game, but must never be able to modify its binaries.
+            EnsureStandardUsersReadExecute(installRoot);
         }
         catch (Exception applyException)
         {
@@ -251,6 +256,36 @@ public sealed class GameDeploymentInstaller
 
             throw;
         }
+    }
+
+    private static void EnsureStandardUsersReadExecute(string installRoot)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Customer game permissions are managed by Windows ACLs.");
+
+        var icacls = Path.Combine(Environment.SystemDirectory, "icacls.exe");
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = icacls,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList =
+            {
+                installRoot,
+                "/grant",
+                "*S-1-5-32-545:(OI)(CI)(RX)",
+                "/T"
+            }
+        }) ?? throw new IOException("Windows could not start icacls to grant customer read/execute access to the managed game.");
+
+        if (!process.WaitForExit(120_000))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new IOException("Windows timed out while granting customer read/execute access to the managed game.");
+        }
+
+        if (process.ExitCode != 0)
+            throw new IOException($"Windows could not grant the standard Users group read/execute access to the managed game (icacls exit {process.ExitCode}).");
     }
 
     private static void BackupBeforeChange(
