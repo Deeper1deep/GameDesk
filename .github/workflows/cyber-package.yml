@@ -1,4 +1,4 @@
-name: GameDesk Cyber Test Package (Backup Restore v6)
+name: GameDesk Cyber Test Package (Backup Restore Diagnostics v7)
 
 on:
   push:
@@ -44,7 +44,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $root = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Test"
           New-Item -ItemType Directory -Force -Path $root | Out-Null
-          foreach ($scriptPath in @("package/Configure-Agent-Demo.ps1", "package/Publish-GameRelease.ps1", "package/Install-Server-Service.ps1", "package/Install-Server-Trust.ps1", "package/Install-Agent-Service.ps1", "package/Install-Manager.ps1", "package/Test-LanTls.ps1", "package/Test-ServerServiceInstall.ps1", "package/CyberBackup.Common.ps1", "package/Backup-Cyber.ps1", "package/Test-CyberBackup.ps1", "package/Restore-Cyber.ps1")) {
+          foreach ($scriptPath in @("package/Configure-Agent-Demo.ps1", "package/Publish-GameRelease.ps1", "package/Install-Server-Service.ps1", "package/Install-Server-Trust.ps1", "package/Install-Agent-Service.ps1", "package/Install-Manager.ps1", "package/Test-LanTls.ps1", "package/Test-ServerServiceInstall.ps1", "package/CyberBackup.Common.ps1", "package/Backup-Cyber.ps1", "package/Test-CyberBackup.ps1", "package/Restore-Cyber.ps1", "package/Get-CyberDiagnostics.ps1")) {
             $tokens = $null
             $parseErrors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $scriptPath), [ref]$tokens, [ref]$parseErrors) | Out-Null
@@ -74,6 +74,7 @@ jobs:
           Copy-Item "package/Backup-Cyber.ps1" $root
           Copy-Item "package/Test-CyberBackup.ps1" $root
           Copy-Item "package/Restore-Cyber.ps1" $root
+          Copy-Item "package/Get-CyberDiagnostics.ps1" $root
           Copy-Item "package/README-TESTING.md" $root
           $sha = $env:GITHUB_SHA
           Set-Content -Path (Join-Path $root "BUILD.txt") -Value ("GameDesk Cyber test build" + [Environment]::NewLine + "Commit: " + $sha + [Environment]::NewLine + "Runtime: self-contained win-x64")
