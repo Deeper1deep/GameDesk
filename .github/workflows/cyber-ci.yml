@@ -159,6 +159,16 @@ jobs:
               throw "The authenticated user did not have the Owner role."
             }
 
+            # Force construction of the session/game services before any session is started.
+            $initialPricing = Invoke-RestMethod -Uri "$baseUrl/api/v1/settings/pricing" -Headers $managerHeaders
+            if ($initialPricing.isConfigured -ne $false -or $initialPricing.hourlyRateMinor -ne 0) {
+              throw "A fresh database must report pricing as not configured."
+            }
+            $initialGames = Invoke-RestMethod -Uri "$baseUrl/api/v1/games" -Headers $managerHeaders
+            if (@($initialGames).Count -ne 0) {
+              throw "A fresh database unexpectedly contains games."
+            }
+
             $pairing = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/devices/pairing-invitations" -Headers $managerHeaders
             if ($pairing.code.Length -ne 6) {
               throw "The server did not issue a six-digit device pairing code."
@@ -215,6 +225,37 @@ jobs:
             if ($null -eq $registered -or $registered.status -ne "Online" -or $registered.cpuUsagePercent -ne 12.5) {
               throw "Device heartbeat was not persisted, or the server incorrectly trusted client-reported session state."
             }
+
+            # The migration zero-rate sentinel must never create a billable session.
+            $unconfiguredStartBody = @{
+              deviceId = $device.deviceId
+              customerName = "Pricing guard test"
+              plannedDurationMilliseconds = $null
+              idempotencyKey = [guid]::NewGuid().ToString()
+            } | ConvertTo-Json -Compress
+            $pricingGuardWorked = $false
+            try {
+              Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/start" -Headers $managerHeaders -ContentType "application/json" -Body $unconfiguredStartBody | Out-Null
+            }
+            catch {
+              if ($_.Exception.Response.StatusCode.value__ -eq 503) { $pricingGuardWorked = $true } else { throw }
+            }
+            if (-not $pricingGuardWorked) { throw "A session was accepted before an hourly rate had been configured." }
+
+            $zeroPricingBody = @{
+              hourlyRateMinor = 0
+              minimumChargeMinor = 0
+              roundingBucketMilliseconds = 60000
+              roundingMode = "Up"
+            } | ConvertTo-Json -Compress
+            $zeroPricingRejected = $false
+            try {
+              Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/settings/pricing" -Headers $managerHeaders -ContentType "application/json" -Body $zeroPricingBody | Out-Null
+            }
+            catch {
+              if ($_.Exception.Response.StatusCode.value__ -eq 400) { $zeroPricingRejected = $true } else { throw }
+            }
+            if (-not $zeroPricingRejected) { throw "The pricing endpoint accepted an hourly rate of zero." }
 
             # Pricing and session lifecycle are server-authoritative and idempotent.
             $pricingBody = @{
