@@ -27,7 +27,8 @@ public sealed record CyberPricingView(
     long MinimumChargeMinor,
     long RoundingBucketMilliseconds,
     string RoundingMode,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    bool IsConfigured);
 
 public sealed record CyberSessionView(
     Guid SessionId,
@@ -63,7 +64,7 @@ public sealed class CyberSessionService(
         string roundingMode,
         CancellationToken cancellationToken)
     {
-        if (hourlyRateMinor < 0 || minimumChargeMinor < 0 ||
+        if (hourlyRateMinor <= 0 || minimumChargeMinor < 0 ||
             roundingBucketMilliseconds is < 1_000 or > 3_600_000 ||
             !Enum.TryParse<BucketMode>(roundingMode, true, out var mode))
             throw new SessionServiceException(SessionServiceError.InvalidRequest, "Pricing values are invalid.");
@@ -430,5 +431,6 @@ public sealed class CyberSessionService(
 
     private static CyberPricingView ToPricingView(CyberPricingSettings settings) =>
         new(settings.HourlyRateMinor, settings.MinimumChargeMinor,
-            settings.RoundingBucketMilliseconds, settings.RoundingMode, settings.UpdatedAtUtc);
+            settings.RoundingBucketMilliseconds, settings.RoundingMode, settings.UpdatedAtUtc,
+            settings.HourlyRateMinor > 0);
 }

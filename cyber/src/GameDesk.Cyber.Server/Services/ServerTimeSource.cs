@@ -34,16 +34,15 @@ public sealed class ServerTimeSource : ITimeSource
                 }
             }
         }
-        catch (Exception exception) when (
-            exception is ManagementException or
-            System.Runtime.InteropServices.COMException or
-            UnauthorizedAccessException or
-            InvalidOperationException)
+        catch (Exception exception)
         {
+            // WMI can be unavailable under Wine, restricted service accounts, or
+            // Windows installations without the expected management provider.
+            // Session timing remains valid using the monotonic uptime estimate.
             logger.LogWarning(exception, "Could not read Windows boot identity through WMI; using an uptime estimate.");
         }
 
-        var estimatedBootTime = DateTimeOffset.UtcNow
+        var estimatedBootTime = _timeProvider.GetUtcNow()
             .AddMilliseconds(-Environment.TickCount64)
             .ToUnixTimeMilliseconds();
         return Math.DivRem(estimatedBootTime, 60_000L, out _);
