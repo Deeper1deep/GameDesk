@@ -84,7 +84,7 @@ class BackupDayOpeningsTest {
     }
 
     @Test
-    fun exportCarriesDayOpeningsInAChecksummedV6File() = runBlocking {
+    fun exportCarriesDayOpeningsInAChecksummedV6File(): Unit = runBlocking {
         seed(a, DayOpening("2026-12-01", 50_000, 111), DayOpening("2026-12-02", 75_000, 222))
         val root = JSONObject(exportText(a))
         assertEquals(6, root.getInt("formatVersion"))
@@ -97,7 +97,7 @@ class BackupDayOpeningsTest {
     }
 
     @Test
-    fun restoreIntoACleanDatabaseBringsTheOpeningsBack() = runBlocking {
+    fun restoreIntoACleanDatabaseBringsTheOpeningsBack(): Unit = runBlocking {
         seed(a, DayOpening("2026-12-01", 50_000, 111), DayOpening("2026-12-02", 75_000, 222))
         val json = exportText(a)
         assertTrue(b.backup.importJson(json) is Outcome.Ok)
@@ -105,7 +105,7 @@ class BackupDayOpeningsTest {
     }
 
     @Test
-    fun restoreOverAnExistingDatabaseReplacesStaleOpenings() = runBlocking {
+    fun restoreOverAnExistingDatabaseReplacesStaleOpenings(): Unit = runBlocking {
         seed(a, DayOpening("2026-12-02", 75_000, 222))
         // The target already has a stale float for another date and a different one for the same date.
         seed(b, DayOpening("2026-11-15", 10_000, 1), DayOpening("2026-12-02", 999, 2))
@@ -114,7 +114,7 @@ class BackupDayOpeningsTest {
     }
 
     @Test
-    fun encryptedBackupRoundTripKeepsTheOpenings() = runBlocking {
+    fun encryptedBackupRoundTripKeepsTheOpenings(): Unit = runBlocking {
         seed(a, DayOpening("2026-12-01", 50_000, 111))
         val out = ByteArrayOutputStream()
         assertTrue(a.backup.exportEncryptedTo(out, "كلمة-سر-قوية-123".toCharArray()) is Outcome.Ok)
@@ -125,7 +125,7 @@ class BackupDayOpeningsTest {
     }
 
     @Test
-    fun aV5FileWithoutOpeningsStillImportsAndLeavesNoStaleOpenings() = runBlocking {
+    fun aV5FileWithoutOpeningsStillImportsAndLeavesNoStaleOpenings(): Unit = runBlocking {
         val root = JSONObject(exportText(a))
         root.put("formatVersion", 5)
         root.remove("dayOpenings")
@@ -136,7 +136,7 @@ class BackupDayOpeningsTest {
     }
 
     @Test
-    fun tamperedOpeningsAreRejectedAndTheLiveDataIsUntouched() = runBlocking {
+    fun tamperedOpeningsAreRejectedAndTheLiveDataIsUntouched(): Unit = runBlocking {
         seed(a, DayOpening("2026-12-01", 50_000, 111))
         val root = JSONObject(exportText(a))
         root.getJSONArray("dayOpenings").getJSONObject(0).put("openingCashMinor", 1)
@@ -160,17 +160,17 @@ class BackupDayOpeningsTest {
         .put("businessDate", date).put("openingCashMinor", cash).put("recordedAtWall", 5L)
 
     @Test
-    fun negativeFloatIsRejectedBeforeTouchingTheDatabase() = runBlocking {
+    fun negativeFloatIsRejectedBeforeTouchingTheDatabase(): Unit = runBlocking {
         assertRejectedWith(JSONArray().put(row("2026-12-01", -1)))
     }
 
     @Test
-    fun duplicateDateIsRejectedBeforeTouchingTheDatabase() = runBlocking {
+    fun duplicateDateIsRejectedBeforeTouchingTheDatabase(): Unit = runBlocking {
         assertRejectedWith(JSONArray().put(row("2026-12-01", 1)).put(row("2026-12-01", 2)))
     }
 
     @Test
-    fun malformedDateIsRejectedBeforeTouchingTheDatabase() = runBlocking {
+    fun malformedDateIsRejectedBeforeTouchingTheDatabase(): Unit = runBlocking {
         assertRejectedWith(JSONArray().put(row("not-a-date", 1)))
     }
 }

@@ -57,7 +57,7 @@ class StationSupplierPermissionTest {
     }
 
     @Test
-    fun cashierCannotManageStationsOrPricing() = runBlocking {
+    fun cashierCannotManageStationsOrPricing(): Unit = runBlocking {
         h.activateAndSignInOwner()
         val stationId = stations.add(stationDraft()).value()
         signInAs(StaffHarness.CASHIER_ROLE, StaffHarness.CASHIER_PHONE)
@@ -72,7 +72,7 @@ class StationSupplierPermissionTest {
     }
 
     @Test
-    fun managerManagesStationsAndPricingByDefault() = runBlocking {
+    fun managerManagesStationsAndPricingByDefault(): Unit = runBlocking {
         h.activateAndSignInOwner()
         signInAs(StaffHarness.MANAGER_ROLE, StaffHarness.MANAGER_PHONE)
 
@@ -83,7 +83,7 @@ class StationSupplierPermissionTest {
     }
 
     @Test
-    fun stationEditWithoutPricingGrantCannotChangeTheRate() = runBlocking {
+    fun stationEditWithoutPricingGrantCannotChangeTheRate(): Unit = runBlocking {
         h.activateAndSignInOwner()
         val stationId = stations.add(stationDraft()).value()
         val managerId = h.createStaff("مدير", StaffHarness.MANAGER_PHONE, StaffHarness.MANAGER_ROLE)
@@ -105,7 +105,7 @@ class StationSupplierPermissionTest {
     }
 
     @Test
-    fun cashierCannotManageSuppliersOrTheirMoney() = runBlocking {
+    fun cashierCannotManageSuppliersOrTheirMoney(): Unit = runBlocking {
         h.activateAndSignInOwner()
         val supplierId = suppliers.add(SupplierDraft("مورد", null, null, null)).value()
         val productId = products.add(ProductDraft("بيبسي", "مشروبات", 1_000, null, 10, 0, true)).value()
@@ -143,7 +143,7 @@ class StationSupplierPermissionTest {
     }
 
     @Test
-    fun managerRunsSupplierWorkflow() = runBlocking {
+    fun managerRunsSupplierWorkflow(): Unit = runBlocking {
         h.activateAndSignInOwner()
         val productId = products.add(ProductDraft("بيبسي", "مشروبات", 1_000, null, 10, 0, true)).value()
         signInAs(StaffHarness.MANAGER_ROLE, StaffHarness.MANAGER_PHONE)
@@ -160,7 +160,7 @@ class StationSupplierPermissionTest {
     }
 
     @Test
-    fun ownerHasFullAccess() = runBlocking {
+    fun ownerHasFullAccess(): Unit = runBlocking {
         h.activateAndSignInOwner()
         val stationId = stations.add(stationDraft()).value()
         stations.update(stationId, stationDraft(1, 5_000L)).value()
@@ -172,7 +172,7 @@ class StationSupplierPermissionTest {
     }
 
     @Test
-    fun signedOutStaffModeIsDeniedEverywhere() = runBlocking {
+    fun signedOutStaffModeIsDeniedEverywhere(): Unit = runBlocking {
         h.activateAndSignInOwner()
         h.authentication.signOut().value()
         assertEquals(FailReason.UNAUTHORIZED, stations.add(stationDraft()).failureReason())
@@ -183,7 +183,7 @@ class StationSupplierPermissionTest {
     }
 
     @Test
-    fun coldStartGivesExistingManagerTheNewPermissionRows() = runBlocking {
+    fun coldStartGivesExistingManagerTheNewPermissionRows(): Unit = runBlocking {
         h.activateAndSignInOwner()
         // Simulate a database created before the new permissions existed.
         h.db.openHelper.writableDatabase.execSQL(

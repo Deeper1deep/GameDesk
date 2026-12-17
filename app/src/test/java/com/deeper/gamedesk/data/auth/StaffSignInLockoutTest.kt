@@ -34,7 +34,7 @@ class StaffSignInLockoutTest {
     }
 
     @Before
-    fun setUp() = runBlocking {
+    fun setUp(): Unit = runBlocking {
         ApplicationProvider.getApplicationContext<Context>()
             .getSharedPreferences(prefsName, Context.MODE_PRIVATE).edit().clear().commit()
         h = StaffHarness()
@@ -54,7 +54,7 @@ class StaffSignInLockoutTest {
         }
 
     @Test
-    fun fifthWrongPasscodeLocksAndEvenTheCorrectOneIsRefused() = runBlocking {
+    fun fifthWrongPasscodeLocksAndEvenTheCorrectOneIsRefused(): Unit = runBlocking {
         wrong(StaffHarness.CASHIER_PHONE, 4)
         assertEquals(
             FailReason.INVALID_CREDENTIALS,
@@ -69,7 +69,7 @@ class StaffSignInLockoutTest {
     }
 
     @Test
-    fun correctPasscodeWorksAfterTheLockoutAndClearsTheCounter() = runBlocking {
+    fun correctPasscodeWorksAfterTheLockoutAndClearsTheCounter(): Unit = runBlocking {
         wrong(StaffHarness.CASHIER_PHONE, 5)
         h.time.advanceMillis(30_000L)
         repo.signIn(StaffHarness.CASHIER_PHONE, StaffHarness.STAFF_PASSCODE).value()
@@ -79,7 +79,7 @@ class StaffSignInLockoutTest {
     }
 
     @Test
-    fun unknownPhoneIsThrottledExactlyLikeARegisteredOne() = runBlocking {
+    fun unknownPhoneIsThrottledExactlyLikeARegisteredOne(): Unit = runBlocking {
         val unknown = "01555555555"
         wrong(unknown, 4)
         repo.signIn(unknown, "000000")
@@ -87,13 +87,13 @@ class StaffSignInLockoutTest {
     }
 
     @Test
-    fun anotherEmployeeIsNotAffected() = runBlocking {
+    fun anotherEmployeeIsNotAffected(): Unit = runBlocking {
         wrong(StaffHarness.CASHIER_PHONE, 5)
         repo.signIn(StaffHarness.MANAGER_PHONE, StaffHarness.STAFF_PASSCODE).value()
     }
 
     @Test
-    fun lockoutSurvivesRestartingTheApp() = runBlocking {
+    fun lockoutSurvivesRestartingTheApp(): Unit = runBlocking {
         wrong(StaffHarness.CASHIER_PHONE, 5)
         val restarted = newRepo()
         assertEquals(

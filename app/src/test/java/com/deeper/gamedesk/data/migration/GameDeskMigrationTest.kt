@@ -249,7 +249,7 @@ class GameDeskMigrationTest {
             assertEquals(1L, migrated.count("audit_events"))
             // Staff accounts arrive seeded but empty of people, in legacy mode.
             assertEquals(3L, migrated.count("roles"))
-            assertEquals(27L, migrated.count("role_permissions"))
+            assertEquals(39L, migrated.count("role_permissions"))
             assertEquals(0L, migrated.count("staff"))
             assertEquals(0L, migrated.count("staff_sessions"))
             assertEquals(0L, migrated.count("staff_permission_overrides"))
