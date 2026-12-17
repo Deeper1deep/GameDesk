@@ -1,8 +1,9 @@
 package com.deeper.gamedesk.update
 
-import com.sun.net.httpserver.HttpServer
 import java.io.File
-import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.SocketException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -22,31 +23,47 @@ class ApkDownloaderTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
-    private lateinit var server: HttpServer
+    /** Minimal HTTP/1.1 server on a loopback socket (the JDK's HttpServer is not on the Android test classpath). */
+    private class Route(val status: Int, val declared: Long, val body: ByteArray)
+
+    private lateinit var server: ServerSocket
+    private val routes = ConcurrentHashMap<String, Route>()
     private val payload = ByteArray(300_000) { (it % 251).toByte() }
 
     @Before
     fun startServer() {
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        server.start()
+        server = ServerSocket(0, 10, java.net.InetAddress.getByName("127.0.0.1"))
+        Thread {
+            while (!server.isClosed) {
+                val socket = try { server.accept() } catch (e: SocketException) { return@Thread }
+                Thread {
+                    socket.use { s ->
+                        val reader = s.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                        val path = reader.readLine()?.split(" ")?.getOrNull(1) ?: return@use
+                        while (true) { val line = reader.readLine() ?: break; if (line.isEmpty()) break }
+                        val route = routes[path]
+                        val out = s.getOutputStream()
+                        if (route == null || route.status != 200) {
+                            out.write("HTTP/1.1 ${route?.status ?: 404} X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        } else {
+                            out.write("HTTP/1.1 200 OK\r\nContent-Length: ${route.declared}\r\nConnection: close\r\n\r\n".toByteArray())
+                            out.write(route.body)
+                        }
+                        out.flush()
+                    }
+                }.start()
+            }
+        }.also { it.isDaemon = true }.start()
     }
 
     @After
-    fun stopServer() = server.stop(0)
+    fun stopServer() = server.close()
 
     private fun serve(path: String, declared: Long, body: ByteArray, status: Int = 200) {
-        server.createContext(path) { exchange ->
-            if (status != 200) {
-                exchange.sendResponseHeaders(status, -1)
-            } else {
-                exchange.sendResponseHeaders(200, declared)
-                exchange.responseBody.use { it.write(body) }
-            }
-            exchange.close()
-        }
+        routes[path] = Route(status, declared, body)
     }
 
-    private fun url(path: String) = "http://127.0.0.1:${server.address.port}$path"
+    private fun url(path: String) = "http://127.0.0.1:${server.localPort}$path"
 
     private fun updatesDir() = File(tmp.root, "updates")
 
