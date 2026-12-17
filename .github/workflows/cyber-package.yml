@@ -1,4 +1,4 @@
-name: GameDesk Cyber Test Package
+name: GameDesk Cyber Test Package (LAN Services)
 
 on:
   push:
