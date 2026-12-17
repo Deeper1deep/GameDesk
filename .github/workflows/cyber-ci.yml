@@ -123,7 +123,13 @@ jobs:
 
       - name: Restore disposable customer-session integration tests
         working-directory: cyber
-        run: dotnet restore tests/GameDesk.Cyber.Agent.Tests/GameDesk.Cyber.Agent.Tests.csproj
+        shell: pwsh
+        run: |
+          $packagesPath = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-nuget"
+          dotnet restore tests/GameDesk.Cyber.Agent.Tests/GameDesk.Cyber.Agent.Tests.csproj --packages $packagesPath
+          if ($LASTEXITCODE -ne 0) { throw "Disposable customer-session test restore failed." }
+          & icacls.exe $packagesPath /grant "*S-1-5-18:(OI)(CI)RX" /T /C | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Could not grant LocalSystem read access to the shared NuGet test cache." }
 
       - name: Test real disposable customer game process and profile lifecycle
         shell: pwsh
@@ -138,11 +144,13 @@ jobs:
           Remove-Item $resultFile, $exitFile -Force -ErrorAction SilentlyContinue
 
           $dotnet = Join-Path $env:ProgramFiles "dotnet/dotnet.exe"
+          $packagesPath = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-nuget"
           $interactiveSessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
           if ($interactiveSessionId -eq 0) { throw "The Windows CI runner has no interactive desktop session for the customer process test." }
           $command = @"
           @echo off
           set "GAMEDESK_CYBER_TEST_SESSION_ID=$interactiveSessionId"
+          set "NUGET_PACKAGES=$packagesPath"
           cd /d "$workingDirectory"
           "$dotnet" test "$testProject" --configuration Release --no-restore --logger "console;verbosity=normal" > "$resultFile" 2>&1
           set "TEST_EXIT=%ERRORLEVEL%"
