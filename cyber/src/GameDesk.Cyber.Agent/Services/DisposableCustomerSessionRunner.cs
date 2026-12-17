@@ -239,7 +239,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         game.Process.Dispose();
     }
 
-    private static CustomerProfile CreateCustomerProfile(Guid sessionId, uint interactiveSessionId)
+    private CustomerProfile CreateCustomerProfile(Guid sessionId, uint interactiveSessionId)
     {
         if (interactiveSessionId == uint.MaxValue)
             throw new InvalidOperationException("There is no interactive Windows desktop session for the customer game.");
@@ -601,7 +601,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     {
         try
         {
-            using var account = new System.Security.Principal.NTAccount(Environment.MachineName, userName);
+            var account = new System.Security.Principal.NTAccount(Environment.MachineName, userName);
             return ((System.Security.Principal.SecurityIdentifier)account.Translate(
                 typeof(System.Security.Principal.SecurityIdentifier))).Value;
         }
