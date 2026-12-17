@@ -18,3 +18,10 @@ public sealed record CyberSessionActionRequest(Guid IdempotencyKey);
 public sealed record SetDeviceMaintenanceRequest(bool Enabled);
 
 public sealed record ExtendCyberSessionRequest(int AdditionalMinutes, Guid IdempotencyKey);
+
+public sealed record CheckoutCyberSessionRequest(
+    string PaymentMethod, long ReceivedMinor, Guid IdempotencyKey);
+public sealed record OpenCyberShiftRequest(long OpeningFloatMinor);
+public sealed record CloseCyberShiftRequest(long CountedCashMinor);
+public sealed record CreateCyberExpenseRequest(
+    string Description, string PaymentMethod, long AmountMinor);

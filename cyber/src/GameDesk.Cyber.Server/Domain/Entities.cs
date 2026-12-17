@@ -5,6 +5,7 @@ public enum CyberSessionStatus { Running, Paused, Completed, Cancelled }
 public enum CyberDeviceCommandStatus { Pending, Leased, Completed, Failed, Expired }
 public enum CyberGameDeploymentStatus { Queued, Downloading, Completed, Failed }
 public enum CyberUserRole { Owner, Manager, Cashier }
+public enum CyberPaymentMethod { Cash, Card, Wallet, Transfer }
 
 public sealed class CyberUser
 {
@@ -90,6 +91,50 @@ public sealed class CyberSession
     public long? RunningSinceMonotonicMilliseconds { get; set; }
     public long? RunningSinceBootId { get; set; }
     public ICollection<CyberSessionEvent> Events { get; } = new List<CyberSessionEvent>();
+}
+
+public sealed class CyberShift
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OpenedByUserId { get; set; }
+    public DateTimeOffset OpenedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public long OpeningFloatMinor { get; set; }
+    public Guid? ClosedByUserId { get; set; }
+    public DateTimeOffset? ClosedAtUtc { get; set; }
+    public long? CountedCashMinor { get; set; }
+    public long? ExpectedCashMinor { get; set; }
+    public long? CashDifferenceMinor { get; set; }
+}
+
+public sealed class CyberPayment
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid SessionId { get; set; }
+    public Guid ShiftId { get; set; }
+    public Guid CashierUserId { get; set; }
+    public Guid IdempotencyKey { get; set; }
+    public string InvoiceNumber { get; set; } = string.Empty;
+    public string PaymentMethod { get; set; } = string.Empty;
+    public long AmountMinor { get; set; }
+    public long ReceivedMinor { get; set; }
+    public long ChangeMinor { get; set; }
+    public string DeviceNameSnapshot { get; set; } = string.Empty;
+    public DateTimeOffset SessionStartedAtUtc { get; set; }
+    public DateTimeOffset SessionEndedAtUtc { get; set; }
+    public long ActiveMilliseconds { get; set; }
+    public string CashierDisplayNameSnapshot { get; set; } = string.Empty;
+    public DateTimeOffset PaidAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class CyberExpense
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ShiftId { get; set; }
+    public Guid RecordedByUserId { get; set; }
+    public string Description { get; set; } = string.Empty;
+    public string PaymentMethod { get; set; } = "Cash";
+    public long AmountMinor { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
 }
 
 public sealed class CyberPricingSettings

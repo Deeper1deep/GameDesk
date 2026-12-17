@@ -18,6 +18,9 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
     public DbSet<CyberPairingInvitation> PairingInvitations => Set<CyberPairingInvitation>();
     public DbSet<CyberPricingSettings> PricingSettings => Set<CyberPricingSettings>();
     public DbSet<CyberSessionEvent> SessionEvents => Set<CyberSessionEvent>();
+    public DbSet<CyberShift> Shifts => Set<CyberShift>();
+    public DbSet<CyberPayment> Payments => Set<CyberPayment>();
+    public DbSet<CyberExpense> Expenses => Set<CyberExpense>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -200,6 +203,67 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.HasIndex(x => new { x.ExpiresAtUtc, x.RedeemedAtUtc });
             entity.HasOne(x => x.CreatedByUser).WithMany().HasForeignKey(x => x.CreatedByUserId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        modelBuilder.Entity<CyberShift>(entity =>
+        {
+            entity.ToTable("CyberShifts", table =>
+            {
+                table.HasCheckConstraint("CK_CyberShifts_OpeningFloatNonNegative", "OpeningFloatMinor >= 0");
+                table.HasCheckConstraint("CK_CyberShifts_CountsNonNegative",
+                    "CountedCashMinor IS NULL OR CountedCashMinor >= 0");
+            });
+            entity.HasKey(x => x.Id);
+            entity.HasOne<CyberUser>().WithMany().HasForeignKey(x => x.OpenedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<CyberUser>().WithMany().HasForeignKey(x => x.ClosedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => x.ClosedAtUtc).IsUnique().HasFilter("ClosedAtUtc IS NULL");
+            entity.HasIndex(x => x.OpenedAtUtc);
+        });
+
+        modelBuilder.Entity<CyberPayment>(entity =>
+        {
+            entity.ToTable("CyberPayments", table =>
+            {
+                table.HasCheckConstraint("CK_CyberPayments_AmountsNonNegative",
+                    "AmountMinor >= 0 AND ReceivedMinor >= 0 AND ChangeMinor >= 0");
+                table.HasCheckConstraint("CK_CyberPayments_ReceivedCoversAmount",
+                    "ReceivedMinor >= AmountMinor");
+                table.HasCheckConstraint("CK_CyberPayments_ActiveNonNegative", "ActiveMilliseconds >= 0");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.InvoiceNumber).HasMaxLength(40).IsRequired();
+            entity.Property(x => x.PaymentMethod).HasMaxLength(16).IsRequired();
+            entity.Property(x => x.DeviceNameSnapshot).HasMaxLength(120).IsRequired();
+            entity.Property(x => x.CashierDisplayNameSnapshot).HasMaxLength(120).IsRequired();
+            entity.HasOne<CyberSession>().WithMany().HasForeignKey(x => x.SessionId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<CyberShift>().WithMany().HasForeignKey(x => x.ShiftId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<CyberUser>().WithMany().HasForeignKey(x => x.CashierUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => x.SessionId).IsUnique();
+            entity.HasIndex(x => x.InvoiceNumber).IsUnique();
+            entity.HasIndex(x => x.IdempotencyKey).IsUnique();
+            entity.HasIndex(x => new { x.ShiftId, x.PaidAtUtc });
+            entity.HasIndex(x => new { x.PaymentMethod, x.PaidAtUtc });
+        });
+
+        modelBuilder.Entity<CyberExpense>(entity =>
+        {
+            entity.ToTable("CyberExpenses", table =>
+            {
+                table.HasCheckConstraint("CK_CyberExpenses_AmountPositive", "AmountMinor > 0");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Description).HasMaxLength(240).IsRequired();
+            entity.Property(x => x.PaymentMethod).HasMaxLength(16).IsRequired();
+            entity.HasOne<CyberShift>().WithMany().HasForeignKey(x => x.ShiftId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<CyberUser>().WithMany().HasForeignKey(x => x.RecordedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.ShiftId, x.CreatedAtUtc });
         });
 
         modelBuilder.Entity<CyberPricingSettings>(entity =>

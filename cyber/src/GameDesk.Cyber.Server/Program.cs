@@ -91,6 +91,7 @@ builder.Services.AddDbContext<CyberDbContext>(options => options.UseSqlite(conne
 builder.Services.AddScoped<CyberManagerAuthService>();
 builder.Services.AddScoped<CyberDevicePairingService>();
 builder.Services.AddScoped<CyberSessionService>();
+builder.Services.AddScoped<CyberCheckoutService>();
 builder.Services.AddScoped<CyberDeviceCommandService>();
 builder.Services.AddScoped<CyberGameService>();
 builder.Services.AddSingleton(new GameDepotStorage(gameDepotDirectory));
@@ -863,6 +864,112 @@ app.MapPost("/api/v1/sessions/{sessionId:guid}/end", async (
     }
 }).RequireAuthorization("ShopStaff");
 
+app.MapGet("/api/v1/sessions/completed", async (
+    CyberCheckoutService checkout,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await checkout.GetCompletedSessionsAsync(cancellationToken)))
+    .RequireAuthorization("ShopStaff");
+
+app.MapPost("/api/v1/sessions/{sessionId:guid}/checkout", async (
+    Guid sessionId,
+    CheckoutCyberSessionRequest request,
+    ClaimsPrincipal user,
+    CyberCheckoutService checkout,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+
+    try
+    {
+        var invoice = await checkout.CheckoutAsync(
+            sessionId, request.PaymentMethod, request.ReceivedMinor,
+            request.IdempotencyKey, actorId, cancellationToken);
+        return Results.Ok(invoice);
+    }
+    catch (CheckoutServiceException exception)
+    {
+        return MapCheckoutError(exception);
+    }
+}).RequireAuthorization("ShopStaff");
+
+app.MapGet("/api/v1/invoices/{invoiceNumber}", async (
+    string invoiceNumber,
+    CyberCheckoutService checkout,
+    CancellationToken cancellationToken) =>
+{
+    var invoice = await checkout.GetInvoiceAsync(invoiceNumber, cancellationToken);
+    return invoice is null ? Results.NotFound(new { error = "invoice-not-found" }) : Results.Ok(invoice);
+}).RequireAuthorization("ShopStaff");
+
+app.MapGet("/api/v1/shifts/current", async (
+    CyberCheckoutService checkout,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await checkout.GetCurrentShiftAsync(cancellationToken)))
+    .RequireAuthorization("ShopStaff");
+
+app.MapPost("/api/v1/shifts/open", async (
+    OpenCyberShiftRequest request,
+    ClaimsPrincipal user,
+    CyberCheckoutService checkout,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        return Results.Ok(await checkout.OpenShiftAsync(request.OpeningFloatMinor, actorId, cancellationToken));
+    }
+    catch (CheckoutServiceException exception)
+    {
+        return MapCheckoutError(exception);
+    }
+}).RequireAuthorization("ShopStaff");
+
+app.MapPost("/api/v1/shifts/close", async (
+    CloseCyberShiftRequest request,
+    ClaimsPrincipal user,
+    CyberCheckoutService checkout,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        return Results.Ok(await checkout.CloseShiftAsync(request.CountedCashMinor, actorId, cancellationToken));
+    }
+    catch (CheckoutServiceException exception)
+    {
+        return MapCheckoutError(exception);
+    }
+}).RequireAuthorization("ShopStaff");
+
+app.MapPost("/api/v1/expenses", async (
+    CreateCyberExpenseRequest request,
+    ClaimsPrincipal user,
+    CyberCheckoutService checkout,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        return Results.Ok(await checkout.AddExpenseAsync(
+            request.Description, request.PaymentMethod, request.AmountMinor, actorId, cancellationToken));
+    }
+    catch (CheckoutServiceException exception)
+    {
+        return MapCheckoutError(exception);
+    }
+}).RequireAuthorization("ShopStaff");
+
+app.MapGet("/api/v1/reports/day", async (
+    DateOnly date,
+    CyberCheckoutService checkout,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await checkout.GetDailyReportAsync(date, cancellationToken)))
+    .RequireAuthorization("ShopManagers");
+
 app.Run();
 
 static bool TryGetActorId(ClaimsPrincipal user, out Guid id) =>
@@ -896,6 +1003,17 @@ static IResult MapCyberCommandError(CyberCommandException exception) =>
     {
         CyberCommandError.NotFound => Results.NotFound(new { error = exception.Message }),
         CyberCommandError.DeviceUnavailable or CyberCommandError.DeviceBusy or CyberCommandError.InvalidState =>
+            Results.Conflict(new { error = exception.Message }),
+        _ => Results.BadRequest(new { error = exception.Message })
+    };
+
+static IResult MapCheckoutError(CheckoutServiceException exception) =>
+    exception.Error switch
+    {
+        CheckoutServiceError.SessionNotFound or CheckoutServiceError.InvoiceNotFound =>
+            Results.NotFound(new { error = exception.Message }),
+        CheckoutServiceError.AlreadyPaid or CheckoutServiceError.ShiftAlreadyOpen or
+        CheckoutServiceError.ShiftNotOpen or CheckoutServiceError.SessionNotCompleted =>
             Results.Conflict(new { error = exception.Message }),
         _ => Results.BadRequest(new { error = exception.Message })
     };
