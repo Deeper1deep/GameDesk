@@ -492,9 +492,8 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 DestroyEnvironmentBlock(baseEnvironment);
             }
 
-            // Session 0 integration tests are intentionally headless. In production,
-            // the Agent retargets the account token to the Launcher's interactive
-            // session and explicitly uses that session's default desktop.
+            // The Agent is a Session 0 service. Once the customer token has
+            // been retargeted, bind the process to that interactive session's desktop.
             if (GetTokenSessionId(profile.Token) != 0)
                 desktop = Marshal.StringToHGlobalUni(@"winsta0\default");
             var startupInfo = new StartupInfo
