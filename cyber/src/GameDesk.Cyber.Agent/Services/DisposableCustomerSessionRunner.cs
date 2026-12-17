@@ -246,8 +246,14 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 activeGame = null;
             }
 
-            if (customerProfile is not null && customerProfile.SessionId != grant.SessionId)
+            if (customerProfile is not null &&
+                (customerProfile.SessionId != grant.SessionId ||
+                 customerProfile.InteractiveSessionId != interactiveSessionId))
+            {
+                // Do not launch a customer's game into a desktop session that
+                // has since been signed out, switched, or replaced by another user.
                 await EndCurrentSessionCoreAsync();
+            }
 
             customerProfile ??= CreateCustomerProfile(grant.SessionId, interactiveSessionId);
             if (customerProfile.SessionId != grant.SessionId)
