@@ -143,8 +143,8 @@ New-ItemProperty -Path "HKCU:\Software\GameDeskPrivacyProbe" -Name "CustomerMark
     if ($null -eq $profile) {
         throw "Windows did not register a profile for the temporary standard user."
     }
-    if ($profile.Loaded) {
-        throw "The temporary profile is still loaded; deletion is deliberately refused."
+    if ($profile.Loaded -or [int]$profile.RefCount -gt 0) {
+        throw "The temporary profile is still loaded or referenced; deletion is deliberately refused."
     }
     if ($profile.Special -or [string]::IsNullOrWhiteSpace($profile.LocalPath)) {
         throw "Windows returned an invalid or special profile for the temporary account."
@@ -170,10 +170,26 @@ New-ItemProperty -Path "HKCU:\Software\GameDeskPrivacyProbe" -Name "CustomerMark
         throw "The temporary user profile registry hive was not created."
     }
 
-    $deleteSucceeded = [GameDeskProfileCleanupNative]::DeleteProfile($profileSid, $profilePath, $null)
-    if (-not $deleteSucceeded) {
-        $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-        throw [ComponentModel.Win32Exception]::new($errorCode, "DeleteProfileW failed for the exact temporary test SID.")
+    $nativeDeleteSucceeded = [GameDeskProfileCleanupNative]::DeleteProfile($profileSid, $null, $null)
+    $nativeErrorCode = if ($nativeDeleteSucceeded) { 0 } else { [Runtime.InteropServices.Marshal]::GetLastWin32Error() }
+
+    if (-not $nativeDeleteSucceeded) {
+        $profileForFallback = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$profileSid'" -ErrorAction Stop
+        if ($null -eq $profileForFallback -or
+            $profileForFallback.SID -ne $profileSid -or
+            $profileForFallback.Special -or
+            $profileForFallback.Loaded -or
+            [int]$profileForFallback.RefCount -gt 0 -or
+            [IO.Path]::GetFullPath([string]$profileForFallback.LocalPath) -ne $profilePath) {
+            throw "DeleteProfileW failed with Win32 $nativeErrorCode and the exact profile failed the safe CIM fallback checks."
+        }
+
+        try {
+            Remove-CimInstance -InputObject $profileForFallback -ErrorAction Stop
+        }
+        catch {
+            throw "DeleteProfileW failed with Win32 $nativeErrorCode and Windows CIM profile removal also failed: $($_.Exception.Message)"
+        }
     }
     $profileDeleted = $true
 
@@ -203,9 +219,25 @@ finally {
     if ($profileSid) {
         try {
             $leftoverProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$profileSid'" -ErrorAction SilentlyContinue
-            if ($null -ne $leftoverProfile -and -not $leftoverProfile.Loaded) {
+            if ($null -ne $leftoverProfile -and -not $leftoverProfile.Loaded -and [int]$leftoverProfile.RefCount -le 0) {
                 $cleanupProfilePath = if (-not [string]::IsNullOrWhiteSpace($profilePath)) { $profilePath } else { [string]$leftoverProfile.LocalPath }
                 $cleanupSucceeded = [GameDeskProfileCleanupNative]::DeleteProfile($profileSid, $cleanupProfilePath, $null)
+                if (-not $cleanupSucceeded) {
+                    try {
+                        $freshProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$profileSid'" -ErrorAction Stop
+                        if ($null -ne $freshProfile -and
+                            $freshProfile.SID -eq $profileSid -and
+                            -not $freshProfile.Special -and
+                            -not $freshProfile.Loaded -and
+                            [int]$freshProfile.RefCount -le 0) {
+                            Remove-CimInstance -InputObject $freshProfile -ErrorAction Stop
+                            $cleanupSucceeded = $true
+                        }
+                    }
+                    catch {
+                        Write-Warning "CIM profile cleanup failed for exact test SID $profileSid: $($_.Exception.Message)"
+                    }
+                }
                 if (-not $cleanupSucceeded -and -not $profileDeleted) {
                     $cleanupError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
                     Write-Warning "Test cleanup could not delete profile SID $profileSid (Win32 $cleanupError)."
