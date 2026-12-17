@@ -10,7 +10,9 @@ public sealed record LauncherStateSnapshot(
     long? RemainingMilliseconds,
     DateTimeOffset UpdatedAtUtc,
     IReadOnlyList<AgentGameOption> AvailableGames,
-    string? SessionDataDirectory = null,\n    Guid? SessionId = null,\n    bool GameRunning = false);
+    string? SessionDataDirectory = null,
+    Guid? SessionId = null,
+    bool GameRunning = false);
 
 public sealed class LauncherStateStore
 {
@@ -55,7 +57,9 @@ public sealed class LauncherStateStore
                     StatusMessage: "Server connection lost. Please wait for staff.",
                     RemainingMilliseconds: null,
                     UpdatedAtUtc: lastUpdatedAtUtc,
-                    AvailableGames: [],\n                    SessionId: session?.SessionId,\n                    GameRunning: gameRunning);
+                    AvailableGames: [],
+                    SessionId: session?.SessionId,
+                    GameRunning: gameRunning);
             }
 
             if (session is null)
@@ -82,7 +86,9 @@ public sealed class LauncherStateStore
                         : null,
                     UpdatedAtUtc: lastUpdatedAtUtc,
                     AvailableGames: [],
-                    SessionDataDirectory: sessionDataDirectory,\n                    SessionId: session.SessionId,\n                    GameRunning: gameRunning);
+                    SessionDataDirectory: sessionDataDirectory,
+                    SessionId: session.SessionId,
+                    GameRunning: gameRunning);
             }
 
             var runningMilliseconds = Stopwatch.GetElapsedTime(lastSuccessfulSyncTimestamp).TotalMilliseconds;
