@@ -101,6 +101,23 @@ operations; its exact command allowlist remains the security boundary.
 
 No arbitrary remote shell, keyboard capture, password capture, stealth monitoring, or unauthenticated device-control endpoint is allowed.
 
+## Backup and recovery
+
+The Windows Server package includes offline backup and restore scripts for the
+SQLite database and Game Depot. A backup is created while the Server service is
+stopped; the manifest records every file path, size, and SHA-256 hash. Verification
+rejects invalid Windows paths, reparse points, duplicate/unlisted files, and
+missing or modified content. Restore verifies first, creates a pre-restore rollback
+backup, replaces the database/Game Depot, verifies the restored inventory, and
+checks Server health before completion.
+
+These scripts do not encrypt backup content and do not include Server TLS private
+keys/certificates, Agent DPAPI identities, client-PC installations, customer
+Windows profiles, or session workspaces. Backup targets must be protected by
+encrypted storage and access controls. The diagnostic exporter includes only
+allowlisted non-secret settings and metadata; it excludes raw process environment,
+credentials, private keys, event messages, and database contents.
+
 ## Scale and resilience
 
 The first acceptance target is at least 50 connected PC clients. Use bounded heartbeat rates, asynchronous I/O, reconnect backoff with jitter, indexed device/session lookups, and bounded event fan-out. Validate using load tests rather than assuming capacity.
