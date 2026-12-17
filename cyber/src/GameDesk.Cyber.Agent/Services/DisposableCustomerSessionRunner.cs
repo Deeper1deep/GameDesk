@@ -400,10 +400,28 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
 
     private static char[] CreateStrongPassword()
     {
-        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*()-_=+";
+        const string uppercase = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+        const string lowercase = "abcdefghijkmnopqrstuvwxyz";
+        const string digits = "23456789";
+        const string symbols = "!@#$%^&*()-_=+";
+        const string alphabet = uppercase + lowercase + digits + symbols;
         var chars = new char[48];
-        for (var index = 0; index < chars.Length; index++)
+
+        // Satisfy Windows local password-complexity policies deterministically.
+        chars[0] = uppercase[RandomNumberGenerator.GetInt32(uppercase.Length)];
+        chars[1] = lowercase[RandomNumberGenerator.GetInt32(lowercase.Length)];
+        chars[2] = digits[RandomNumberGenerator.GetInt32(digits.Length)];
+        chars[3] = symbols[RandomNumberGenerator.GetInt32(symbols.Length)];
+        for (var index = 4; index < chars.Length; index++)
             chars[index] = alphabet[RandomNumberGenerator.GetInt32(alphabet.Length)];
+
+        // Fisher-Yates shuffle using a cryptographic random source.
+        for (var index = chars.Length - 1; index > 0; index--)
+        {
+            var swapIndex = RandomNumberGenerator.GetInt32(index + 1);
+            (chars[index], chars[swapIndex]) = (chars[swapIndex], chars[index]);
+        }
+
         return chars;
     }
 
