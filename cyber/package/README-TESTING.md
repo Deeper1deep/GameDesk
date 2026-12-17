@@ -86,24 +86,38 @@ or session data.
 - The current 50-PC check is a simulated API test, not proof of 50 physical PCs under load.
 - Back up the extracted folder before experimenting. The PowerShell service-install kit is not a signed MSI, migration installer, automatic updater, or production rollout package.
 
-## Disposable customer-profile cleanup probe
+## Disposable customer-session isolation and recovery
 
-On an isolated Windows 10/11 x64 test PC, run elevated PowerShell 7:
+On an isolated Windows 10/11 x64 test PC, run elevated PowerShell 7 for the OS-level
+profile deletion probe:
 
 ```powershell
 ./Test-CyberDisposableProfileCleanup.ps1
 ```
 
-The probe creates one uniquely named, temporary standard local account, loads its profile,
-writes synthetic marker files under that profile, waits until Windows reports the profile
-unloaded, calls `DeleteProfileW` for that exact SID, verifies the profile registration and
-directory are gone, and then removes the temporary account. It refuses to delete a profile
-while Windows reports it as loaded. The script uses a unique GameDesk-owned test directory
-and must not be run against a live customer profile.
+The probe creates one uniquely named standard local account, loads its real Windows
+profile, writes synthetic marker data under that profile, unloads it, deletes the exact
+SID through the Windows profile provider, and verifies that both the profile registration
+and directory are gone before deleting the account.
 
-This is an OS primitive smoke test only. It does **not** yet prove that the Agent can start
-a game on the active desktop under a disposable token, contain every child process, or
-finish cleanup after Agent/Launcher crashes. Those remain implementation and physical
-Windows acceptance requirements. The full privacy guarantee is not available yet; the
-current Launcher still starts games under its own interactive Windows account.
+Cyber CI also runs a Windows Agent integration test. It starts a real process with the
+disposable account token on an interactive desktop, checks that the token is not an
+administrator, writes markers under AppData/Temp/HKCU, verifies the account cannot modify
+the protected game-install directory, and then checks that session teardown removes the
+profile, hive, and account while leaving the game installation unchanged.
+
+The Agent performs a startup recovery scan for abandoned accounts only when both the
+GameDesk account name and account comment match its temporary-account marker. For each
+candidate it verifies the local SID and exact expected profile path. Windows profiles
+reported as loaded, special, referenced, or path-mismatched are left untouched. The
+recovery scan is retried while the PC is idle.
+
+These automated tests run on Windows CI, but they are not a substitute for acceptance
+testing on the actual Windows 10/11 PCs and game titles used by a shop. The guarantee
+covers data stored in the disposable Windows user profile and its user registry hive;
+it does not promise deletion of machine-wide data that a game deliberately writes under
+shared ProgramData locations, protected installation directories, external launchers,
+cloud accounts, or other system-wide locations. Do not use the pilot with real customer
+data or treat it as production-approved until those game-specific paths and recovery
+behavior have been validated on the target PCs.
 
