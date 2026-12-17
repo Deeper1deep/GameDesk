@@ -85,3 +85,25 @@ or session data.
 - No real games, customer data, payment data, or production credentials should be used.
 - The current 50-PC check is a simulated API test, not proof of 50 physical PCs under load.
 - Back up the extracted folder before experimenting. The PowerShell service-install kit is not a signed MSI, migration installer, automatic updater, or production rollout package.
+
+## Disposable customer-profile cleanup probe
+
+On an isolated Windows 10/11 x64 test PC, run elevated PowerShell 7:
+
+```powershell
+./Test-CyberDisposableProfileCleanup.ps1
+```
+
+The probe creates one uniquely named, temporary standard local account, loads its profile,
+writes synthetic marker files under that profile, waits until Windows reports the profile
+unloaded, calls `DeleteProfileW` for that exact SID, verifies the profile registration and
+directory are gone, and then removes the temporary account. It refuses to delete a profile
+while Windows reports it as loaded. The script uses a unique GameDesk-owned test directory
+and must not be run against a live customer profile.
+
+This is an OS primitive smoke test only. It does **not** yet prove that the Agent can start
+a game on the active desktop under a disposable token, contain every child process, or
+finish cleanup after Agent/Launcher crashes. Those remain implementation and physical
+Windows acceptance requirements. The full privacy guarantee is not available yet; the
+current Launcher still starts games under its own interactive Windows account.
+
