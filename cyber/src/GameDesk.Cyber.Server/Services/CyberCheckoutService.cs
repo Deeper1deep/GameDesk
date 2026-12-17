@@ -160,7 +160,8 @@ public sealed class CyberCheckoutService(
             SessionEndedAtUtc = session.EndedAtUtc.Value,
             ActiveMilliseconds = session.AccumulatedActiveMilliseconds,
             CashierDisplayNameSnapshot = cashier.DisplayName,
-            PaidAtUtc = now
+            PaidAtUtc = now,
+            PaidAtUtcUnixMilliseconds = now.ToUnixTimeMilliseconds()
         };
 
         database.Payments.Add(payment);
@@ -295,6 +296,7 @@ public sealed class CyberCheckoutService(
         if (!userExists)
             throw Invalid("The cashier account is unavailable.");
 
+        var now = timeProvider.GetUtcNow();
         var expense = new CyberExpense
         {
             ShiftId = shift.Id,
@@ -302,7 +304,8 @@ public sealed class CyberCheckoutService(
             Description = cleanDescription,
             PaymentMethod = method,
             AmountMinor = amountMinor,
-            CreatedAtUtc = timeProvider.GetUtcNow()
+            CreatedAtUtc = now,
+            CreatedAtUtcUnixMilliseconds = now.ToUnixTimeMilliseconds()
         };
         database.Expenses.Add(expense);
         await database.SaveChangesAsync(cancellationToken);
@@ -347,10 +350,14 @@ public sealed class CyberCheckoutService(
         var localEnd = DateTime.SpecifyKind(date.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
         var fromUtc = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localStart, TimeZoneInfo.Local));
         var toUtc = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localEnd, TimeZoneInfo.Local));
+        var fromUnixMilliseconds = fromUtc.ToUnixTimeMilliseconds();
+        var toUnixMilliseconds = toUtc.ToUnixTimeMilliseconds();
         var payments = database.Payments.AsNoTracking()
-            .Where(x => x.PaidAtUtc >= fromUtc && x.PaidAtUtc < toUtc);
+            .Where(x => x.PaidAtUtcUnixMilliseconds >= fromUnixMilliseconds &&
+                        x.PaidAtUtcUnixMilliseconds < toUnixMilliseconds);
         var expenses = database.Expenses.AsNoTracking()
-            .Where(x => x.CreatedAtUtc >= fromUtc && x.CreatedAtUtc < toUtc);
+            .Where(x => x.CreatedAtUtcUnixMilliseconds >= fromUnixMilliseconds &&
+                        x.CreatedAtUtcUnixMilliseconds < toUnixMilliseconds);
 
         var total = await payments.SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
         var cash = await payments.Where(x => x.PaymentMethod == "Cash")

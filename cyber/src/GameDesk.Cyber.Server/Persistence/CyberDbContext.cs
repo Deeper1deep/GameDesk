@@ -248,8 +248,8 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.HasIndex(x => x.SessionId).IsUnique();
             entity.HasIndex(x => x.InvoiceNumber).IsUnique();
             entity.HasIndex(x => x.IdempotencyKey).IsUnique();
-            entity.HasIndex(x => new { x.ShiftId, x.PaidAtUtc });
-            entity.HasIndex(x => new { x.PaymentMethod, x.PaidAtUtc });
+            entity.HasIndex(x => new { x.ShiftId, x.PaidAtUtcUnixMilliseconds });
+            entity.HasIndex(x => new { x.PaymentMethod, x.PaidAtUtcUnixMilliseconds });
         });
 
         modelBuilder.Entity<CyberExpense>(entity =>
@@ -265,7 +265,7 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<CyberUser>().WithMany().HasForeignKey(x => x.RecordedByUserId)
                 .OnDelete(DeleteBehavior.Restrict);
-            entity.HasIndex(x => new { x.ShiftId, x.CreatedAtUtc });
+            entity.HasIndex(x => new { x.ShiftId, x.CreatedAtUtcUnixMilliseconds });
         });
 
         modelBuilder.Entity<CyberPricingSettings>(entity =>

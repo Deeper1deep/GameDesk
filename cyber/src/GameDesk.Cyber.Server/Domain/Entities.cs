@@ -126,6 +126,7 @@ public sealed class CyberPayment
     public long ActiveMilliseconds { get; set; }
     public string CashierDisplayNameSnapshot { get; set; } = string.Empty;
     public DateTimeOffset PaidAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public long PaidAtUtcUnixMilliseconds { get; set; }
 }
 
 public sealed class CyberExpense
@@ -137,6 +138,7 @@ public sealed class CyberExpense
     public string PaymentMethod { get; set; } = "Cash";
     public long AmountMinor { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public long CreatedAtUtcUnixMilliseconds { get; set; }
 }
 
 public sealed class CyberPricingSettings

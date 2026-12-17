@@ -57,7 +57,8 @@ public sealed class CashierAndCheckout : Migration
                 SessionEndedAtUtc = table.Column<DateTimeOffset>(type: "TEXT", nullable: false),
                 ActiveMilliseconds = table.Column<long>(type: "INTEGER", nullable: false),
                 CashierDisplayNameSnapshot = table.Column<string>(type: "TEXT", maxLength: 120, nullable: false),
-                PaidAtUtc = table.Column<DateTimeOffset>(type: "TEXT", nullable: false)
+                PaidAtUtc = table.Column<DateTimeOffset>(type: "TEXT", nullable: false),
+                PaidAtUtcUnixMilliseconds = table.Column<long>(type: "INTEGER", nullable: false)
             },
             constraints: table =>
             {
@@ -85,7 +86,8 @@ public sealed class CashierAndCheckout : Migration
                 Description = table.Column<string>(type: "TEXT", maxLength: 240, nullable: false),
                 PaymentMethod = table.Column<string>(type: "TEXT", maxLength: 16, nullable: false),
                 AmountMinor = table.Column<long>(type: "INTEGER", nullable: false),
-                CreatedAtUtc = table.Column<DateTimeOffset>(type: "TEXT", nullable: false)
+                CreatedAtUtc = table.Column<DateTimeOffset>(type: "TEXT", nullable: false),
+                CreatedAtUtcUnixMilliseconds = table.Column<long>(type: "INTEGER", nullable: false)
             },
             constraints: table =>
             {
@@ -106,13 +108,13 @@ public sealed class CashierAndCheckout : Migration
         migrationBuilder.CreateIndex("IX_CyberPayments_SessionId", "CyberPayments", "SessionId", unique: true);
         migrationBuilder.CreateIndex("IX_CyberPayments_InvoiceNumber", "CyberPayments", "InvoiceNumber", unique: true);
         migrationBuilder.CreateIndex("IX_CyberPayments_IdempotencyKey", "CyberPayments", "IdempotencyKey", unique: true);
-        migrationBuilder.CreateIndex("IX_CyberPayments_ShiftId_PaidAtUtc", "CyberPayments",
-            new[] { "ShiftId", "PaidAtUtc" });
-        migrationBuilder.CreateIndex("IX_CyberPayments_PaymentMethod_PaidAtUtc", "CyberPayments",
-            new[] { "PaymentMethod", "PaidAtUtc" });
+        migrationBuilder.CreateIndex("IX_CyberPayments_ShiftId_PaidAtUtcUnixMilliseconds", "CyberPayments",
+            new[] { "ShiftId", "PaidAtUtcUnixMilliseconds" });
+        migrationBuilder.CreateIndex("IX_CyberPayments_PaymentMethod_PaidAtUtcUnixMilliseconds", "CyberPayments",
+            new[] { "PaymentMethod", "PaidAtUtcUnixMilliseconds" });
 
-        migrationBuilder.CreateIndex("IX_CyberExpenses_ShiftId_CreatedAtUtc", "CyberExpenses",
-            new[] { "ShiftId", "CreatedAtUtc" });
+        migrationBuilder.CreateIndex("IX_CyberExpenses_ShiftId_CreatedAtUtcUnixMilliseconds", "CyberExpenses",
+            new[] { "ShiftId", "CreatedAtUtcUnixMilliseconds" });
         migrationBuilder.CreateIndex("IX_CyberExpenses_RecordedByUserId", "CyberExpenses", "RecordedByUserId");
     }
 
