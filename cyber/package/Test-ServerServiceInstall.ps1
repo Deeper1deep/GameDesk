@@ -105,7 +105,7 @@ finally {
         if ($null -ne $stoppedService) {
             try { $stoppedService.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(15)) } catch { }
         }
-        & sc.exe delete $serverName | Out-Null
+        & sc.exe delete ('"' + $serverName + '"') | Out-Null
     }
 
     if ($firewallCreated -or (Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue)) {
