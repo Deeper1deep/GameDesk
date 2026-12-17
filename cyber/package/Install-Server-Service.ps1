@@ -11,6 +11,7 @@ param(
 $ErrorActionPreference = "Stop"
 $serviceName = "GameDeskCyberServer"
 $serviceSid = "NT SERVICE\$serviceName"
+$serviceAccount = "NT AUTHORITY\LocalService"
 $sourceServer = Join-Path $PSScriptRoot "Server"
 
 function Assert-Administrator {
@@ -46,7 +47,7 @@ Copy-Item -Path (Join-Path $sourceServer "*") -Destination $serverDirectory -Rec
 $serverExe = Join-Path $serverDirectory "GameDesk.Cyber.Server.exe"
 if (-not (Test-Path $serverExe)) { throw "Server executable copy failed." }
 
-# The private key is non-exportable. Only the dedicated virtual service account receives read access.
+# The private key is non-exportable. LocalService runs with the service SID enabled; only that SID receives read access.
 $certificate = Get-ChildItem Cert:\LocalMachine\My |
     Where-Object {
         $_.FriendlyName -eq "GameDesk Cyber LAN TLS" -and
@@ -90,26 +91,25 @@ $certificatePath = Join-Path $InstallDirectory "GameDeskCyberServer.cer"
 Export-Certificate -Cert $certificate -FilePath $certificatePath -Force | Out-Null
 $thumbprint = ($certificate.Thumbprint -replace '\s', '').ToUpperInvariant()
 
-# Create/update service, then switch it to its own virtual account (not LocalSystem).
+# Use the built-in low-privilege LocalService account. A dedicated service SID
+# provides per-service file isolation without granting LocalSystem privileges.
 $existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 if ($null -eq $existing) {
-    Invoke-Sc create $serviceName 'binPath=' ('"' + $serverExe + '"') 'DisplayName=' '"GameDesk Cyber Server"' 'start=' 'delayed-auto'
+    Invoke-Sc create $serviceName 'binPath=' ('"' + $serverExe + '"') 'DisplayName=' '"GameDesk Cyber Server"' 'start=' 'delayed-auto' 'obj=' ('"' + $serviceAccount + '"')
 }
 else {
     Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
     $existing.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(30))
-    Invoke-Sc config $serviceName 'binPath=' ('"' + $serverExe + '"') 'DisplayName=' '"GameDesk Cyber Server"' 'start=' 'delayed-auto'
+    Invoke-Sc config $serviceName 'binPath=' ('"' + $serverExe + '"') 'DisplayName=' '"GameDesk Cyber Server"' 'start=' 'delayed-auto' 'obj=' ('"' + $serviceAccount + '"')
 }
 
-# Enable the service SID before selecting its virtual service account.
+# Enable the unique service SID and use it for all Cyber data/private-key ACLs.
 Invoke-Sc sidtype $serviceName unrestricted
-# A virtual account has no password; omit the password option so SCM receives NULL.
-Invoke-Sc config $serviceName 'obj=' ('"' + $serviceSid + '"')
 Invoke-Sc description $serviceName "GameDesk Cyber local shop management API and session authority."
 Invoke-Sc failure $serviceName 'reset=' '86400' 'actions=' 'restart/5000/restart/30000/restart/60000'
 Invoke-Sc failureflag $serviceName 1
 
-# Grant the virtual service identity access only to its data root and certificate private key.
+# Grant the dedicated service SID access only to its data root and certificate private key.
 $dataRoot = Join-Path $env:ProgramData "GameDesk\Cyber"
 New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
 & icacls.exe $dataRoot /grant "$($serviceSid):(OI)(CI)M" /T /C | Out-Null
