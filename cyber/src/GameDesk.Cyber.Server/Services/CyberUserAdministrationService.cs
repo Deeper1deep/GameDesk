@@ -153,12 +153,6 @@ public sealed class CyberUserAdministrationService(
 
         EnsureCanManageTarget(actor, target, parsedRole, isEnabled);
 
-        if (target.Id == actor.Id &&
-            (target.Role != parsedRole || target.IsEnabled != isEnabled))
-            throw new UserAdministrationException(
-                UserAdministrationError.SelfRoleChangeNotAllowed,
-                "You cannot disable your own account or change your own role.");
-
         if (target.Role == CyberUserRole.Owner &&
             (parsedRole != CyberUserRole.Owner || !isEnabled))
         {
@@ -169,6 +163,12 @@ public sealed class CyberUserAdministrationService(
                     UserAdministrationError.LastEnabledOwner,
                     "The shop must retain at least one enabled owner account.");
         }
+
+        if (target.Id == actor.Id &&
+            (target.Role != parsedRole || target.IsEnabled != isEnabled))
+            throw new UserAdministrationException(
+                UserAdministrationError.SelfRoleChangeNotAllowed,
+                "You cannot disable your own account or change your own role.");
 
         var previousDisplayName = target.DisplayName;
         var previousRole = target.Role;
