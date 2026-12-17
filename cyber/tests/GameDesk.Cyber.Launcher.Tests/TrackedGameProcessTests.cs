@@ -32,10 +32,12 @@ public sealed class TrackedGameProcessTests
         {
             using var tracked = TrackedGameProcess.Start(startInfo);
             var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(15);
-            while (!File.Exists(pidFile) && DateTimeOffset.UtcNow < deadline)
+            while ((!File.Exists(pidFile) || new FileInfo(pidFile).Length == 0) &&
+                   DateTimeOffset.UtcNow < deadline)
                 await Task.Delay(100);
 
-            Assert.True(File.Exists(pidFile), "The child game process did not start.");
+            Assert.True(File.Exists(pidFile) && new FileInfo(pidFile).Length > 0,
+                "The child game process did not start.");
             var childPid = int.Parse((await File.ReadAllTextAsync(pidFile)).Trim());
             Assert.True(IsProcessRunning(childPid), "The child process should be running before the job is closed.");
 
