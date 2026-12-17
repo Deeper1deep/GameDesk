@@ -6,8 +6,11 @@ import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 /** The checks that stand between a downloaded file and the package installer. */
+@RunWith(RobolectricTestRunner::class)
 class ApkVerifierTest {
 
     @get:Rule
