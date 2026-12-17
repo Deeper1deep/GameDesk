@@ -382,6 +382,12 @@ public sealed class AgentApiClient(HttpClient http) : IDisposable
         using var response = await http.SendAsync(message, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
     }
+    public void Dispose()
+    {
+        downloadHttp.Dispose();
+        http.Dispose();
+    }
+
     private static async Task EnsureSuccessAsync(
         HttpResponseMessage response,
         CancellationToken cancellationToken)
