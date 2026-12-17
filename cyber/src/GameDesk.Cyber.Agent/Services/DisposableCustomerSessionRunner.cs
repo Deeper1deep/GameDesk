@@ -949,8 +949,10 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 // below intentionally exclude DELETE, WRITE_DAC, and WRITE_OWNER.
                 private const uint WindowStationAllAccess = 0x000F037F;
                 private const uint DesktopAllAccess = 0x000F01FF;
-                private const int WindowStationCustomerAccess = 0x0000033F;
-                private const int DesktopCustomerAccess = 0x000001CF;
+                // READ_CONTROL is needed by the interactive user32/desktop
+                // initialization path. Do not grant DELETE, WRITE_DAC, or WRITE_OWNER.
+                private const int WindowStationCustomerAccess = 0x0002033F;
+                private const int DesktopCustomerAccess = 0x000201CF;
                 private const int ErrorInsufficientBuffer = 122;
 
                 [DllImport("user32.dll", EntryPoint = "OpenWindowStationW", CharSet = CharSet.Unicode, SetLastError = true)]
