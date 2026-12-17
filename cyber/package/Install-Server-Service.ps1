@@ -93,19 +93,19 @@ $thumbprint = ($certificate.Thumbprint -replace '\s', '').ToUpperInvariant()
 # Create/update service, then switch it to its own virtual account (not LocalSystem).
 $existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 if ($null -eq $existing) {
-    Invoke-Sc create $serviceName ('binPath= "' + $serverExe + '"') 'start= delayed-auto'
+    Invoke-Sc create ('"' + $serviceName + '"') ('binPath= "' + $serverExe + '"') 'start= delayed-auto'
 }
 else {
     Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
     $existing.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(30))
-    Invoke-Sc config $serviceName ('binPath= "' + $serverExe + '"') 'start= delayed-auto'
+    Invoke-Sc config ('"' + $serviceName + '"') ('binPath= "' + $serverExe + '"') 'start= delayed-auto'
 }
 
-Invoke-Sc config $serviceName ('obj= "' + $serviceSid + '"') 'password= ""'
-Invoke-Sc sidtype $serviceName unrestricted
-Invoke-Sc description $serviceName "GameDesk Cyber local shop management API and session authority."
-Invoke-Sc failure $serviceName "reset= 86400" "actions= restart/5000/restart/30000/restart/60000"
-Invoke-Sc failureflag $serviceName 1
+Invoke-Sc config ('"' + $serviceName + '"') ('obj= "' + $serviceSid + '"') 'password= ""'
+Invoke-Sc sidtype ('"' + $serviceName + '"') unrestricted
+Invoke-Sc description ('"' + $serviceName + '"') "GameDesk Cyber local shop management API and session authority."
+Invoke-Sc failure ('"' + $serviceName + '"') "reset= 86400" "actions= restart/5000/restart/30000/restart/60000"
+Invoke-Sc failureflag ('"' + $serviceName + '"') 1
 
 # Grant the virtual service identity access only to its data root and certificate private key.
 $dataRoot = Join-Path $env:ProgramData "GameDesk\Cyber"
