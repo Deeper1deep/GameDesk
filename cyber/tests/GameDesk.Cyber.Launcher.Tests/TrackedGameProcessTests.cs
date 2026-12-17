@@ -8,7 +8,7 @@ namespace GameDesk.Cyber.Launcher.Tests;
 public sealed class TrackedGameProcessTests
 {
     [Fact]
-    public async Task TerminatingTheJobStopsTheGameAndItsChildProcesses()
+    public async Task AssignsProcessBeforeFirstInstructionAndClosingJobStopsItsChildProcesses()
     {
         var windowsDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         var powershell = Path.Combine(
@@ -16,7 +16,7 @@ public sealed class TrackedGameProcessTests
         var ping = Path.Combine(Environment.SystemDirectory, "ping.exe");
         var pidFile = Path.Combine(Path.GetTempPath(), $"gamedesk-cyber-child-{Guid.NewGuid():N}.txt");
 
-        var command = $"Start-Sleep -Seconds 2; $child = Start-Process -FilePath '{ping}' -ArgumentList '-t 127.0.0.1' -PassThru; Set-Content -LiteralPath '{pidFile}' -Value $child.Id; Wait-Process -Id $child.Id";
+        var command = $"$child = Start-Process -FilePath '{ping}' -ArgumentList '-t 127.0.0.1' -PassThru; Set-Content -LiteralPath '{pidFile}' -Value $child.Id; Wait-Process -Id $child.Id";
         var startInfo = new ProcessStartInfo
         {
             FileName = powershell,
