@@ -270,7 +270,13 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                     TokenPrimary, out primaryToken))
                 throw NativeFailure("Windows could not create a primary token for the disposable customer account.");
 
-            if (!SetTokenInformation(primaryToken, TokenSessionId, ref interactiveSessionId, sizeof(uint)))
+            // LogonUser(LOGON32_LOGON_INTERACTIVE) normally returns a token in
+            // the caller's interactive session. Only LocalSystem needs to move a
+            // session-0 token to the Launcher desktop; setting TokenSessionId when
+            // it already matches would unnecessarily require SeTcbPrivilege.
+            var tokenSessionId = GetTokenSessionId(primaryToken);
+            if (tokenSessionId != interactiveSessionId &&
+                !SetTokenInformation(primaryToken, TokenSessionId, ref interactiveSessionId, sizeof(uint)))
                 throw NativeFailure("Windows could not attach the disposable account token to the Launcher's interactive desktop session.");
 
             if (IsAdministratorToken(primaryToken))
@@ -590,6 +596,14 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         return Path.GetFullPath(path.ToString());
     }
 
+    private static uint GetTokenSessionId(IntPtr token)
+    {
+        if (!GetTokenInformation(token, TokenSessionId, out var sessionId, sizeof(uint), out var returnedLength) ||
+            returnedLength != sizeof(uint))
+            throw NativeFailure("Windows could not read the disposable customer token's interactive session ID.");
+        return sessionId;
+    }
+
     private static string GetAccountSid(IntPtr token)
     {
         using var identity = new System.Security.Principal.WindowsIdentity(token);
@@ -829,6 +843,11 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetTokenInformation(IntPtr token, int tokenInformationClass,
         ref uint tokenInformation, uint tokenInformationLength);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetTokenInformation(IntPtr token, int tokenInformationClass,
+        out uint tokenInformation, uint tokenInformationLength, out uint returnLength);
 
     [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
