@@ -1,0 +1,200 @@
+#Requires -Version 7.0
+#Requires -RunAsAdministrator
+[CmdletBinding()]
+param()
+
+$ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
+
+if (-not $IsWindows) {
+    throw "The disposable-profile integration test requires Windows."
+}
+
+Import-Module Microsoft.PowerShell.LocalAccounts -ErrorAction Stop
+
+$nativeTypeName = "GameDeskProfileCleanupNative_" + [guid]::NewGuid().ToString("N")
+$nativeSource = @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class $nativeTypeName
+{
+    [DllImport("userenv.dll", EntryPoint = "DeleteProfileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DeleteProfile(
+        [MarshalAs(UnmanagedType.LPWStr)] string sid,
+        [MarshalAs(UnmanagedType.LPWStr)] string profilePath,
+        [MarshalAs(UnmanagedType.LPWStr)] string computerName);
+}
+"@
+Add-Type -TypeDefinition $nativeSource
+
+$testId = [guid]::NewGuid().ToString("N")
+$userName = "GDCIT" + $testId.Substring(0, 10)
+$passwordBytes = [Security.Cryptography.RandomNumberGenerator]::GetBytes(36)
+$passwordText = "Aa1!" + [Convert]::ToBase64String($passwordBytes).TrimEnd("=") + "z9!"
+[Array]::Clear($passwordBytes, 0, $passwordBytes.Length)
+$password = ConvertTo-SecureString -String $passwordText -AsPlainText -Force
+$passwordText = $null
+$credential = [System.Management.Automation.PSCredential]::new("$env:COMPUTERNAME\$userName", $password)
+$profileSid = $null
+$profileDeleted = $false
+$accountCreated = $false
+
+$testRoot = Join-Path $env:ProgramData "GameDeskCyberProfileProbe"
+$testDirectory = Join-Path $testRoot $testId
+$probePath = Join-Path $testDirectory "Write-ProfileData.ps1"
+
+try {
+    $currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $currentPrincipal = [Security.Principal.WindowsPrincipal]::new($currentIdentity)
+    if (-not $currentPrincipal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw "Run this test from an elevated PowerShell process."
+    }
+
+    New-Item -ItemType Directory -Path $testDirectory -Force | Out-Null
+    if ((Get-Item -LiteralPath $testDirectory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "The unique profile-test directory cannot be a reparse point."
+    }
+
+    $icacls = Join-Path $env:SystemRoot "System32\icacls.exe"
+    & $icacls $testDirectory "/inheritance:r" "/grant:r" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not apply the restricted read-only test-script ACL."
+    }
+
+    $probeScript = @'
+$ErrorActionPreference = "Stop"
+$roaming = Join-Path $env:APPDATA "GameDeskPrivacyProbe"
+$local = Join-Path $env:LOCALAPPDATA "GameDeskPrivacyProbe"
+$temp = Join-Path ([IO.Path]::GetTempPath()) "GameDeskPrivacyProbe"
+foreach ($directory in @($roaming, $local, $temp)) {
+    New-Item -ItemType Directory -Path $directory -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $directory "customer-data.marker"), [guid]::NewGuid().ToString())
+}
+New-Item -Path "HKCU:\Software\GameDeskPrivacyProbe" -Force | Out-Null
+New-ItemProperty -Path "HKCU:\Software\GameDeskPrivacyProbe" -Name "CustomerMarker" -Value ([guid]::NewGuid().ToString()) -PropertyType String -Force | Out-Null
+'@
+    [IO.File]::WriteAllText($probePath, $probeScript, [Text.UTF8Encoding]::new($false))
+
+    $createdUser = New-LocalUser -Name $userName -Password $password -AccountNeverExpires -PasswordNeverExpires -Description "Temporary GameDesk CI profile lifecycle test" -ErrorAction Stop
+    $accountCreated = $true
+    $profileSid = $createdUser.SID.Value
+
+    $administratorGroup = Get-LocalGroupMember -SID "S-1-5-32-544" -ErrorAction Stop
+    if ($administratorGroup | Where-Object { $_.SID.Value -eq $profileSid }) {
+        throw "The temporary customer account unexpectedly belongs to the local Administrators group."
+    }
+
+    $pwsh = Join-Path $PSHOME "pwsh.exe"
+    $argumentLine = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $probePath + '"'
+    $process = Start-Process -FilePath $pwsh -ArgumentList $argumentLine -Credential $credential -LoadUserProfile -WindowStyle Hidden -Wait -PassThru
+    if ($process.ExitCode -ne 0) {
+        throw "The temporary standard-user process failed with exit code $($process.ExitCode)."
+    }
+
+    $profile = $null
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        $profile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$profileSid'" -ErrorAction Stop
+        if ($null -ne $profile -and -not $profile.Loaded) {
+            break
+        }
+        Start-Sleep -Milliseconds 500
+    }
+
+    if ($null -eq $profile) {
+        throw "Windows did not register a profile for the temporary standard user."
+    }
+    if ($profile.Loaded) {
+        throw "The temporary profile is still loaded; deletion is deliberately refused."
+    }
+    if ($profile.Special -or [string]::IsNullOrWhiteSpace($profile.LocalPath)) {
+        throw "Windows returned an invalid or special profile for the temporary account."
+    }
+
+    $profilePath = [IO.Path]::GetFullPath($profile.LocalPath)
+    $expectedMarkers = @(
+        (Join-Path $profilePath "AppData\Roaming\GameDeskPrivacyProbe\customer-data.marker"),
+        (Join-Path $profilePath "AppData\Local\GameDeskPrivacyProbe\customer-data.marker"),
+        (Join-Path $profilePath "AppData\Local\Temp\GameDeskPrivacyProbe\customer-data.marker")
+    )
+    foreach ($marker in $expectedMarkers) {
+        if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) {
+            throw "The temporary user did not create expected per-user data at '$marker'."
+        }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $profilePath "NTUSER.DAT") -PathType Leaf)) {
+        throw "The temporary user profile registry hive was not created."
+    }
+
+    $deleteSucceeded = [$nativeTypeName]::DeleteProfile($profileSid, $null, $null)
+    if (-not $deleteSucceeded) {
+        $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        throw [ComponentModel.Win32Exception]::new($errorCode, "DeleteProfileW failed for the exact temporary test SID.")
+    }
+    $profileDeleted = $true
+
+    $remainingProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$profileSid'" -ErrorAction Stop
+    if ($null -ne $remainingProfile) {
+        throw "Windows still reports the disposable profile after DeleteProfileW succeeded."
+    }
+    if (Test-Path -LiteralPath $profilePath) {
+        throw "The disposable profile directory still exists after DeleteProfileW."
+    }
+
+    Remove-LocalUser -Name $userName -ErrorAction Stop
+    $accountCreated = $false
+    if (Get-LocalUser -Name $userName -ErrorAction SilentlyContinue) {
+        throw "The temporary local account still exists after cleanup."
+    }
+
+    Write-Host "PASS: a non-administrator local account created per-user data, unloaded its profile, and had that exact SID's profile and account removed."
+    Write-Host "Scope: validates the Windows profile deletion primitive only; it does not validate interactive game launch, Job Object ownership, or full Agent integration."
+}
+finally {
+    if ($profileSid) {
+        try {
+            $leftoverProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$profileSid'" -ErrorAction SilentlyContinue
+            if ($null -ne $leftoverProfile -and -not $leftoverProfile.Loaded) {
+                $cleanupSucceeded = [$nativeTypeName]::DeleteProfile($profileSid, $null, $null)
+                if (-not $cleanupSucceeded -and -not $profileDeleted) {
+                    $cleanupError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
+                    Write-Warning "Test cleanup could not delete profile SID $profileSid (Win32 $cleanupError)."
+                }
+            }
+            elseif ($null -ne $leftoverProfile -and $leftoverProfile.Loaded) {
+                Write-Warning "Profile SID $profileSid remains loaded; account deletion was refused to avoid unsafe cleanup."
+            }
+        }
+        catch {
+            Write-Warning "Best-effort test profile cleanup failed: $($_.Exception.Message)"
+        }
+    }
+
+    if ($accountCreated) {
+        try {
+            $remainingProfile = if ($profileSid) {
+                Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$profileSid'" -ErrorAction SilentlyContinue
+            } else { $null }
+
+            if ($null -eq $remainingProfile) {
+                Remove-LocalUser -Name $userName -ErrorAction SilentlyContinue
+            }
+            else {
+                Write-Warning "Temporary account $userName was retained because its Windows profile still exists."
+            }
+        }
+        catch {
+            Write-Warning "Best-effort test account cleanup failed: $($_.Exception.Message)"
+        }
+    }
+
+    if (Test-Path -LiteralPath $testDirectory) {
+        $resolvedTestDirectory = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $testDirectory).Path)
+        $resolvedExpectedRoot = [IO.Path]::GetFullPath($testRoot).TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
+        if (-not $resolvedTestDirectory.StartsWith($resolvedExpectedRoot, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Refusing to remove a test directory outside the GameDesk-specific test root."
+        }
+        Remove-Item -LiteralPath $resolvedTestDirectory -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
