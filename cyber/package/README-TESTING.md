@@ -50,6 +50,33 @@ requires Administrator rights. The self-signed certificate is not automatically
 renewed; when it is replaced, repeat the thumbprint verification and trust import
 on all clients.
 
+## Backup, restore, and diagnostics
+
+Run these scripts from elevated PowerShell 7 on the Server PC:
+
+```powershell
+.\Backup-Cyber.ps1 -DestinationRoot "E:\GameDeskBackups"
+.\Test-CyberBackup.ps1 -BackupPath "E:\GameDeskBackups\GameDeskCyber-<timestamp>-<id>"
+.\Restore-Cyber.ps1 -BackupPath "E:\GameDeskBackups\GameDeskCyber-<timestamp>-<id>" -RollbackRoot "E:\GameDeskBackups\RestoreRollback"
+.\Get-CyberDiagnostics.ps1 -OutputPath "E:\GameDeskBackups\Cyber-Diagnostics.json"
+```
+
+Backup temporarily stops the Server service and restarts it if it was running.
+Restore verifies the source first and creates a separate pre-restore rollback backup.
+Do not interrupt either operation or remove the backup drive while it is running.
+
+Backups include the SQLite database and Game Depot with SHA-256 entries. They do not
+include TLS private keys/certificates, Agent DPAPI identities, client-PC contents,
+customer Windows profiles, or session workspaces. **Backup contents are not
+encrypted by these scripts.** Protect the destination with BitLocker or another
+encrypted, access-controlled storage layer. Do not use a shared/public folder.
+
+Use `-DatabasePath` and `-GameDepotPath` on Backup and Restore if the Server uses
+custom configured locations. Diagnostic reports contain only selected service
+configuration and public certificate metadata; they exclude credentials, tokens,
+connection strings, private keys, event messages, database contents, and customer
+or session data.
+
 ## Important limitations
 - This package is for single-PC local evaluation. The server binds to 127.0.0.1:5180 by default.
 - LAN pilot mode is HTTPS-only and requires importing the server's self-signed certificate on each Manager/Agent PC. Do not expose the demo listener or remote HTTP.
