@@ -26,7 +26,6 @@ public sealed class DisposableCustomerSessionRunnerTests
             "GameDeskCyberDisposableSessionTests",
             sessionId.ToString("N"));
         var gameInstall = Path.Combine(testRoot, "GameInstall");
-        var scriptPath = Path.Combine(testRoot, "Write-CustomerData.ps1");
         var markerPath = Path.Combine(gameInstall, "install-marker.txt");
         const string originalInstallMarker = "GameDesk managed game install must remain unchanged.";
         var runner = new DisposableCustomerSessionRunner(
@@ -40,64 +39,19 @@ public sealed class DisposableCustomerSessionRunnerTests
             ApplyReadOnlyGameInstallAccess(gameInstall);
             ApplyLocalSystemReadAccess(markerPath);
 
-            var script = """
-                $ErrorActionPreference = 'Stop'
-                $probeRoot = $args[0]
-                [IO.File]::WriteAllText((Join-Path $probeRoot 'started.txt'), 'started')
-                try {
-                    $gameInstall = $args[1]
-                    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-                    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-                    $sid = $identity.User.Value
-                    $profile = [IO.Path]::GetFullPath($env:USERPROFILE)
-                    $roaming = Join-Path $env:APPDATA 'GameDeskProbe'
-                    $local = Join-Path $env:LOCALAPPDATA 'GameDeskProbe'
-                    $temp = Join-Path $env:TEMP 'GameDeskProbe'
-                    foreach ($path in @($roaming, $local, $temp, $env:GAMEDESK_SESSION_DATA)) {
-                        New-Item -ItemType Directory -Path $path -Force | Out-Null
-                        [IO.File]::WriteAllText((Join-Path $path 'customer.marker'), $sid)
-                    }
-                    New-Item -Path 'HKCU:\Software\GameDeskCyberDisposableSessionProbe' -Force | Out-Null
-                    New-ItemProperty -Path 'HKCU:\Software\GameDeskCyberDisposableSessionProbe' -Name 'CustomerSid' -Value $sid -PropertyType String -Force | Out-Null
-                    [IO.File]::WriteAllText((Join-Path $probeRoot 'account.txt'), [Environment]::UserName)
-                    [IO.File]::WriteAllText((Join-Path $probeRoot 'sid.txt'), $sid)
-                    [IO.File]::WriteAllText((Join-Path $probeRoot 'profile.txt'), $profile)
-                    [IO.File]::WriteAllText((Join-Path $probeRoot 'session-id.txt'), [string][Diagnostics.Process]::GetCurrentProcess().SessionId)
-                    [IO.File]::WriteAllText((Join-Path $probeRoot 'is-admin.txt'), [string]$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
-                    $canModifyGameInstall = $true
-                    try {
-                        [IO.File]::WriteAllText((Join-Path $gameInstall 'customer-write-test.txt'), $sid)
-                    }
-                    catch [UnauthorizedAccessException] {
-                        $canModifyGameInstall = $false
-                    }
-                    [IO.File]::WriteAllText((Join-Path $probeRoot 'can-modify-game-install.txt'), [string]$canModifyGameInstall)
-                    [IO.File]::WriteAllText((Join-Path $probeRoot 'complete.txt'), 'complete')
-                }
-                catch {
-                    $details = $_.ToString() + [Environment]::NewLine + $_.ScriptStackTrace
-                    [IO.File]::WriteAllText((Join-Path $probeRoot 'failure.txt'), $details)
-                    exit 1
-                }
-                """;
-            await File.WriteAllTextAsync(scriptPath, script);
+            var probeExecutable = Environment.GetEnvironmentVariable("GAMEDESK_CYBER_PROBE_EXE");
+            Assert.False(string.IsNullOrWhiteSpace(probeExecutable),
+                "The Windows GUI-subsystem disposable-session probe path must be provided by Cyber CI.");
+            Assert.True(File.Exists(probeExecutable),
+                $"The disposable-session GUI probe executable was not found: {probeExecutable}");
 
-            var powershell = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-                "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-            Assert.True(File.Exists(powershell), "Windows PowerShell must be available for the process identity probe.");
-
-            var arguments = string.Join(" ", new[]
-            {
-                "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
-                "-ExecutionPolicy", "Bypass", "-File", Quote(scriptPath), Quote(testRoot), Quote(gameInstall)
-            });
+            var arguments = Quote(testRoot) + " " + Quote(gameInstall);
 
             var grant = new AgentGameLaunchGrant(
                 GameId: Guid.NewGuid(),
                 SessionId: sessionId,
                 GameName: "Disposable profile integration probe",
-                ExecutablePath: powershell,
+                ExecutablePath: probeExecutable!,
                 WorkingDirectory: gameInstall,
                 Arguments: arguments);
 
@@ -128,7 +82,7 @@ public sealed class DisposableCustomerSessionRunnerTests
                         $"Last exit code: {runner.LastGameExitCode?.ToString() ?? "still running"}.",
                         timeout);
                 throw new InvalidOperationException(
-                    "The disposable customer process did not start its PowerShell probe. " +
+                    "The disposable customer GUI process did not start its probe. " +
                     $"Last exit code: {runner.LastGameExitCode?.ToString() ?? "still running"}.",
                     timeout);
             }
