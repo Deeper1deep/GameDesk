@@ -38,6 +38,54 @@ From this directory:
 
 The server binds to loopback by default. It rejects non-loopback HTTP until TLS is configured. For first-run owner setup, set `GameDesk__Cyber__BootstrapSecret` in the dedicated server process environment to a random value of at least 32 characters, then call `POST /api/v1/auth/bootstrap` once from the server machine. Remove the bootstrap secret after the owner account is created.
 
+## LAN pilot installation
+
+The default server listener is now explicit and safe: it binds only to loopback on
+`127.0.0.1:5180`. Remote HTTP is rejected.
+
+For a controlled Windows LAN pilot, the server can run in `Lan` mode. It binds to
+all interfaces using HTTPS only and refuses to start unless it can load a currently
+valid Server Authentication certificate with an accessible private key from
+`LocalMachine\\My`.
+
+The Windows x64 package includes:
+
+- `Install-Server-Service.ps1`: installs the Server as an automatic Windows Service
+  under its own virtual service account, creates/reuses a non-exportable TLS
+  certificate, grants the service access to its database/Game Depot and certificate
+  key, and opens TCP only for the local subnet on Domain/Private firewall profiles.
+- `Install-Server-Trust.ps1`: verifies the certificate thumbprint supplied out of
+  band, then trusts the public certificate in `LocalMachine\\Root` on a Manager/Agent PC.
+- `Install-Manager.ps1`: copies Manager and adds a Start Menu shortcut.
+- `Install-Agent-Service.ps1`: configures the paired HTTPS server URL and installs
+  the PC Agent as an automatic Windows Service. The Agent runs as LocalSystem for
+  its explicitly allowlisted device-level operations and protects its enrolled
+  credential with DPAPI CurrentUser.
+
+Typical pilot order:
+
+1. On the dedicated server PC, extract the package and run
+   `Install-Server-Service.ps1 -ServerDnsName "CYBER-SERVER"` from elevated PowerShell 7.
+   Use a DNS/host name that all shop PCs can resolve.
+2. Copy `GameDeskCyberServer.cer` to each Manager/Agent PC. Run
+   `Install-Server-Trust.ps1 -CertificatePath ".\\GameDeskCyberServer.cer" -ExpectedThumbprint "<printed-thumbprint>"`
+   as Administrator. Verify the thumbprint against the server console before trusting it.
+3. On the Manager PC, run `Install-Manager.ps1`, open the app, and sign in using
+   `https://CYBER-SERVER:5180`.
+4. Generate a pairing code in Manager. On the target PC, run
+   `Install-Agent-Service.ps1 -ServerUrl "https://CYBER-SERVER:5180" -PairingCode "123456" -DisplayName "PC-01"`
+   before the five-minute invitation expires.
+
+The firewall rule is restricted to Domain/Private profiles and the local subnet.
+A Windows network currently marked Public will not be opened by this installer.
+Do not use the loopback demo script at the same time as the installed service.
+
+This is a PowerShell service-install kit, not an MSI or a signed production installer.
+It does not yet provide certificate authority integration/automatic certificate
+rotation, signed upgrade packages, a repair/uninstall UI, or a physical 50-PC rollout
+rehearsal. The Server/Agent must be validated on the actual shop Windows network
+before any live customer or payment data is used.
+
 ## Current scope
 
 The server now provides process health endpoints, owner bootstrap, password login, revocable manager tokens, role-protected pairing invitations, one-use device enrollment, per-device credentials, and device heartbeats. It still does not expose remote device-control commands or financial-write endpoints.
