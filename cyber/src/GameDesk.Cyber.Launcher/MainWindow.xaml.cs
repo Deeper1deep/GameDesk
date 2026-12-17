@@ -1,5 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
@@ -13,9 +12,10 @@ public partial class MainWindow : Window
     private readonly LauncherPipeClient _pipeClient = new();
     private readonly ObservableCollection<LauncherGameOption> _games = [];
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    private Process? _gameProcess;
+    private TrackedGameProcess? _trackedGameProcess;
     private string? _sessionDataDirectory;
     private bool _refreshing;
+    private bool _isClosing;
 
     public MainWindow()
     {
@@ -23,9 +23,16 @@ public partial class MainWindow : Window
         AvailableGamesList.ItemsSource = _games;
         AvailableGamesList.SelectionChanged += (_, _) =>
             LaunchGameButton.IsEnabled = _games.Count > 0 && AvailableGamesList.SelectedItem is LauncherGameOption &&
-                                         _gameProcess is null;
+                                         _trackedGameProcess is null;
         Loaded += MainWindow_Loaded;
-        Closed += (_, _) => _refreshTimer.Stop();
+        Closed += (_, _) =>
+        {
+            _isClosing = true;
+            _refreshTimer.Stop();
+            // The Job Object uses KILL_ON_JOB_CLOSE, so closing the Launcher
+            // also terminates the game and every descendant process.
+            _trackedGameProcess?.Terminate();
+        };
         _refreshTimer.Tick += RefreshTimer_Tick;
     }
 
@@ -79,9 +86,9 @@ public partial class MainWindow : Window
         UpdateAvailableGames(state.AvailableGames);
         LaunchGameButton.IsEnabled = state.CanLaunchGames &&
                                      AvailableGamesList.SelectedItem is LauncherGameOption &&
-                                     _gameProcess is null;
+                                     _trackedGameProcess is null;
 
-        if (!state.CanLaunchGames && _gameProcess is { HasExited: false })
+        if (!state.CanLaunchGames && _trackedGameProcess is not null)
             StopTrackedGame();
 
         ConnectionStatusText.Text = state.ServerConnected
@@ -173,7 +180,7 @@ public partial class MainWindow : Window
     private async void LaunchGameButton_Click(object sender, RoutedEventArgs e)
     {
         if (AvailableGamesList.SelectedItem is not LauncherGameOption game ||
-            _gameProcess is { HasExited: false })
+            _trackedGameProcess is not null)
             return;
 
         LaunchGameButton.IsEnabled = false;
@@ -216,28 +223,26 @@ public partial class MainWindow : Window
             startInfo.Environment["TMP"] = temporaryDirectory;
             startInfo.Environment["XDG_CACHE_HOME"] = cacheDirectory;
 
-            var process = Process.Start(startInfo);
-
-            if (process is null)
-                throw new InvalidOperationException("Windows could not start the selected game.");
-
-            _gameProcess = process;
+            // Do not launch a game unless Windows can place it inside a Job
+            // Object configured to kill its entire process tree on close.
+            var tracked = TrackedGameProcess.Start(startInfo);
+            _trackedGameProcess = tracked;
             Hide();
-            _ = ObserveGameProcessAsync(process);
+            _ = ObserveGameProcessAsync(tracked);
         }
         catch (Exception exception)
         {
             StatusTitleText.Text = "Could not launch game";
             StatusBodyText.Text = exception.Message;
-            LaunchGameButton.IsEnabled = true;
+            LaunchGameButton.IsEnabled = false;
         }
     }
 
-    private async Task ObserveGameProcessAsync(Process process)
+    private async Task ObserveGameProcessAsync(TrackedGameProcess tracked)
     {
         try
         {
-            await process.WaitForExitAsync();
+            await tracked.Process.WaitForExitAsync();
         }
         catch (InvalidOperationException)
         {
@@ -245,37 +250,34 @@ public partial class MainWindow : Window
         }
         finally
         {
-            if (ReferenceEquals(_gameProcess, process))
-                _gameProcess = null;
+            if (ReferenceEquals(_trackedGameProcess, tracked))
+                _trackedGameProcess = null;
 
-            process.Dispose();
-            await RefreshStateAsync();
-            if (!IsVisible)
-                Show();
-            Activate();
+            // Closing the job also terminates any helper/child process that the
+            // game left running after its main executable exited.
+            tracked.Dispose();
+
+            if (!_isClosing)
+            {
+                await RefreshStateAsync();
+                if (!IsVisible)
+                    Show();
+                Activate();
+            }
         }
     }
 
     private void StopTrackedGame()
     {
-        var process = _gameProcess;
-        if (process is null)
+        var tracked = _trackedGameProcess;
+        if (tracked is null)
             return;
 
-        // Leave disposal to ObserveGameProcessAsync so it can finish waiting
-        // for the process handle after Windows terminates the process tree.
-        _gameProcess = null;
-        try
-        {
-            if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
-        }
-        catch (Exception)
-        {
-            // The process may have already exited or been stopped by Windows.
-        }
+        // Closing the Job Object handle enforces termination even when the
+        // game's main process has spawned child processes.
+        tracked.Terminate();
 
-        if (!IsVisible)
+        if (!_isClosing && !IsVisible)
             Show();
     }
 
