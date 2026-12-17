@@ -134,19 +134,24 @@ New-ItemProperty -Path "HKCU:\Software\GameDeskPrivacyProbe" -Name "CustomerMark
     }
     $profileDeleted = $true
 
-    $remainingProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$profileSid'" -ErrorAction Stop
-    if ($null -ne $remainingProfile) {
-        throw "Windows still reports the disposable profile after DeleteProfileW succeeded."
+    $profileRemoved = $false
+    for ($attempt = 0; $attempt -lt 40; $attempt++) {
+        $remainingProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$profileSid'" -ErrorAction Stop
+        if ($null -eq $remainingProfile -and -not (Test-Path -LiteralPath $profilePath)) {
+            $profileRemoved = $true
+            break
+        }
+        Start-Sleep -Milliseconds 250
     }
-    if (Test-Path -LiteralPath $profilePath) {
-        throw "The disposable profile directory still exists after DeleteProfileW."
+    if (-not $profileRemoved) {
+        throw "Windows still reports the disposable profile or its directory after DeleteProfileW succeeded."
     }
 
     Remove-LocalUser -Name $userName -ErrorAction Stop
-    $accountCreated = $false
     if (Get-LocalUser -Name $userName -ErrorAction SilentlyContinue) {
         throw "The temporary local account still exists after cleanup."
     }
+    $accountCreated = $false
 
     Write-Host "PASS: a non-administrator local account created per-user data, unloaded its profile, and had that exact SID's profile and account removed."
     Write-Host "Scope: validates the Windows profile deletion primitive only; it does not validate interactive game launch, Job Object ownership, or full Agent integration."
