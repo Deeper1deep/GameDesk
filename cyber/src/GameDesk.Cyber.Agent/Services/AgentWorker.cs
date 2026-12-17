@@ -319,6 +319,7 @@ public sealed class AgentWorker(
             try
             {
                 await Task.Delay(nextPollDelay, cancellationToken);
+            }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 break;
