@@ -951,14 +951,14 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             public static class GameDeskInteractiveDesktopAcl
             {
                 private const uint DaclSecurityInformation = 0x00000004;
-                // Handle rights belong to this LocalSystem helper. Customer ACEs
-                // below intentionally exclude DELETE, WRITE_DAC, and WRITE_OWNER.
+                // Microsoft’s interactive-process model requires the logon SID
+                // to receive the full WinSta0/Default access masks. These ACEs
+                // are scoped to one random temporary logon SID and revoked when
+                // that customer profile is torn down.
                 private const uint WindowStationAllAccess = 0x000F037F;
                 private const uint DesktopAllAccess = 0x000F01FF;
-                // READ_CONTROL is needed by the interactive user32/desktop
-                // initialization path. Do not grant DELETE, WRITE_DAC, or WRITE_OWNER.
-                private const int WindowStationCustomerAccess = 0x0002033F;
-                private const int DesktopCustomerAccess = 0x000201CF;
+                private const int WindowStationCustomerAccess = 0x000F037F;
+                private const int DesktopCustomerAccess = 0x000F01FF;
                 private const int ErrorInsufficientBuffer = 122;
 
                 [DllImport("user32.dll", EntryPoint = "OpenWindowStationW", CharSet = CharSet.Unicode, SetLastError = true)]
