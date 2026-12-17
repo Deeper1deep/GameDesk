@@ -91,6 +91,14 @@ object BuiltInRoles {
  * edited in the database without a code change. A missing row means denied.
  */
 object PermissionMatrix {
+    /** Permissions that did not exist when backup format v5 was written (see BackupRepository). */
+    val ADDED_AFTER_BACKUP_V5: List<AppPermission> = listOf(
+        AppPermission.MANAGE_STATIONS,
+        AppPermission.MANAGE_STATION_PRICING,
+        AppPermission.MANAGE_SUPPLIERS,
+        AppPermission.SUPPLIER_TRANSACTIONS,
+    )
+
     val DEFAULTS: Map<Long, Set<AppPermission>> = mapOf(
         BuiltInRoles.OWNER_ID to AppPermission.entries.toSet(),
         BuiltInRoles.MANAGER_ID to setOf(

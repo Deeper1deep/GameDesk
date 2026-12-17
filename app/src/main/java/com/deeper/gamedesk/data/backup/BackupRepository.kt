@@ -17,6 +17,7 @@ import com.deeper.gamedesk.data.auth.allowed
 import com.deeper.gamedesk.data.db.AuditEvent
 import com.deeper.gamedesk.data.db.Customer
 import com.deeper.gamedesk.data.db.DailyClosing
+import com.deeper.gamedesk.data.db.DayOpening
 import com.deeper.gamedesk.data.db.Expense
 import com.deeper.gamedesk.data.db.ExpenseCategory
 import com.deeper.gamedesk.data.db.GameDeskDatabase
@@ -85,7 +86,7 @@ sealed interface BackupImportSource {
     data class Failed(val reason: FailReason) : BackupImportSource
 }
 
-private const val FORMAT_VERSION = 5
+private const val FORMAT_VERSION = 6
 
 /**
  * Backup format versions.
@@ -109,7 +110,7 @@ private const val FORMAT_VERSION = 5
  *   `supplier_purchase_items` and `supplier_payments` sections. The checksum covers
  *   them too, so a v4 file whose supplier records were tampered with is rejected
  *   like any other tampering. v4 predates staff accounts and still imports.
- * - v5 (current): adds the `staff`, `roles`, `rolePermissions` and
+ * - v5: adds the `staff`, `roles`, `rolePermissions` and
  *   `staffPermissionOverrides` sections (a v5 file without the overrides
  *   section reads as no overrides),
  *   `authenticationMode` in settings, and `actorStaffId` on audit events.
@@ -122,10 +123,15 @@ private const val FORMAT_VERSION = 5
  *   device PIN is preserved across the restore (it is the recovery route) and
  *   a backup with no active owner account is rejected, so an import can never
  *   strand the shop without a way in.
+ * - v6 (current): adds the `dayOpenings` section (the cash float entered when each business
+ *   day was opened). Earlier formats silently dropped it, so a restore lost every opening
+ *   balance and the next closing's expected cash no longer matched. The checksum covers the
+ *   section. A restore REPLACES the day openings with the file's (a v1–v5 file carries none,
+ *   so it leaves none): keeping the device's old openings next to restored closings from a
+ *   different history would silently skew expected-cash figures.
  * Any other version is rejected.
  */
-private fun isSupportedFormatVersion(version: Int): Boolean =
-    version == 1 || version == 2 || version == 3 || version == 4 || version == FORMAT_VERSION
+private fun isSupportedFormatVersion(version: Int): Boolean = version in 1..FORMAT_VERSION
 
 private class BadBackup(val key: String) : Exception(key)
 
@@ -217,6 +223,7 @@ class BackupRepository(
         val payments: List<Payment>,
         val expenses: List<Expense>,
         val dailyClosings: List<DailyClosing>,
+        val dayOpenings: List<DayOpening>,
         val operators: List<Operator>,
         val auditEvents: List<AuditEvent>,
         val staff: List<Staff>,
@@ -295,6 +302,7 @@ class BackupRepository(
                 payments = dao.allPayments(),
                 expenses = dao.allExpenses(),
                 dailyClosings = dao.allDailyClosings(),
+                dayOpenings = dao.allDayOpenings().sortedBy { it.businessDate },
                 operators = dao.allOperators(),
                 auditEvents = dao.allAuditEvents(),
                 staff = dao.allStaff(),
@@ -334,6 +342,7 @@ class BackupRepository(
             "payments" to { jsonArray(snapshot.payments, ::paymentJson) },
             "expenses" to { jsonArray(snapshot.expenses, ::expenseJson) },
             "dailyClosings" to { jsonArray(snapshot.dailyClosings, ::closingJson) },
+            "dayOpenings" to { jsonArray(snapshot.dayOpenings, ::dayOpeningJson) },
             "operators" to { jsonArray(snapshot.operators, ::operatorJson) },
             "auditEvents" to { jsonArray(snapshot.auditEvents, ::auditJson) },
         )
@@ -572,6 +581,7 @@ class BackupRepository(
                 dao.deleteSuppliers()
                 dao.deleteExpenses()
                 dao.deleteDailyClosings()
+                dao.deleteDayOpenings()
                 dao.deleteAuditEvents()
                 dao.deleteStations()
                 dao.deleteProducts()
@@ -609,6 +619,7 @@ class BackupRepository(
                 if (parsed.payments.isNotEmpty()) dao.insertPayments(parsed.payments)
                 if (parsed.expenses.isNotEmpty()) dao.insertExpenses(parsed.expenses)
                 if (parsed.dailyClosings.isNotEmpty()) dao.insertDailyClosings(parsed.dailyClosings)
+                if (parsed.dayOpenings.isNotEmpty()) dao.insertDayOpenings(parsed.dayOpenings)
                 if (parsed.auditEvents.isNotEmpty()) dao.insertAuditEvents(parsed.auditEvents)
                 // Inside the same transaction as the restore: a failed restore leaves no
                 // trace of itself, and a successful one always records that it happened.
@@ -655,12 +666,14 @@ class BackupRepository(
         val payments: List<Payment>,
         val expenses: List<Expense>,
         val dailyClosings: List<DailyClosing>,
+        val dayOpenings: List<DayOpening>,
         val operators: List<Operator>,
         val auditEvents: List<AuditEvent>,
         val staff: List<Staff>,
         val roles: List<StaffRole>,
         val rolePermissions: List<RolePermission>,
         val staffPermissionOverrides: List<StaffPermissionOverride>,
+        val formatVersion: Int,
     )
 
     /**
@@ -683,6 +696,22 @@ class BackupRepository(
                 )
             },
         )
+        if (parsed.rolePermissions.isNotEmpty() && parsed.formatVersion < 6) {
+            // A v5 matrix predates the station/supplier permissions. They cannot have been
+            // deliberately denied there, so give them their defaults (existing rows untouched);
+            // without this a restored manager would lose station and supplier access.
+            db.rolePermissionDao().insertIgnore(
+                BuiltInRoles.ALL.flatMap { role ->
+                    PermissionMatrix.ADDED_AFTER_BACKUP_V5.map { permission ->
+                        RolePermission(
+                            roleId = role.id,
+                            permissionId = permission.name,
+                            isGranted = PermissionMatrix.isGrantedByDefault(role.id, permission),
+                        )
+                    }
+                },
+            )
+        }
         if (parsed.rolePermissions.isEmpty()) {
             db.rolePermissionDao().insertIgnore(
                 BuiltInRoles.ALL.flatMap { role ->
@@ -751,6 +780,13 @@ class BackupRepository(
             payments = root.getJSONArray("payments").objects().map(::paymentFrom),
             expenses = root.getJSONArray("expenses").objects().map(::expenseFrom),
             dailyClosings = root.getJSONArray("dailyClosings").objects().map(::closingFrom),
+            // v1–v5 predate day openings: no section, and any rows a hand-edited old file
+            // carries are ignored, not imported.
+            dayOpenings = if (version >= 6) {
+                root.getJSONArray("dayOpenings").objects().map(::dayOpeningFrom)
+            } else {
+                emptyList()
+            },
             operators = root.getJSONArray("operators").objects().map(::operatorFrom),
             // actorStaffId exists only in v5 files; older files read as actorless.
             auditEvents = root.getJSONArray("auditEvents").objects()
@@ -779,6 +815,7 @@ class BackupRepository(
             } else {
                 emptyList()
             },
+            formatVersion = version,
         )
         validate(parsed)
         return parsed
@@ -940,6 +977,20 @@ class BackupRepository(
         parsed.expenses.forEach {
             checkNonNegative(it.amountMinor, "expenses.amountMinor")
             it.operatorId?.let { operator -> if (operator !in operatorIds) throw BadBackup("expenses.operatorId") }
+        }
+        // One float per business date, a real ISO date, never negative: a duplicate would make
+        // the restore throw mid-transaction and a bad date could never be matched by a closing.
+        if (parsed.dayOpenings.map { it.businessDate }.toSet().size != parsed.dayOpenings.size) {
+            throw BadBackup("dayOpenings.businessDate")
+        }
+        parsed.dayOpenings.forEach {
+            try {
+                java.time.LocalDate.parse(it.businessDate)
+            } catch (bad: java.time.format.DateTimeParseException) {
+                throw BadBackup("dayOpenings.businessDate")
+            }
+            checkNonNegative(it.openingCashMinor, "dayOpenings.openingCashMinor")
+            checkNonNegative(it.recordedAtWall, "dayOpenings.recordedAtWall")
         }
         parsed.dailyClosings.forEach {
             checkNonNegative(it.playRevenueMinor, "dailyClosings.playRevenueMinor")
@@ -1109,6 +1160,9 @@ class BackupRepository(
             "payments" to root.get("payments"),
             "expenses" to root.get("expenses"),
             "dailyClosings" to root.get("dailyClosings"),
+        )
+        if (version >= 6) fields += "dayOpenings" to root.get("dayOpenings")
+        fields += listOf(
             "operators" to root.get("operators"),
             "auditEvents" to root.get("auditEvents"),
         )
@@ -1563,6 +1617,17 @@ class BackupRepository(
         differenceMinor = o.reqLong("differenceMinor"),
         note = o.optStringOrNull("note"),
         operatorId = o.optLongOrNull("operatorId"),
+    )
+
+    private fun dayOpeningJson(o: DayOpening) = JSONObject()
+        .put("businessDate", o.businessDate)
+        .put("openingCashMinor", o.openingCashMinor)
+        .put("recordedAtWall", o.recordedAtWall)
+
+    private fun dayOpeningFrom(o: JSONObject) = DayOpening(
+        businessDate = o.reqString("businessDate"),
+        openingCashMinor = o.reqLong("openingCashMinor"),
+        recordedAtWall = o.reqLong("recordedAtWall"),
     )
 
     /** Operator PIN material is never exported, for the same reason as the shop PIN. */

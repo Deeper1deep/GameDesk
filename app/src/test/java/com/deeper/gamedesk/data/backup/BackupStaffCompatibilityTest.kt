@@ -70,7 +70,7 @@ class BackupStaffCompatibilityTest {
         h.createStaff("كاشير", StaffHarness.CASHIER_PHONE, StaffHarness.CASHIER_ROLE)
         val json = exportText()
         val root = JSONObject(json)
-        assertEquals(5, root.getInt("formatVersion"))
+        assertEquals(6, root.getInt("formatVersion"))
         assertEquals(2, root.getJSONArray("staff").length())
         assertEquals(3, root.getJSONArray("roles").length())
         assertEquals(3 * AppPermission.entries.size, root.getJSONArray("rolePermissions").length())
@@ -195,9 +195,10 @@ class BackupStaffCompatibilityTest {
         val fields = listOf(
             "app", "formatVersion", "exportedAtWall", "settings", "stations", "customers",
             "suppliers", "supplier_purchases", "supplier_purchase_items", "supplier_payments",
-            "staff", "roles", "rolePermissions",
+            "staff", "roles", "rolePermissions", "staffPermissionOverrides",
             "sessions", "sessionPauses", "sessionItems", "products", "sales",
-            "saleItems", "payments", "expenses", "dailyClosings", "operators", "auditEvents",
+            "saleItems", "payments", "expenses", "dailyClosings", "dayOpenings",
+            "operators", "auditEvents",
         )
         root.put("checksum", backup.computeChecksum(fields.map { it to root.get(it) }.asSequence()))
         assertEquals(

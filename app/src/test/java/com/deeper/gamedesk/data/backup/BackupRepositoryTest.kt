@@ -207,7 +207,7 @@ class BackupRepositoryTest {
         seedShop()
         val root = JSONObject(exportText())
         assertEquals("gamedesk", root.getString("app"))
-        assertEquals(5, root.getInt("formatVersion"))
+        assertEquals(6, root.getInt("formatVersion"))
         assertTrue(root.getJSONArray("stations").length() == 1)
         // v3 carries a SHA-256 checksum over the canonical document.
         assertTrue(root.getString("checksum").matches(Regex("[0-9a-f]{64}")))
@@ -330,7 +330,7 @@ class BackupRepositoryTest {
 
         val json = exportText()
         val root = JSONObject(json)
-        assertEquals(5, root.getInt("formatVersion"))
+        assertEquals(6, root.getInt("formatVersion"))
         assertEquals(1, root.getJSONArray("suppliers").length())
         assertEquals(1, root.getJSONArray("supplier_purchases").length())
         assertEquals(1, root.getJSONArray("supplier_purchase_items").length())
