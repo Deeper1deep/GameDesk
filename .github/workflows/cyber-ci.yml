@@ -41,7 +41,7 @@ jobs:
         shell: pwsh
         run: ./cyber/package/Test-LanTls.ps1
 
-      - name: Verify LocalService credentials, SID ACLs, and LAN HTTPS
+      - name: Verify raw LocalService account arguments and service SID ACLs
         shell: pwsh
         run: ./cyber/package/Test-ServerServiceInstall.ps1
 
