@@ -1,0 +1,193 @@
+using System.Diagnostics;
+using System.Security.Principal;
+using Microsoft.Win32;
+using Microsoft.Extensions.Logging.Abstractions;
+using GameDesk.Cyber.Agent.Services;
+using Xunit;
+
+namespace GameDesk.Cyber.Agent.Tests;
+
+public sealed class DisposableCustomerSessionRunnerTests
+{
+    [Fact]
+    public async Task RunsGameAsNonAdminInDisposableProfileAndDeletesItsDataAtSessionEnd()
+    {
+        Assert.True(OperatingSystem.IsWindows(), "This integration test requires Windows.");
+        var currentIdentity = WindowsIdentity.GetCurrent();
+        var principal = new WindowsPrincipal(currentIdentity);
+        Assert.True(principal.IsInRole(WindowsBuiltInRole.Administrator),
+            "The Windows integration runner must be elevated to create and remove local test accounts.");
+
+        var sessionId = Guid.NewGuid();
+        var testRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "GameDeskCyberDisposableSessionTests",
+            sessionId.ToString("N"));
+        var gameInstall = Path.Combine(testRoot, "GameInstall");
+        var scriptPath = Path.Combine(testRoot, "Write-CustomerData.ps1");
+        var markerPath = Path.Combine(gameInstall, "install-marker.txt");
+        var originalInstallMarker = "GameDesk managed game install must remain unchanged.";
+        var runner = new DisposableCustomerSessionRunner(
+            NullLogger<DisposableCustomerSessionRunner>.Instance);
+
+        try
+        {
+            Directory.CreateDirectory(gameInstall);
+            File.WriteAllText(markerPath, originalInstallMarker);
+            ApplyAuthenticatedUserAccess(testRoot);
+
+            var script = """
+                $ErrorActionPreference = 'Stop'
+                $probeRoot = $args[0]
+                $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+                $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+                $sid = $identity.User.Value
+                $profile = [IO.Path]::GetFullPath($env:USERPROFILE)
+                $roaming = Join-Path $env:APPDATA 'GameDeskProbe'
+                $local = Join-Path $env:LOCALAPPDATA 'GameDeskProbe'
+                $temp = Join-Path $env:TEMP 'GameDeskProbe'
+                foreach ($path in @($roaming, $local, $temp, $env:GAMEDESK_SESSION_DATA)) {
+                    New-Item -ItemType Directory -Path $path -Force | Out-Null
+                    [IO.File]::WriteAllText((Join-Path $path 'customer.marker'), $sid)
+                }
+                New-Item -Path 'HKCU:SoftwareGameDeskCyberDisposableSessionProbe' -Force | Out-Null
+                New-ItemProperty -Path 'HKCU:SoftwareGameDeskCyberDisposableSessionProbe' -Name 'CustomerSid' -Value $sid -PropertyType String -Force | Out-Null
+                [IO.File]::WriteAllText((Join-Path $probeRoot 'account.txt'), [Environment]::UserName)
+                [IO.File]::WriteAllText((Join-Path $probeRoot 'sid.txt'), $sid)
+                [IO.File]::WriteAllText((Join-Path $probeRoot 'profile.txt'), $profile)
+                [IO.File]::WriteAllText((Join-Path $probeRoot 'is-admin.txt'), [string]$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+                [IO.File]::WriteAllText((Join-Path $probeRoot 'complete.txt'), 'complete')
+                """;
+            await File.WriteAllTextAsync(scriptPath, script);
+
+            var powershell = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+            Assert.True(File.Exists(powershell), "Windows PowerShell must be available for the process identity probe.");
+
+            var arguments = string.Join(" ", new[]
+            {
+                "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                "-File", Quote(scriptPath), Quote(testRoot)
+            });
+
+            var grant = new AgentGameLaunchGrant(
+                GameId: Guid.NewGuid(),
+                SessionId: sessionId,
+                GameName: "Disposable profile integration probe",
+                ExecutablePath: powershell,
+                WorkingDirectory: gameInstall,
+                Arguments: arguments);
+
+            var desktopSessionId = checked((uint)Process.GetCurrentProcess().SessionId);
+            Assert.NotEqual(0u, desktopSessionId);
+            await runner.StartGameAsync(grant, desktopSessionId, CancellationToken.None);
+
+            await WaitForFileAsync(Path.Combine(testRoot, "complete.txt"), TimeSpan.FromSeconds(20));
+            await WaitForGameExitAsync(runner, TimeSpan.FromSeconds(15));
+
+            var accountName = (await File.ReadAllTextAsync(Path.Combine(testRoot, "account.txt"))).Trim();
+            var accountSid = (await File.ReadAllTextAsync(Path.Combine(testRoot, "sid.txt"))).Trim();
+            var profilePath = (await File.ReadAllTextAsync(Path.Combine(testRoot, "profile.txt"))).Trim();
+            var wasAdmin = (await File.ReadAllTextAsync(Path.Combine(testRoot, "is-admin.txt"))).Trim();
+
+            Assert.False(string.IsNullOrWhiteSpace(accountName));
+            Assert.Matches(@"^S-1-5-21-(\d+-){2}\d+-\d+$", accountSid);
+            Assert.False(bool.Parse(wasAdmin), "The disposable customer token must not be a local administrator.");
+            Assert.True(File.Exists(Path.Combine(profilePath, "NTUSER.DAT")),
+                "Windows must create a real user profile registry hive.");
+            Assert.True(File.Exists(Path.Combine(profilePath, "AppData", "Roaming", "GameDeskProbe", "customer.marker")));
+            Assert.True(File.Exists(Path.Combine(profilePath, "AppData", "Local", "GameDeskProbe", "customer.marker")));
+            Assert.True(File.Exists(Path.Combine(profilePath, "AppData", "Local", "Temp", "GameDeskProbe", "customer.marker")));
+            Assert.True(File.Exists(Path.Combine(profilePath, "AppData", "Local", "GameDesk", "SessionData", "customer.marker")));
+            using (var loadedHive = Registry.Users.OpenSubKey(accountSid, writable: false))
+                Assert.NotNull(loadedHive);
+
+            await runner.EndCurrentSessionAsync();
+
+            Assert.False(Directory.Exists(profilePath), "The full disposable Windows profile must be removed.");
+            using (var unloadedHive = Registry.Users.OpenSubKey(accountSid, writable: false))
+                Assert.Null(unloadedHive);
+            Assert.False(AccountExists(accountName), "The temporary local Windows account must be deleted.");
+            Assert.Equal(originalInstallMarker, await File.ReadAllTextAsync(markerPath));
+            Assert.False(runner.HasCustomerProfile);
+            Assert.False(runner.IsGameRunning);
+        }
+        finally
+        {
+            try { await runner.EndCurrentSessionAsync(); }
+            catch { /* Preserve the original assertion or native failure. */ }
+            await runner.DisposeAsync();
+            try
+            {
+                if (Directory.Exists(testRoot))
+                    Directory.Delete(testRoot, recursive: true);
+            }
+            catch (IOException)
+            {
+                // A remaining test directory is preferable to masking the real cleanup failure.
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    private static async Task WaitForFileAsync(string path, TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (File.Exists(path))
+                return;
+            await Task.Delay(100);
+        }
+        throw new TimeoutException($"The disposable customer process did not create '{Path.GetFileName(path)}'.");
+    }
+
+    private static async Task WaitForGameExitAsync(
+        DisposableCustomerSessionRunner runner,
+        TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (!runner.IsGameRunning)
+                return;
+            await Task.Delay(100);
+        }
+        throw new TimeoutException("The disposable customer game process did not exit.");
+    }
+
+    private static void ApplyAuthenticatedUserAccess(string directory)
+    {
+        var icacls = Path.Combine(Environment.SystemDirectory, "icacls.exe");
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = icacls,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { directory, "/grant", "*S-1-5-11:(OI)(CI)M" }
+        }) ?? throw new IOException("Could not start icacls for the isolated profile test directory.");
+
+        if (!process.WaitForExit(10_000) || process.ExitCode != 0)
+            throw new IOException("Could not grant the isolated test account access to its own test marker directory.");
+    }
+
+    private static bool AccountExists(string accountName)
+    {
+        try
+        {
+            using var account = new NTAccount(Environment.MachineName, accountName);
+            _ = account.Translate(typeof(SecurityIdentifier));
+            return true;
+        }
+        catch (IdentityNotMappedException)
+        {
+            return false;
+    }
+    }
+
+    private static string Quote(string value) =>
+        """ + value.Replace(""", "\\"", StringComparison.Ordinal) + """;
+}
