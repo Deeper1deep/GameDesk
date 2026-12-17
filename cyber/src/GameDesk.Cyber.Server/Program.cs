@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.RateLimiting;
 using GameDesk.Cyber.Server.Contracts;
@@ -40,7 +41,42 @@ if (string.IsNullOrWhiteSpace(gameDepotDirectory))
 Directory.CreateDirectory(gameDepotDirectory);
 
 const long maximumUploadBytes = 20L * 1024 * 1024 * 1024;
-builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = maximumUploadBytes);
+var configuredNetworkMode = builder.Configuration["Cyber:Network:Mode"]?.Trim();
+var lanNetworkMode = string.Equals(configuredNetworkMode, "Lan", StringComparison.OrdinalIgnoreCase);
+if (!string.IsNullOrWhiteSpace(configuredNetworkMode) &&
+    !lanNetworkMode &&
+    !string.Equals(configuredNetworkMode, "Loopback", StringComparison.OrdinalIgnoreCase))
+{
+    throw new InvalidOperationException("GameDesk Cyber network mode must be 'Loopback' or 'Lan'.");
+}
+
+var networkPort = 5180;
+if (lanNetworkMode &&
+    (!int.TryParse(builder.Configuration["Cyber:Network:Port"], out networkPort) ||
+     networkPort is < 1024 or > 65535))
+{
+    throw new InvalidOperationException("LAN mode requires a valid TCP port between 1024 and 65535.");
+}
+
+var lanServerCertificate = lanNetworkMode
+    ? LoadLanServerCertificate(builder.Configuration["Cyber:Tls:CertificateThumbprint"] ?? string.Empty)
+    : null;
+
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.Limits.MaxRequestBodySize = maximumUploadBytes;
+
+    if (lanNetworkMode)
+    {
+        // LAN mode is HTTPS-only. There is deliberately no parallel HTTP listener.
+        options.ListenAnyIP(networkPort, endpoint => endpoint.UseHttps(lanServerCertificate!));
+    }
+    else
+    {
+        // Safe default for development and first-run setup.
+        options.ListenLocalhost(5180);
+    }
+});
 builder.Services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = maximumUploadBytes);
 
 var configuredConnectionString = builder.Configuration.GetConnectionString("CyberDatabase");
@@ -813,4 +849,54 @@ static bool IsLoopback(IPAddress? address)
 
 public partial class Program
 {
+}
+
+static X509Certificate2 LoadLanServerCertificate(string thumbprint)
+{
+    var normalizedThumbprint = new string(thumbprint.Where(Uri.IsHexDigit).ToArray());
+    if (normalizedThumbprint.Length is not (40 or 64))
+        throw new InvalidOperationException(
+            "LAN mode requires a SHA-1 or SHA-256 certificate thumbprint from the LocalMachine\\My store.");
+
+    using var store = new X509Store(StoreName.My, StoreLocation.LocalMachine);
+    store.Open(OpenFlags.ReadOnly);
+
+    var matches = store.Certificates.Find(
+        X509FindType.FindByThumbprint,
+        normalizedThumbprint,
+        validOnly: false);
+
+    var certificate = matches
+        .OfType<X509Certificate2>()
+        .FirstOrDefault(candidate => candidate.HasPrivateKey);
+
+    if (certificate is null)
+        throw new InvalidOperationException(
+            $"The configured LAN TLS certificate '{normalizedThumbprint}' was not found with a private key in LocalMachine\\My.");
+
+    var nowUtc = DateTime.UtcNow;
+    if (certificate.NotBefore.ToUniversalTime() > nowUtc ||
+        certificate.NotAfter.ToUniversalTime() <= nowUtc)
+    {
+        throw new InvalidOperationException("The configured LAN TLS certificate is not currently valid.");
+    }
+
+    var serverAuthenticationOid = "1.3.6.1.5.5.7.3.1";
+    var enhancedKeyUsage = certificate.Extensions
+        .OfType<X509EnhancedKeyUsageExtension>()
+        .FirstOrDefault();
+
+    if (enhancedKeyUsage is null ||
+        !enhancedKeyUsage.EnhancedKeyUsages.Cast<Oid>()
+            .Any(oid => string.Equals(oid.Value, serverAuthenticationOid, StringComparison.Ordinal)))
+    {
+        throw new InvalidOperationException(
+            "The configured LAN TLS certificate must include the Server Authentication EKU.");
+    }
+
+    using var privateKey = certificate.GetRSAPrivateKey();
+    if (privateKey is null)
+        throw new InvalidOperationException("The LAN TLS certificate private key is not accessible to the server service account.");
+
+    return new X509Certificate2(certificate);
 }
