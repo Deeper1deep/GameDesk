@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     private PersistedManagerSession? _session;
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool _busy;
+    private bool IsShopManager => _session?.Role is "Owner" or "Manager";
 
     public MainWindow()
     {
@@ -164,6 +165,16 @@ public partial class MainWindow : Window
         if (_api is null) return;
         LoginView.Visibility = Visibility.Collapsed;
         DashboardView.Visibility = Visibility.Visible;
+        var managerAccess = IsShopManager;
+        DevicesTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
+        GameLibraryTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
+        SessionsPricingTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
+        UsersTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
+        AuditTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
+        CashierTab.Visibility = Visibility.Visible;
+        DailyReportBorder.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
+        if (!managerAccess)
+            CashierTab.IsSelected = true;
         ServerStatusText.Text = $"Connected • {_session?.ServerUrl}";
         await RefreshDashboardAsync();
         _refreshTimer.Start();
@@ -177,12 +188,19 @@ public partial class MainWindow : Window
         SetBusy(true);
         try
         {
-            await RefreshDevicesAsync();
-            await RefreshSessionsAsync();
-            await RefreshCashierAsync();
-            await RefreshManagedUsersAsync();
-            await RefreshAuditAsync();
-            await RefreshGamesAsync();
+            if (IsShopManager)
+            {
+                await RefreshDevicesAsync();
+                await RefreshSessionsAsync();
+                await RefreshCashierAsync();
+                await RefreshManagedUsersAsync();
+                await RefreshAuditAsync();
+                await RefreshGamesAsync();
+            }
+            else
+            {
+                await RefreshCashierAsync();
+            }
             ServerStatusText.Text = $"Connected • {_session?.ServerUrl}";
         }
         catch (Exception exception)
@@ -217,6 +235,12 @@ public partial class MainWindow : Window
 
     private async Task RefreshDashboardAsync()
     {
+        if (!IsShopManager)
+        {
+            await RefreshCashierAsync();
+            return;
+        }
+
         await RefreshDevicesAsync();
         await RefreshSessionsAsync();
         await RefreshPricingAsync();

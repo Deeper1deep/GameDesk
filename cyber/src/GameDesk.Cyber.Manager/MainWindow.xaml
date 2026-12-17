@@ -98,7 +98,7 @@
             </UniformGrid>
 
             <TabControl Grid.Row="2" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource BorderBrush}">
-                <TabItem Header="PC devices">
+                <TabItem x:Name="DevicesTab" Header="PC devices">
                     <Grid Margin="10">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="*"/>
@@ -143,7 +143,7 @@
                         </Border>
                     </Grid>
                 </TabItem>
-                <TabItem Header="Game library">
+                <TabItem x:Name="GameLibraryTab" Header="Game library">
                     <Grid Margin="12">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="2*"/>
@@ -306,7 +306,7 @@
                         </Border>
                     </Grid>
                 </TabItem>
-                <TabItem Header="Sessions and pricing">
+                <TabItem x:Name="SessionsPricingTab" Header="Sessions and pricing">
                     <Grid Margin="10">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -359,7 +359,7 @@
                         </StackPanel>
                     </Grid>
                 </TabItem>
-                <TabItem Header="Cashier">
+                <TabItem x:Name="CashierTab" Header="Cashier">
                     <Grid Margin="12">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -468,7 +468,7 @@
                                 </ScrollViewer>
                             </Border>
                         </Grid>
-                        <Border Grid.Row="2" Padding="10" Margin="0,10,0,0"
+                        <Border x:Name="DailyReportBorder" Grid.Row="2" Padding="10" Margin="0,10,0,0"
                                 Background="{StaticResource SurfaceRaisedBrush}" CornerRadius="10">
                             <StackPanel>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -483,7 +483,7 @@
                         </Border>
                     </Grid>
                 </TabItem>
-                <TabItem Header="Users">
+                <TabItem x:Name="UsersTab" Header="Users">
                     <Grid Margin="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="1.35*"/>
@@ -542,7 +542,7 @@
                         </Border>
                     </Grid>
                 </TabItem>
-                <TabItem Header="Audit log">
+                <TabItem x:Name="AuditTab" Header="Audit log">
                     <DataGrid x:Name="AuditEntriesGrid" Margin="12" AutoGenerateColumns="False"
                               IsReadOnly="True" CanUserAddRows="False"
                               Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"
