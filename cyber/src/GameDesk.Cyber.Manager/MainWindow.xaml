@@ -106,6 +106,7 @@
                         </Grid.RowDefinitions>
                         <DataGrid x:Name="DevicesGrid" Grid.Row="0" AutoGenerateColumns="False" IsReadOnly="True"
                                   CanUserAddRows="False" HeadersVisibility="Column"
+                                  SelectionMode="Single" SelectionChanged="DevicesGrid_SelectionChanged"
                                   GridLinesVisibility="Horizontal" RowHeaderWidth="0"
                                   Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"
                                   BorderThickness="0" HorizontalGridLinesBrush="{StaticResource BorderBrush}"
@@ -114,6 +115,7 @@
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="DEVICE" Binding="{Binding DisplayName}" Width="1.5*"/>
                                 <DataGridTextColumn Header="STATUS" Binding="{Binding Status}" Width="*"/>
+                                <DataGridTextColumn Header="CLEANUP" Binding="{Binding CleanupText}" Width="1.6*"/>
                                 <DataGridTextColumn Header="MACHINE" Binding="{Binding MachineName}" Width="*"/>
                                 <DataGridTextColumn Header="AGENT" Binding="{Binding AgentVersion}" Width="*"/>
                                 <DataGridTextColumn Header="CPU" Binding="{Binding CpuText}" Width="70"/>
@@ -139,6 +141,12 @@
                                         Background="{StaticResource SurfaceRaisedBrush}"/>
                                 <Button Content="Toggle maintenance" Click="ToggleDeviceMaintenanceButton_Click"
                                         Background="{StaticResource SurfaceRaisedBrush}"/>
+                                <Button x:Name="OverrideSessionCleanupButton"
+                                        Content="Resolve stalled cleanup"
+                                        Click="OverrideSessionCleanupButton_Click"
+                                        IsEnabled="False"
+                                        Margin="8,0,0,0"
+                                        Background="#8F3038"/>
                             </StackPanel>
                         </Border>
                     </Grid>

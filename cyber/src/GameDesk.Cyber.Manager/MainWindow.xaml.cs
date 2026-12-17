@@ -263,6 +263,7 @@ public partial class MainWindow : Window
     {
         if (_api is null) return;
         var selectedDeviceId = (GameTargetDeviceBox.SelectedItem as DeviceRow)?.Id;
+        var selectedGridDeviceId = (DevicesGrid.SelectedItem as DeviceRow)?.Id;
         var devices = await _api.GetDevicesAsync();
         _devices.Clear();
         foreach (var device in devices)
@@ -279,6 +280,142 @@ public partial class MainWindow : Window
         OnlineDevicesText.Text = devices.Count(x => x.Status == "Online" && !x.SessionCleanupPending).ToString(CultureInfo.CurrentCulture);
         BusyDevicesText.Text = devices.Count(x => x.Status == "Busy").ToString(CultureInfo.CurrentCulture);
         OfflineDevicesText.Text = devices.Count(x => x.Status == "Offline").ToString(CultureInfo.CurrentCulture);
+        DevicesGrid.SelectedItem = selectedGridDeviceId is { } selected
+            ? _devices.FirstOrDefault(x => x.Id == selected)
+            : null;
+        UpdateCleanupOverrideButton();
+    }
+
+    private void DevicesGrid_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) =>
+        UpdateCleanupOverrideButton();
+
+    private void UpdateCleanupOverrideButton()
+    {
+        OverrideSessionCleanupButton.IsEnabled =
+            DevicesGrid.SelectedItem is DeviceRow selected &&
+            selected.SessionCleanupPending &&
+            selected.SessionCleanupStalledAtUtc is not null;
+    }
+
+    private async void OverrideSessionCleanupButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (DevicesGrid.SelectedItem is not DeviceRow device ||
+            !device.SessionCleanupPending ||
+            device.SessionCleanupStalledAtUtc is null)
+        {
+            DashboardMessageText.Text = "Select a device with stalled cleanup first.";
+            return;
+        }
+
+        var reasonBox = new TextBox
+        {
+            MinWidth = 380,
+            MinHeight = 90,
+            MaxLength = 500,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+        var verifiedBox = new CheckBox
+        {
+            Content = "I manually verified that the temporary Windows customer profile has been deleted from this PC.",
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 10, 0, 10)
+        };
+        var confirmButton = new Button
+        {
+            Content = "Confirm profile deletion and restore device",
+            IsDefault = true,
+            IsEnabled = false,
+            Padding = new Thickness(12, 7, 12, 7),
+            Background = new SolidColorBrush(Color.FromRgb(143, 48, 56))
+        };
+        var cancelButton = new Button
+        {
+            Content = "Cancel",
+            IsCancel = true,
+            Padding = new Thickness(12, 7, 12, 7),
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        var dialog = new Window
+        {
+            Title = $"Resolve cleanup • {device.DisplayName}",
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            SizeToContent = SizeToContent.WidthAndHeight,
+            ResizeMode = ResizeMode.NoResize,
+            Content = new StackPanel
+            {
+                Margin = new Thickness(18),
+                Children =
+                {
+                    new TextBlock
+                    {
+                        Text = "The Agent could not confirm deletion of the customer's temporary profile.",
+                        TextWrapping = TextWrapping.Wrap,
+                        FontWeight = FontWeights.Bold,
+                        Margin = new Thickness(0, 0, 0, 7)
+                    },
+                    new TextBlock
+                    {
+                        Text = $"Last error: {device.CleanupError ?? "No error details were reported."}",
+                        TextWrapping = TextWrapping.Wrap,
+                        MaxWidth = 480,
+                        Margin = new Thickness(0, 0, 0, 12)
+                    },
+                    new TextBlock
+                    {
+                        Text = "Do not continue until you have physically checked the PC and manually deleted the temporary profile if it still exists.",
+                        TextWrapping = TextWrapping.Wrap,
+                        MaxWidth = 480,
+                        Foreground = Brushes.DarkRed,
+                        Margin = new Thickness(0, 0, 0, 8)
+                    },
+                    new TextBlock { Text = "Reason (10–500 characters):", Margin = new Thickness(0, 0, 0, 4) },
+                    reasonBox,
+                    verifiedBox,
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Children = { confirmButton, cancelButton }
+                    }
+                }
+            }
+        };
+        void ValidateOverride()
+        {
+            confirmButton.IsEnabled =
+                verifiedBox.IsChecked == true &&
+                reasonBox.Text.Trim().Length is >= 10 and <= 500;
+        }
+        reasonBox.TextChanged += (_, _) => ValidateOverride();
+        verifiedBox.Checked += (_, _) => ValidateOverride();
+        verifiedBox.Unchecked += (_, _) => ValidateOverride();
+        confirmButton.Click += (_, _) => dialog.DialogResult = true;
+
+        if (dialog.ShowDialog() != true)
+            return;
+
+        var reason = reasonBox.Text.Trim();
+        SetBusy(true);
+        try
+        {
+            await _api.OverrideSessionCleanupAsync(device.Id, reason, true);
+            await RefreshDevicesAsync();
+            await RefreshAuditAsync();
+            DashboardMessageText.Text =
+                $"{device.DisplayName} restored after manual profile-deletion verification. The override was recorded in the audit log.";
+        }
+        catch (Exception exception)
+        {
+            DashboardMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
     }
 
     private async Task RefreshSessionsAsync()
@@ -1521,9 +1658,22 @@ public sealed class DeviceRow
     {
         Id = device.Id;
         DisplayName = device.DisplayName;
+        SessionCleanupPending = device.SessionCleanupPending;
+        SessionCleanupStalledAtUtc = device.SessionCleanupStalledAtUtc;
+        CleanupError = device.SessionCleanupLastError;
+        CleanupText = !device.SessionCleanupPending
+            ? "—"
+            : device.SessionCleanupStalledAtUtc is { } stalled
+                ? $"STALLED • {stalled.ToLocalTime():g}"
+                : device.SessionCleanupPendingSinceUtc is { } pending
+                    ? $"Cleaning since {pending.ToLocalTime():g}"
+                    : "Cleaning data";
+
         Status = device.Status == "Maintenance"
             ? "Maintenance"
-            : device.SessionCleanupPending ? "Cleaning data" : device.Status;
+            : device.SessionCleanupStalledAtUtc is not null
+                ? "Cleanup stalled"
+                : device.SessionCleanupPending ? "Cleaning data" : device.Status;
         MachineName = device.MachineName;
         AgentVersion = device.AgentVersion;
         CpuText = device.CpuUsagePercent is { } cpu ? $"{cpu:0}%" : "—";
@@ -1541,6 +1691,10 @@ public sealed class DeviceRow
     public string CpuText { get; }
     public string MemoryText { get; }
     public string LastSeenText { get; }
+    public bool SessionCleanupPending { get; }
+    public DateTimeOffset? SessionCleanupStalledAtUtc { get; }
+    public string CleanupText { get; }
+    public string? CleanupError { get; }
 }
 
 public sealed class GameRow

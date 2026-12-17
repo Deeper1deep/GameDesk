@@ -29,7 +29,13 @@ public sealed record DeviceSummary(
     long? MemoryUsedBytes,
     long? MemoryTotalBytes,
     long? FreeDiskBytes,
-    bool SessionCleanupPending);
+    bool SessionCleanupPending,
+    DateTimeOffset? SessionCleanupPendingSinceUtc,
+    DateTimeOffset? SessionCleanupStalledAtUtc,
+    string? SessionCleanupLastError);
+
+public sealed record DeviceCleanupOverrideResult(
+    Guid DeviceId, bool SessionCleanupPending, DateTimeOffset? OverrideAtUtc);
 
 public sealed record PairingInvitation(string Code, DateTimeOffset ExpiresAtUtc);
 
@@ -245,6 +251,16 @@ public sealed class CyberApiClient : IDisposable
             HttpMethod.Put,
             $"api/v1/devices/{deviceId:D}/maintenance",
             new { enabled },
+            cancellationToken);
+
+    public Task<DeviceCleanupOverrideResult> OverrideSessionCleanupAsync(
+        Guid deviceId,
+        string reason,
+        bool profileDeletionVerified,
+        CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<DeviceCleanupOverrideResult>(
+            $"api/v1/devices/{deviceId:D}/session-cleanup/override",
+            new { reason, profileDeletionVerified },
             cancellationToken);
 
     public Task<IReadOnlyList<CyberDeviceCommandView>> GetRecentDeviceCommandsAsync(
