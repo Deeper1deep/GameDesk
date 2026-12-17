@@ -41,7 +41,7 @@ jobs:
         shell: pwsh
         run: ./cyber/package/Test-LanTls.ps1
 
-      - name: Verify Windows Service installation with explicit SCM option arguments
+      - name: Verify Windows Service account and LAN HTTPS installation
         shell: pwsh
         run: ./cyber/package/Test-ServerServiceInstall.ps1
 
