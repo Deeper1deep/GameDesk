@@ -945,8 +945,12 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             public static class GameDeskInteractiveDesktopAcl
             {
                 private const uint DaclSecurityInformation = 0x00000004;
+                // Handle rights belong to this LocalSystem helper. Customer ACEs
+                // below intentionally exclude DELETE, WRITE_DAC, and WRITE_OWNER.
                 private const uint WindowStationAllAccess = 0x000F037F;
                 private const uint DesktopAllAccess = 0x000F01FF;
+                private const int WindowStationCustomerAccess = 0x0000033F;
+                private const int DesktopCustomerAccess = 0x000001CF;
                 private const int ErrorInsufficientBuffer = 122;
 
                 [DllImport("user32.dll", EntryPoint = "OpenWindowStationW", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -1012,10 +1016,10 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                         {
                             if (allow)
                             {
-                                UpdateWindowStationDacl(station, sid, (int)WindowStationAllAccess, true);
+                                UpdateWindowStationDacl(station, sid, WindowStationCustomerAccess, true);
                                 try
                                 {
-                                    UpdateDesktopDacl(desktop, sid, (int)DesktopAllAccess, true);
+                                    UpdateDesktopDacl(desktop, sid, DesktopCustomerAccess, true);
                                 }
                                 catch
                                 {
@@ -1026,8 +1030,8 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                             }
                             else
                             {
-                                UpdateDesktopDacl(desktop, sid, (int)DesktopAllAccess, false);
-                                UpdateWindowStationDacl(station, sid, (int)WindowStationAllAccess, false);
+                                UpdateDesktopDacl(desktop, sid, DesktopCustomerAccess, false);
+                                UpdateWindowStationDacl(station, sid, WindowStationCustomerAccess, false);
                             }
                         }
                         finally
@@ -1048,7 +1052,6 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                         CommonAce ace = acl[index] as CommonAce;
                         if (ace != null &&
                             ace.AceQualifier == AceQualifier.AccessAllowed &&
-                            ace.AccessMask == mask &&
                             ace.SecurityIdentifier.Equals(sid))
                             acl.RemoveAce(index);
                     }
