@@ -6,6 +6,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.RateLimiting;
 using GameDesk.Cyber.Server.Contracts;
+using GameDesk.Cyber.Server.Domain;
 using GameDesk.Cyber.Server.Devices;
 using GameDesk.Cyber.Server.Persistence;
 using GameDesk.Cyber.Server.Security;
@@ -296,6 +297,54 @@ app.MapGet("/api/v1/devices", async (
 
     return Results.Ok(devices);
 }).RequireAuthorization();
+
+app.MapPut("/api/v1/devices/{deviceId:guid}/maintenance", async (
+    Guid deviceId,
+    SetDeviceMaintenanceRequest request,
+    CyberDbContext database,
+    TimeProvider timeProvider,
+    CancellationToken cancellationToken) =>
+{
+    await using var transaction = await database.Database.BeginTransactionAsync(
+        System.Data.IsolationLevel.Serializable, cancellationToken);
+
+    var device = await database.Devices.SingleOrDefaultAsync(
+        x => x.Id == deviceId && x.IsEnabled, cancellationToken);
+    if (device is null)
+        return Results.NotFound(new { error = "device-not-found" });
+
+    if (request.Enabled)
+    {
+        if (device.Status == CyberDeviceStatus.PendingApproval)
+            return Results.Conflict(new { error = "device-not-enrolled" });
+
+        var hasActiveSession = await database.Sessions.AnyAsync(
+            x => x.DeviceId == deviceId &&
+                 (x.Status == CyberSessionStatus.Running || x.Status == CyberSessionStatus.Paused),
+            cancellationToken);
+
+        if (device.Status == CyberDeviceStatus.Busy || hasActiveSession)
+            return Results.Conflict(new { error = "end-active-session-before-maintenance" });
+
+        device.Status = CyberDeviceStatus.Maintenance;
+    }
+    else if (device.Status == CyberDeviceStatus.Maintenance)
+    {
+        // Match the device-presence worker's 45-second online threshold.
+        var onlineCutoff = timeProvider.GetUtcNow().Subtract(TimeSpan.FromSeconds(45));
+        device.Status = device.LastSeenAtUtc is { } lastSeen && lastSeen >= onlineCutoff
+            ? CyberDeviceStatus.Online
+            : CyberDeviceStatus.Offline;
+    }
+
+    await database.SaveChangesAsync(cancellationToken);
+    await transaction.CommitAsync(cancellationToken);
+
+    return Results.Ok(new SetDeviceMaintenanceResponse(
+        device.Id,
+        device.Status == CyberDeviceStatus.Maintenance,
+        device.Status.ToString()));
+}).RequireAuthorization("ShopManagers");
 
 app.MapGet("/api/v1/devices/{deviceId:guid}/commands", async (
     Guid deviceId,
@@ -897,6 +946,8 @@ static X509Certificate2 LoadLanServerCertificate(string thumbprint)
     return new X509Certificate2(certificate);
 }
 
+
+public sealed record SetDeviceMaintenanceResponse(Guid DeviceId, bool Enabled, string Status);
 
 public partial class Program
 {

@@ -658,6 +658,23 @@ jobs:
               }
             }
 
+            # A running/paused session must prevent entering maintenance.
+            $busyMaintenanceBody = @{ enabled = $true } | ConvertTo-Json -Compress
+            $busyMaintenanceBlocked = $false
+            try {
+              Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/devices/$($stressSessions[0].deviceId)/maintenance" -Headers $managerHeaders -ContentType "application/json" -Body $busyMaintenanceBody | Out-Null
+            }
+            catch {
+              if ($_.Exception.Response.StatusCode.value__ -eq 409) {
+                $busyMaintenanceBlocked = $true
+              } else {
+                throw
+              }
+            }
+            if (-not $busyMaintenanceBlocked) {
+              throw "The server allowed a busy PC to enter maintenance during an active session."
+            }
+
             foreach ($stressSession in $stressSessions) {
               $stressEnd = @{ idempotencyKey = [guid]::NewGuid().ToString() } | ConvertTo-Json -Compress
               Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($stressSession.sessionId)/end" -Headers $managerHeaders -ContentType "application/json" -Body $stressEnd | Out-Null
@@ -666,6 +683,52 @@ jobs:
             $openAfterStressEnd = Invoke-RestMethod -Uri "$baseUrl/api/v1/sessions/open" -Headers $managerHeaders
             if (@($openAfterStressEnd).Count -ne 0) {
               throw "The 50-device load test left open sessions after all end requests succeeded."
+            }
+
+            # Maintenance must survive heartbeats, block new sessions, and restore
+            # Online only after a recent heartbeat has been recorded.
+            $maintenanceDevice = $simulatedDevices[0]
+            $maintenanceHeaders = @{ Authorization = "Bearer $($maintenanceDevice.Credential)" }
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/agent/session-cleanup/complete" -Headers $maintenanceHeaders | Out-Null
+
+            $maintenanceBody = @{ enabled = $true } | ConvertTo-Json -Compress
+            $maintenanceResult = Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/devices/$($maintenanceDevice.DeviceId)/maintenance" -Headers $managerHeaders -ContentType "application/json" -Body $maintenanceBody
+            if (-not $maintenanceResult.enabled -or $maintenanceResult.status -ne "Maintenance") {
+              throw "Manager could not place an available PC into maintenance."
+            }
+
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/devices/heartbeat" -Headers $maintenanceHeaders -ContentType "application/json" -Body $heartbeatBody | Out-Null
+            $maintenanceDevices = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
+            $maintenanceView = $maintenanceDevices | Where-Object { $_.id -eq $maintenanceDevice.DeviceId } | Select-Object -First 1
+            if ($null -eq $maintenanceView -or $maintenanceView.status -ne "Maintenance") {
+              throw "A device heartbeat incorrectly cleared maintenance mode."
+            }
+
+            $maintenanceStartBody = @{
+              deviceId = $maintenanceDevice.DeviceId
+              customerName = "Maintenance guard test"
+              plannedDurationMilliseconds = 60000
+              idempotencyKey = [guid]::NewGuid().ToString()
+            } | ConvertTo-Json -Compress
+            $maintenanceSessionBlocked = $false
+            try {
+              Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/start" -Headers $managerHeaders -ContentType "application/json" -Body $maintenanceStartBody | Out-Null
+            }
+            catch {
+              if ($_.Exception.Response.StatusCode.value__ -eq 409) {
+                $maintenanceSessionBlocked = $true
+              } else {
+                throw
+              }
+            }
+            if (-not $maintenanceSessionBlocked) {
+              throw "The server started a paid session on a PC that is in maintenance."
+            }
+
+            $maintenanceDisabledBody = @{ enabled = $false } | ConvertTo-Json -Compress
+            $maintenanceDisabled = Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/devices/$($maintenanceDevice.DeviceId)/maintenance" -Headers $managerHeaders -ContentType "application/json" -Body $maintenanceDisabledBody
+            if ($maintenanceDisabled.enabled -or $maintenanceDisabled.status -ne "Online") {
+              throw "Disabling maintenance did not restore the recently seen PC to Online."
             }
 
             # Use HttpClient directly so the assertion inspects raw response headers

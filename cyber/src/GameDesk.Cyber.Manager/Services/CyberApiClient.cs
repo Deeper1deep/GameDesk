@@ -33,6 +33,8 @@ public sealed record DeviceSummary(
 
 public sealed record PairingInvitation(string Code, DateTimeOffset ExpiresAtUtc);
 
+public sealed record DeviceMaintenanceResult(Guid DeviceId, bool Enabled, string Status);
+
 public sealed record CyberPricing(
     long HourlyRateMinor,
     long MinimumChargeMinor,
@@ -199,6 +201,16 @@ public sealed class CyberApiClient : IDisposable
 
     public Task<PairingInvitation> CreatePairingInvitationAsync(CancellationToken cancellationToken = default) =>
         PostAuthorizedAsync<PairingInvitation>("api/v1/devices/pairing-invitations", new { }, cancellationToken);
+
+    public Task<DeviceMaintenanceResult> SetDeviceMaintenanceAsync(
+        Guid deviceId,
+        bool enabled,
+        CancellationToken cancellationToken = default) =>
+        SendAuthorizedAsync<DeviceMaintenanceResult>(
+            HttpMethod.Put,
+            $"api/v1/devices/{deviceId:D}/maintenance",
+            new { enabled },
+            cancellationToken);
 
     public Task<IReadOnlyList<CyberDeviceCommandView>> GetRecentDeviceCommandsAsync(
         Guid deviceId,

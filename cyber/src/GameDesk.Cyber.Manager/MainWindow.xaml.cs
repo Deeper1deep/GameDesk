@@ -698,6 +698,48 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void ToggleDeviceMaintenanceButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (DevicesGrid.SelectedItem is not DeviceRow device)
+        {
+            DashboardMessageText.Text = "Select a PC first.";
+            return;
+        }
+
+        if (device.Status is "Busy" or "PendingApproval")
+        {
+            DashboardMessageText.Text = "End the active session or finish PC enrollment before changing maintenance mode.";
+            return;
+        }
+
+        var enable = device.Status != "Maintenance";
+        var prompt = enable
+            ? $"Place {device.DisplayName} into maintenance? New paid sessions will be blocked until maintenance is disabled."
+            : $"Return {device.DisplayName} from maintenance? It will be marked Online only when its last heartbeat is recent.";
+
+        if (MessageBox.Show(prompt, "Device maintenance", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+
+        SetBusy(true);
+        try
+        {
+            var result = await _api.SetDeviceMaintenanceAsync(device.Id, enable);
+            await RefreshDevicesAsync();
+            DashboardMessageText.Text = result.Enabled
+                ? $"{device.DisplayName} is in maintenance. New sessions are blocked."
+                : $"{device.DisplayName} left maintenance and is {result.Status}.";
+        }
+        catch (Exception exception)
+        {
+            DashboardMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     private async void RestartDeviceButton_Click(object sender, RoutedEventArgs e) =>
         await QueueSelectedDeviceCommandAsync("Restart");
 
@@ -877,7 +919,9 @@ public sealed class DeviceRow
     {
         Id = device.Id;
         DisplayName = device.DisplayName;
-        Status = device.SessionCleanupPending ? "Cleaning data" : device.Status;
+        Status = device.Status == "Maintenance"
+            ? "Maintenance"
+            : device.SessionCleanupPending ? "Cleaning data" : device.Status;
         MachineName = device.MachineName;
         AgentVersion = device.AgentVersion;
         CpuText = device.CpuUsagePercent is { } cpu ? $"{cpu:0}%" : "—";

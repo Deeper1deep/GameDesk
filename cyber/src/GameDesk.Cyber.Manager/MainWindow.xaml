@@ -135,7 +135,9 @@
                                         Background="{StaticResource SurfaceRaisedBrush}"/>
                                 <Button Content="Shut down PC" Click="ShutdownDeviceButton_Click" Margin="0,0,6,0"
                                         Background="#8F3038"/>
-                                <Button Content="Cancel shutdown" Click="CancelShutdownButton_Click"
+                                <Button Content="Cancel shutdown" Click="CancelShutdownButton_Click" Margin="0,0,6,0"
+                                        Background="{StaticResource SurfaceRaisedBrush}"/>
+                                <Button Content="Toggle maintenance" Click="ToggleDeviceMaintenanceButton_Click"
                                         Background="{StaticResource SurfaceRaisedBrush}"/>
                             </StackPanel>
                         </Border>
