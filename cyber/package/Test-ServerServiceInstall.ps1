@@ -8,7 +8,7 @@ $serverSource = Join-Path $packageRoot "Server"
 $serverProject = Join-Path $PSScriptRoot "..\src\GameDesk.Cyber.Server\GameDesk.Cyber.Server.csproj"
 $installerSource = Join-Path $PSScriptRoot "Install-Server-Service.ps1"
 $trustInstallerSource = Join-Path $PSScriptRoot "Install-Server-Trust.ps1"
-$serverName = "GameDesk Cyber Server"
+$serverName = "GameDeskCyberServer"
 $port = 55439
 $firewallRule = "GameDesk Cyber HTTPS $port"
 $serviceRegistryPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$serverName"
@@ -48,11 +48,11 @@ try {
     $serviceCreated = $true
     $firewallCreated = $true
 
-    $service = Get-CimInstance Win32_Service -Filter "Name='GameDesk Cyber Server'"
+    $service = Get-CimInstance Win32_Service -Filter "Name='GameDeskCyberServer'"
     if ($null -eq $service) { throw "The installer did not create the GameDesk Cyber Server service." }
     if ($service.State -ne "Running") { throw "The server service is not running after installation." }
     if ($service.StartMode -ne "Auto") { throw "The server service is not configured for automatic startup." }
-    if ($service.StartName -ne "NT SERVICE\GameDesk Cyber Server") {
+    if ($service.StartName -ne "NT SERVICE\GameDeskCyberServer") {
         throw "The server service is not running under its dedicated virtual service identity: $($service.StartName)"
     }
 
@@ -105,7 +105,7 @@ finally {
         if ($null -ne $stoppedService) {
             try { $stoppedService.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(15)) } catch { }
         }
-        & sc.exe delete ('"' + $serverName + '"') | Out-Null
+        & sc.exe delete $serverName | Out-Null
     }
 
     if ($firewallCreated -or (Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue)) {
