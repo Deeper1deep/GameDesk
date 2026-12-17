@@ -597,6 +597,90 @@ jobs:
               throw "Automatic session expiry did not return the connected PC to Online."
             }
 
+            # Exercise customer-data cleanup with the real, running Windows Agent.
+            # The earlier session tests use simulated devices; this one proves the Agent
+            # actually deletes a nested customer-created file and acknowledges the cleanup.
+            $realAgentReady = $false
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              $currentDevices = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
+              $realAgentDevice = $currentDevices | Where-Object { $_.id -eq $realAgentDevice.id } | Select-Object -First 1
+              if ($null -ne $realAgentDevice -and
+                  $realAgentDevice.status -eq "Online" -and
+                  -not $realAgentDevice.sessionCleanupPending) {
+                $realAgentReady = $true
+                break
+              }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $realAgentReady) {
+              throw "The real Windows Agent was not ready for the session privacy test."
+            }
+
+            $realAgentSessionBody = @{
+              deviceId = $realAgentDevice.id
+              customerName = "CI Real Agent Privacy Customer"
+              plannedDurationMilliseconds = 3600000
+              idempotencyKey = [guid]::NewGuid().ToString()
+            } | ConvertTo-Json -Compress
+            $realAgentSession = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/start" -Headers $managerHeaders -ContentType "application/json" -Body $realAgentSessionBody
+
+            $realAgentWorkspace = Join-Path $env:ProgramData ("GameDeskCyberSessions\" + ([guid]$realAgentDevice.id).ToString("N"))
+            $privacyCanary = Join-Path $realAgentWorkspace "nested\customer-private-canary.txt"
+            $workspaceWritable = $false
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              try {
+                New-Item -ItemType Directory -Path (Split-Path -Parent $privacyCanary) -Force | Out-Null
+                [System.IO.File]::WriteAllText($privacyCanary, "customer-session-private-data")
+                $workspaceWritable = $true
+                break
+              }
+              catch [System.UnauthorizedAccessException] {
+                Start-Sleep -Seconds 1
+              }
+              catch [System.IO.IOException] {
+                Start-Sleep -Seconds 1
+              }
+            }
+            if (-not $workspaceWritable) {
+              throw "The real Agent did not grant its active session workspace write access."
+            }
+
+            $realAgentSessionBeforeEnd = Invoke-RestMethod -Uri "$baseUrl/api/v1/sessions/$($realAgentSession.sessionId)" -Headers $managerHeaders
+            if ($realAgentSessionBeforeEnd.customerName -ne "CI Real Agent Privacy Customer") {
+              throw "The active session did not retain its customer label before checkout."
+            }
+
+            $realAgentEndBody = @{ idempotencyKey = [guid]::NewGuid().ToString() } | ConvertTo-Json -Compress
+            $realAgentEnded = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($realAgentSession.sessionId)/end" -Headers $managerHeaders -ContentType "application/json" -Body $realAgentEndBody
+            if ($realAgentEnded.status -ne "Completed" -or $null -ne $realAgentEnded.customerName) {
+              throw "The server did not remove the customer label when the real Agent session ended."
+            }
+
+            $realAgentCleanupCompleted = $false
+            for ($attempt = 0; $attempt -lt 45; $attempt++) {
+              $currentDevices = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
+              $privacyDevice = $currentDevices | Where-Object { $_.id -eq $realAgentDevice.id } | Select-Object -First 1
+              if ($null -ne $privacyDevice -and
+                  -not $privacyDevice.sessionCleanupPending -and
+                  (Test-Path -LiteralPath $realAgentWorkspace) -and
+                  -not (Test-Path -LiteralPath $privacyCanary)) {
+                $remainingWorkspaceEntries = @(Get-ChildItem -LiteralPath $realAgentWorkspace -Force)
+                if ($remainingWorkspaceEntries.Count -eq 0) {
+                  $realAgentCleanupCompleted = $true
+                  break
+                }
+              }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $realAgentCleanupCompleted) {
+              throw "The real Windows Agent did not delete the customer workspace contents and acknowledge cleanup."
+            }
+
+            $realAgentPersistedSession = Invoke-RestMethod -Uri "$baseUrl/api/v1/sessions/$($realAgentSession.sessionId)" -Headers $managerHeaders
+            if ($null -ne $realAgentPersistedSession.customerName) {
+              throw "The persisted real-Agent session record retained customer-identifying data."
+            }
+
             # Verify the authenticated server-to-Agent command delivery and receipt path.
             $commandBody = @{
               commandType = "RequestHealth"
