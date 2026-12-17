@@ -797,9 +797,9 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         var safeResultPath = resultPath.Replace("'", "''", StringComparison.Ordinal);
         var script = $"""
             $ErrorActionPreference = 'Stop'
-            $sid = '{accountSid}'
-            $resultPath = '{safeResultPath}'
-            $allow = {(allow ? "$true" : "$false")}
+            $sid = '{{accountSid}}'
+            $resultPath = '{{safeResultPath}}'
+            $allow = {{(allow ? "$true" : "$false")}}
             try {
                 Add-Type -TypeDefinition @'
             using System;
