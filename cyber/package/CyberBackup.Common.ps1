@@ -50,7 +50,7 @@ function Get-CyberBackupInventory {
         })
     }
 
-    return ,$inventory.ToArray()
+    return $inventory.ToArray()
 }
 
 function Read-CyberBackupManifest {
