@@ -47,7 +47,20 @@ $serverExe = Join-Path $serverDirectory "GameDesk.Cyber.Server.exe"
 if (-not (Test-Path $serverExe)) { throw "Server executable copy failed." }
 
 # The private key is non-exportable. Only the dedicated virtual service account receives read access.
-$certificate = New-SelfSignedCertificate -Type SSLServerAuthentication -Subject "CN=$ServerDnsName" -DnsName @($ServerDnsName, $env:COMPUTERNAME) -CertStoreLocation Cert:\LocalMachine\My
+$certificate = Get-ChildItem Cert:\LocalMachine\My |
+    Where-Object {
+        $_.FriendlyName -eq "GameDesk Cyber LAN TLS" -and
+        $_.HasPrivateKey -and
+        $_.NotAfter -gt (Get-Date) -and
+        (@($_.DnsNameList | ForEach-Object { $_.Unicode }) -contains $ServerDnsName) -and
+        (@($_.DnsNameList | ForEach-Object { $_.Unicode }) -contains $env:COMPUTERNAME)
+    } |
+    Sort-Object NotAfter -Descending |
+    Select-Object -First 1
+
+if ($null -eq $certificate) {
+    $certificate = New-SelfSignedCertificate -Type SSLServerAuthentication -Subject "CN=$ServerDnsName" -DnsName @($ServerDnsName, $env:COMPUTERNAME) -FriendlyName "GameDesk Cyber LAN TLS" -CertStoreLocation Cert:\LocalMachine\My
+}
 if (-not $certificate.HasPrivateKey) { throw "Windows did not create a usable TLS private key." }
 
 $serverAuthOid = "1.3.6.1.5.5.7.3.1"
