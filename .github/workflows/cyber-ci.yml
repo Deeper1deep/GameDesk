@@ -121,6 +121,14 @@ jobs:
         working-directory: cyber
         run: dotnet test tests/GameDesk.Cyber.Launcher.Tests/GameDesk.Cyber.Launcher.Tests.csproj --configuration Release
 
+      - name: Restore disposable customer-session integration tests
+        working-directory: cyber
+        run: dotnet restore tests/GameDesk.Cyber.Agent.Tests/GameDesk.Cyber.Agent.Tests.csproj
+
+      - name: Test real disposable customer game process and profile lifecycle
+        working-directory: cyber
+        run: dotnet test tests/GameDesk.Cyber.Agent.Tests/GameDesk.Cyber.Agent.Tests.csproj --configuration Release --logger "console;verbosity=normal"
+
       - name: Test disposable Windows customer-profile cleanup
         shell: pwsh
         run: ./cyber/package/Test-CyberDisposableProfileCleanup.ps1
