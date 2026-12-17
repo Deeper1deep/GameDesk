@@ -62,6 +62,7 @@ public sealed class DisposableCustomerSessionRunnerTests
                     [IO.File]::WriteAllText((Join-Path $probeRoot 'account.txt'), [Environment]::UserName)
                     [IO.File]::WriteAllText((Join-Path $probeRoot 'sid.txt'), $sid)
                     [IO.File]::WriteAllText((Join-Path $probeRoot 'profile.txt'), $profile)
+                    [IO.File]::WriteAllText((Join-Path $probeRoot 'session-id.txt'), [string][Diagnostics.Process]::GetCurrentProcess().SessionId)
                     [IO.File]::WriteAllText((Join-Path $probeRoot 'is-admin.txt'), [string]$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
                     $canModifyGameInstall = $true
                     try {
@@ -137,11 +138,15 @@ public sealed class DisposableCustomerSessionRunnerTests
             var accountSid = (await File.ReadAllTextAsync(Path.Combine(testRoot, "sid.txt"))).Trim();
             var profilePath = (await File.ReadAllTextAsync(Path.Combine(testRoot, "profile.txt"))).Trim();
             var wasAdmin = (await File.ReadAllTextAsync(Path.Combine(testRoot, "is-admin.txt"))).Trim();
+            var actualDesktopSessionId = uint.Parse(
+                (await File.ReadAllTextAsync(Path.Combine(testRoot, "session-id.txt"))).Trim(),
+                System.Globalization.CultureInfo.InvariantCulture);
             var couldModifyGameInstall = (await File.ReadAllTextAsync(Path.Combine(testRoot, "can-modify-game-install.txt"))).Trim();
 
             Assert.False(string.IsNullOrWhiteSpace(accountName));
             Assert.Matches(@"^S-1-5-21-(\d+-){2}\d+-\d+$", accountSid);
             Assert.False(bool.Parse(wasAdmin), "The disposable customer token must not be a local administrator.");
+            Assert.Equal(desktopSessionId, actualDesktopSessionId);
             Assert.False(bool.Parse(couldModifyGameInstall), "The disposable customer account must not be able to modify the installed game.");
             Assert.True(File.Exists(Path.Combine(profilePath, "NTUSER.DAT")),
                 "Windows must create a real user profile registry hive.");
