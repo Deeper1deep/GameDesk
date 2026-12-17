@@ -104,6 +104,32 @@ public sealed class CyberUserAdministrationServiceTests
         Assert.Equal(UserAdministrationError.LastEnabledOwner, demoted.Error);
     }
 
+    [Fact]
+    public async Task ManagerOnlySeesCashierAccountsAndCannotResetOwnPassword()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<CyberDbContext>().UseSqlite(connection).Options;
+        await using var database = new CyberDbContext(options);
+        await database.Database.EnsureCreatedAsync();
+
+        var owner = CreateUser("owner", CyberUserRole.Owner);
+        var manager = CreateUser("manager", CyberUserRole.Manager);
+        var cashier = CreateUser("cashier", CyberUserRole.Cashier);
+        database.Users.AddRange(owner, manager, cashier);
+        await database.SaveChangesAsync();
+
+        var service = new CyberUserAdministrationService(database, TimeProvider.System);
+        var visible = await service.GetUsersAsync(manager.Id, CancellationToken.None);
+        Assert.Single(visible);
+        Assert.Equal("Cashier", visible[0].Role);
+
+        var reset = await Assert.ThrowsAsync<UserAdministrationException>(() =>
+            service.ResetPasswordAsync(
+                manager.Id, "new-secure-password-123", manager.Id, CancellationToken.None));
+        Assert.Equal(UserAdministrationError.Forbidden, reset.Error);
+    }
+
     private static CyberUser CreateUser(string name, CyberUserRole role) => new()
     {
         UserName = name,

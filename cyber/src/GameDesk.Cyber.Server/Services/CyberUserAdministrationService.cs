@@ -47,9 +47,15 @@ public sealed class CyberUserAdministrationService(
     TimeProvider timeProvider)
 {
     public async Task<IReadOnlyList<CyberManagedUserView>> GetUsersAsync(
+        Guid actorUserId,
         CancellationToken cancellationToken)
     {
-        return await database.Users.AsNoTracking()
+        var actor = await GetEnabledActorAsync(actorUserId, cancellationToken);
+        var query = database.Users.AsNoTracking();
+        if (actor.Role == CyberUserRole.Manager)
+            query = query.Where(x => x.Role == CyberUserRole.Cashier);
+
+        return await query
             .OrderBy(x => x.Role)
             .ThenBy(x => x.DisplayName)
             .Select(x => new CyberManagedUserView(
@@ -219,9 +225,10 @@ public sealed class CyberUserAdministrationService(
             throw Invalid("Passwords must contain between 12 and 256 characters.");
 
         EnsureCanManageTarget(actor, target, target.Role, target.IsEnabled);
-        if (actor.Role != CyberUserRole.Owner && target.Id == actor.Id)
+        if (target.Id == actor.Id)
             throw new UserAdministrationException(
-                UserAdministrationError.Forbidden, "Only an owner can reset their own password from user management.");
+                UserAdministrationError.Forbidden,
+                "You cannot reset your own password from user management. Sign out and use the account recovery process.");
 
         var now = timeProvider.GetUtcNow();
         target.PasswordVerifier = PasswordCredentials.Hash(newPassword);

@@ -166,6 +166,14 @@ public partial class MainWindow : Window
         LoginView.Visibility = Visibility.Collapsed;
         DashboardView.Visibility = Visibility.Visible;
         var managerAccess = IsShopManager;
+        var ownerAccess = string.Equals(_session?.Role, "Owner", StringComparison.OrdinalIgnoreCase);
+        foreach (var roleOption in ManagedUserRoleBox.Items.OfType<ComboBoxItem>())
+        {
+            var roleName = roleOption.Content?.ToString();
+            roleOption.Visibility = ownerAccess || string.Equals(roleName, "Cashier", StringComparison.OrdinalIgnoreCase)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
         DevicesTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         GameLibraryTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         SessionsPricingTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;

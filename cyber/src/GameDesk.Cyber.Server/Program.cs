@@ -274,10 +274,21 @@ app.MapPost("/api/v1/auth/logout", async (
 }).RequireAuthorization();
 
 app.MapGet("/api/v1/users", async (
+    ClaimsPrincipal user,
     CyberUserAdministrationService users,
     CancellationToken cancellationToken) =>
-    Results.Ok(await users.GetUsersAsync(cancellationToken)))
-    .RequireAuthorization("ShopManagers");
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        return Results.Ok(await users.GetUsersAsync(actorId, cancellationToken));
+    }
+    catch (UserAdministrationException exception)
+    {
+        return MapUserAdministrationError(exception);
+    }
+}).RequireAuthorization("ShopManagers");
 
 app.MapPost("/api/v1/users", async (
     CreateCyberUserRequest request,
