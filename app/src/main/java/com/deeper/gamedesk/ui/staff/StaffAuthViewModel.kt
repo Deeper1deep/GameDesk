@@ -22,6 +22,7 @@ class StaffAuthViewModel(private val container: AppContainer) : ActionViewModel(
                 when (outcome.reason) {
                     FailReason.INVALID_CREDENTIALS -> R.string.err_sign_in_invalid
                     FailReason.INACTIVE_ACCOUNT -> R.string.err_sign_in_inactive
+                    FailReason.LOCKED_OUT -> R.string.err_sign_in_locked
                     else -> R.string.err_sign_in_failed
                 },
             )

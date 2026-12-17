@@ -39,6 +39,9 @@ enum class FailReason {
     /** Sign-in was refused because the account is deactivated. */
     INACTIVE_ACCOUNT,
 
+    /** Too many wrong credentials: attempts are refused (unverified) until the lockout ends. */
+    LOCKED_OUT,
+
     /** The operation would leave staff mode without an active owner. */
     LAST_OWNER,
 

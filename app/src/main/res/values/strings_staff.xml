@@ -19,6 +19,7 @@
     <string name="staff_sign_in_action">تسجيل الدخول</string>
     <string name="err_sign_in_invalid">بيانات الدخول غير صحيحة</string>
     <string name="err_sign_in_inactive">هذا الحساب غير نشط</string>
+    <string name="err_sign_in_locked">محاولات كثيرة خاطئة. تم إيقاف الدخول مؤقتًا، حاول مرة أخرى بعد قليل</string>
     <string name="err_sign_in_failed">تعذر تسجيل الدخول</string>
 
     <!-- Activation -->

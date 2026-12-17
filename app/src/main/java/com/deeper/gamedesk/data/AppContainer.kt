@@ -7,6 +7,7 @@ import com.deeper.gamedesk.alarm.SessionNotifications
 import com.deeper.gamedesk.billing.TimeSource
 import com.deeper.gamedesk.data.auth.AuthSessionProvider
 import com.deeper.gamedesk.data.auth.AuthenticationRepository
+import com.deeper.gamedesk.data.auth.CredentialLockout
 import com.deeper.gamedesk.data.auth.CredentialService
 import com.deeper.gamedesk.data.auth.PinLockout
 import com.deeper.gamedesk.data.db.GameDeskDatabase
@@ -63,6 +64,11 @@ class AppContainer(context: Context) {
         context.getSharedPreferences("pin_lockout", Context.MODE_PRIVATE),
         time,
     )
+    /** Persistent progressive throttle for employee passcodes and quick PINs. */
+    val credentialLockout = CredentialLockout(
+        context.getSharedPreferences("credential_lockout", Context.MODE_PRIVATE),
+        time,
+    )
     private val credentials = CredentialService()
 
     val settings = SettingsRepository(database, audit, auth, syncRole)
@@ -80,7 +86,7 @@ class AppContainer(context: Context) {
     val backup = BackupRepository(database, time, audit, auth, syncRole)
     val staff = StaffRepository(database, time, audit, credentials, auth, syncRole)
     val authentication = AuthenticationRepository(
-        database, time, audit, credentials, settings, auth, pinLockout, syncRole,
+        database, time, audit, credentials, settings, auth, pinLockout, syncRole, credentialLockout,
     )
 
     /** Optional same-Wi-Fi sync: primary hosts snapshots, mirror is read-only. */

@@ -31,6 +31,7 @@ class AuthenticationRepository(
     private val auth: AuthSessionProvider,
     private val pinLockout: PinLockout? = null,
     private val syncPolicy: SyncRoleProvider? = null,
+    private val credentialLockout: CredentialLockout? = null,
 ) {
     private val staffDao = db.staffDao()
     private val roleDao = db.staffRoleDao()
@@ -179,17 +180,28 @@ class AuthenticationRepository(
         if (auth.mode() != AuthenticationMode.STAFF_ACCOUNTS) {
             return Outcome.Fail(FailReason.INVALID_STATE)
         }
-        val staff = staffDao.byNormalizedPhone(PhoneNumbers.normalize(phone))
+        val normalizedPhone = PhoneNumbers.normalize(phone)
+        // Throttle per phone number whether or not it is registered, so neither the lockout nor
+        // the timing of a refused attempt reveals which numbers have accounts. A locked-out
+        // attempt verifies nothing.
+        val subject = CredentialLockout.phoneSubject(normalizedPhone)
+        val lockout = credentialLockout
+        if (lockout != null && lockout.isLocked(subject)) return Outcome.Fail(FailReason.LOCKED_OUT)
+        val staff = staffDao.byNormalizedPhone(normalizedPhone)
         if (staff == null) {
             // Burn the same derivation a real verification would, so response
             // time does not reveal whether the number is registered.
             credentials.verify(passcode, DUMMY_SALT, DUMMY_HASH, CredentialService.CURRENT_VERSION)
+            lockout?.recordFailure(subject)
             return Outcome.Fail(FailReason.INVALID_CREDENTIALS)
         }
         val verified = credentials.verify(
             passcode, staff.credentialSalt, staff.credentialHash, staff.credentialVersion,
         )
-        if (!verified) return Outcome.Fail(FailReason.INVALID_CREDENTIALS)
+        if (!verified) {
+            lockout?.recordFailure(subject)
+            return Outcome.Fail(FailReason.INVALID_CREDENTIALS)
+        }
         if (!staff.isActive) return Outcome.Fail(FailReason.INACTIVE_ACCOUNT)
         val role = roleDao.get(staff.roleId) ?: return Outcome.Fail(FailReason.INVALID_STATE)
         val now = time.wallMillis()
@@ -206,9 +218,16 @@ class AuthenticationRepository(
             )
             id
         }
+        // Only a fully authenticated sign-in clears the counter.
+        lockout?.recordSuccess(subject)
         auth.beginSession(staff, role, sessionId, now)
         return Outcome.Ok(Unit)
     }
+
+    /** Milliseconds until sign-in for [phone] is allowed again (0 when not locked). */
+    fun signInLockoutRemainingMillis(phone: String): Long =
+        credentialLockout?.state(CredentialLockout.phoneSubject(PhoneNumbers.normalize(phone)))
+            ?.remainingMillis ?: 0L
 
     /** Ends the current session and clears the in-memory state. */
     suspend fun signOut(): Outcome<Unit> {
