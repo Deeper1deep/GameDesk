@@ -8,6 +8,7 @@ This is an early evaluation build, not a production installer and not approved f
 - Agent/: background PC agent binaries.
 - Launcher/: customer-facing launcher binaries.
 - Start-Demo.ps1: starts the local server, creates a first-run owner account, and opens Manager.
+- Install-Server-Service.ps1, Install-Server-Trust.ps1, Install-Agent-Service.ps1, and Install-Manager.ps1: install the Windows pilot services/apps and trust the LAN certificate.
 
 All components are published self-contained for Windows x64. A separate .NET runtime installation should not be needed.
 
@@ -26,11 +27,32 @@ All components are published self-contained for Windows x64. A separate .NET run
 
 Run the Agent script under the same Windows account that will run the Agent. Its device credential is protected with Windows DPAPI CurrentUser.
 
+## Controlled LAN pilot (Windows only)
+
+The package now contains a PowerShell service-install kit. This is not an MSI and
+does not make the build production-approved.
+
+1. On the server PC, run elevated PowerShell 7:
+   `./Install-Server-Service.ps1 -ServerDnsName "CYBER-SERVER"`
+2. Copy the generated `GameDeskCyberServer.cer` file to each Manager/Agent PC.
+3. On every such PC, verify the thumbprint shown by the server installer and run:
+   `./Install-Server-Trust.ps1 -CertificatePath ".\\GameDeskCyberServer.cer" -ExpectedThumbprint "<thumbprint>"`
+4. On the Manager PC, run `./Install-Manager.ps1` and connect using
+   `https://CYBER-SERVER:5180`.
+5. Generate a pairing code in Manager. On each Agent PC run:
+   `./Install-Agent-Service.ps1 -ServerUrl "https://CYBER-SERVER:5180" -PairingCode "123456" -DisplayName "PC-01"`
+
+Use a DNS name that resolves on every shop PC. The server firewall rule applies only
+to Domain/Private profiles and the local subnet. Importing the trust certificate
+requires Administrator rights. The self-signed certificate is not automatically
+renewed; when it is replaced, repeat the thumbprint verification and trust import
+on all clients.
+
 ## Important limitations
 - This package is for single-PC local evaluation. The server binds to 127.0.0.1:5180 by default.
-- It is not yet configured for LAN/multi-PC operation. Do not expose the server over plain HTTP.
-- Agent pairing can be exercised on the same Windows PC with Configure-Agent-Demo.ps1. The script runs the Agent in the foreground; it does not install a Windows service or configure production deployment.
+- LAN pilot mode is HTTPS-only and requires importing the server's self-signed certificate on each Manager/Agent PC. Do not expose the demo listener or remote HTTP.
+- Configure-Agent-Demo.ps1 runs a foreground same-PC demo. Install-Agent-Service.ps1 is the LAN pilot path and installs the background Agent service.
 - Wine is not a supported test environment for WPF, Windows DPAPI, or Windows Service behavior. Use a real Windows 10/11 x64 machine for UI and Agent verification.
 - No real games, customer data, payment data, or production credentials should be used.
 - The current 50-PC check is a simulated API test, not proof of 50 physical PCs under load.
-- Back up the extracted folder before experimenting. This test build is not a migration or upgrade installer.
+- Back up the extracted folder before experimenting. The PowerShell service-install kit is not a signed MSI, migration installer, automatic updater, or production rollout package.
