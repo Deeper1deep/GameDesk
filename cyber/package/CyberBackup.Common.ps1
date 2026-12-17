@@ -31,6 +31,10 @@ function Get-CyberBackupInventory {
     if (-not (Test-Path -LiteralPath $rootFull -PathType Container)) {
         throw "Backup content directory is missing: $rootFull"
     }
+    $rootItem = Get-Item -LiteralPath $rootFull
+    if (($rootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Backup content root cannot be a reparse point: $rootFull"
+    }
 
     $inventory = [System.Collections.Generic.List[object]]::new()
     $allItems = Get-ChildItem -LiteralPath $rootFull -Recurse -Force
@@ -89,6 +93,7 @@ function Read-CyberBackupManifest {
     }
 
     $entries = @($manifest.files)
+    $seenPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     if (-not ($entries | Where-Object { $_.path -eq ("Database/" + $manifest.databaseFileName) })) {
         throw "The backup manifest does not include the main SQLite database."
     }
@@ -111,11 +116,45 @@ function Read-CyberBackupManifest {
         }
 
         $segments = $relative -split "/"
+        $seenPathKey = $relative.ToUpperInvariant()
+        if (-not $seenPaths.Add($seenPathKey)) {
+            throw "The backup manifest contains a duplicate path: $relative"
+        }
+
         foreach ($segment in $segments) {
-            if ($segment -match '[<>:"|?*\x00-\x1F]' -or
+            if ([string]::IsNullOrWhiteSpace($segment) -or
+                $segment -match '[<>:"|?*\x00-\x1F]' -or
                 $segment.EndsWith(".") -or
                 $segment.EndsWith(" ") -or
-                $segment -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?
+                $segment -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$') {
+                throw "The backup manifest contains a Windows-invalid file name: $relative"
+            }
+        }
+
+        if ($relative.StartsWith("Database/", [StringComparison]::OrdinalIgnoreCase)) {
+            $databaseRelative = $relative.Substring("Database/".Length)
+            if ($databaseRelative.Contains("/") -or
+                $databaseRelative -notin @(
+                    [string]$manifest.databaseFileName,
+                    ([string]$manifest.databaseFileName + "-wal"),
+                    ([string]$manifest.databaseFileName + "-shm"),
+                    ([string]$manifest.databaseFileName + "-journal"))) {
+                throw "The backup manifest contains an unexpected SQLite database sidecar path: $relative"
+            }
+        }
+
+        $currentPath = $backupFull
+        foreach ($segment in $segments) {
+            $currentPath = Join-Path $currentPath $segment
+            if (Test-Path -LiteralPath $currentPath) {
+                $currentItem = Get-Item -LiteralPath $currentPath
+                if (($currentItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    throw "The backup path traverses a reparse point: $relative"
+                }
+            }
+        }
+
+        if ([long]$entry.length -lt 0 -or [string]$entry.sha256 -notmatch '^[A-Fa-f0-9]{64}$') {
             throw "The backup manifest contains invalid size/hash metadata for: $relative"
         }
 
@@ -179,7 +218,7 @@ function Invoke-CyberRobocopy {
         "/NP"
     )
 
-    & "$env:SystemRoot\System32\robocopy.exe" @arguments
+    & "$env:SystemRoot\System32\robocopy.exe" @arguments | ForEach-Object { Write-Host $_ }
     $exitCode = $LASTEXITCODE
     # Robocopy codes 0..7 indicate success or success with differences.
     if ($exitCode -ge 8) {
