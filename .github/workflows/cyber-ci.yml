@@ -41,7 +41,7 @@ jobs:
         shell: pwsh
         run: ./cyber/package/Test-LanTls.ps1
 
-      - name: Verify Windows Service account and LAN HTTPS installation
+      - name: Verify Windows Service SID before virtual account binding
         shell: pwsh
         run: ./cyber/package/Test-ServerServiceInstall.ps1
 
