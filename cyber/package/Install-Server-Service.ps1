@@ -101,8 +101,9 @@ else {
     Invoke-Sc config $serviceName 'binPath=' ('"' + $serverExe + '"') 'DisplayName=' '"GameDesk Cyber Server"' 'start=' 'delayed-auto'
 }
 
-Invoke-Sc config $serviceName 'obj=' ('"' + $serviceSid + '"') 'password=' '""'
+# Enable the service SID before selecting its virtual service account.
 Invoke-Sc sidtype $serviceName unrestricted
+Invoke-Sc config $serviceName 'obj=' ('"' + $serviceSid + '"') 'password=' '""'
 Invoke-Sc description $serviceName "GameDesk Cyber local shop management API and session authority."
 Invoke-Sc failure $serviceName 'reset=' '86400' 'actions=' 'restart/5000/restart/30000/restart/60000'
 Invoke-Sc failureflag $serviceName 1
