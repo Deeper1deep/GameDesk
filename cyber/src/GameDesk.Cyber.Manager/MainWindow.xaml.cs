@@ -1121,6 +1121,10 @@ public partial class MainWindow : Window
             _sessions.Clear();
             _unpaidSessions.Clear();
             _games.Clear();
+            _lastInvoice = null;
+            InvoiceNumberBox.Clear();
+            ReceiptStatusText.Text = string.Empty;
+            PrintInvoiceButton.IsEnabled = false;
             _refreshTimer.Stop();
             PairingCodeText.Text = string.Empty;
             DashboardView.Visibility = Visibility.Collapsed;
