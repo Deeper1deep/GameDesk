@@ -942,11 +942,13 @@ public partial class MainWindow : Window
 
             await RefreshDevicesAsync();
             await RefreshSessionsAsync();
+            if (action == "end")
+                await RefreshCashierAsync();
             DashboardMessageText.Text = action switch
             {
                 "pause" => "Session paused.",
                 "resume" => "Session resumed.",
-                "end" => "Session ended and billed.",
+                "end" => "Session ended. Payment is waiting in the cashier queue.",
                 _ => "Session updated."
             };
         }
