@@ -87,6 +87,8 @@ import com.deeper.gamedesk.ui.theme.Spacing
 import com.deeper.gamedesk.ui.theme.ThemeMode
 import com.deeper.gamedesk.ui.theme.ThemePreference
 import com.deeper.gamedesk.update.ApkDownloader
+import com.deeper.gamedesk.update.ApkVerifier
+import com.deeper.gamedesk.update.PackageApkInspector
 import com.deeper.gamedesk.update.DownloadFailure
 import com.deeper.gamedesk.update.DownloadResult
 import com.deeper.gamedesk.update.FailureReason
@@ -818,7 +820,20 @@ private fun UpdateCard() {
     fun download(info: UpdateInfo) {
         state = reduce(state, UpdateEvent.DownloadStarted)
         scope.launch {
-            val result = downloader.download(info.apkUrl, "GameDesk-${info.versionName}.apk") { percent ->
+            // The installer is only reachable through DownloadResult.Done, which the downloader
+            // returns only after the size, SHA-256, package and signing-key checks have passed.
+            val verifier = PackageApkInspector.trustedApp(context)?.let {
+                ApkVerifier(PackageApkInspector(context), it)
+            }
+            val result = downloader.download(
+                url = info.apkUrl,
+                fileName = "GameDesk-${info.versionName}.apk",
+                expectedSizeBytes = info.sizeBytes,
+                // No readable identity for this app means nothing can be trusted: refuse.
+                verify = { file ->
+                    if (verifier == null) DownloadFailure.UNTRUSTED else verifier.verify(file, info)
+                },
+            ) { percent ->
                 state = reduce(state, UpdateEvent.DownloadProgress(percent))
             }
             when (result) {
@@ -947,6 +962,10 @@ private fun downloadFailureText(reason: DownloadFailure): Int = when (reason) {
     DownloadFailure.NETWORK, DownloadFailure.TIMEOUT -> R.string.settings_update_offline
     DownloadFailure.STORAGE -> R.string.settings_update_no_space
     DownloadFailure.HTTP -> R.string.settings_update_failed
+    DownloadFailure.INCOMPLETE -> R.string.settings_update_incomplete
+    DownloadFailure.CORRUPT -> R.string.settings_update_corrupt
+    DownloadFailure.UNTRUSTED -> R.string.settings_update_untrusted
+    DownloadFailure.UNVERIFIABLE -> R.string.settings_update_unverifiable
 }
 
 /** The installed build's version, read from PackageManager (this app has no BuildConfig fields). */

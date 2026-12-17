@@ -17,6 +17,8 @@ data class UpdateInfo(
     val apkUrl: String,
     val sha256: String? = null,
     val sizeBytes: Long? = null,
+    /** SHA-256 of the signing certificate the release is signed with, when latest.json names it. */
+    val signingCertSha256: String? = null,
 )
 
 /** Why a check could not answer. */
@@ -72,6 +74,7 @@ object UpdateJson {
             apkUrl = apkUrl,
             sha256 = sha256,
             sizeBytes = sizeBytes.takeIf { it > 0L },
+            signingCertSha256 = json.optString("signingCertSha256").trim().ifEmpty { null },
         )
     }
 }

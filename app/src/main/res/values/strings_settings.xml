@@ -107,5 +107,9 @@
     <string name="settings_update_downloading">جارٍ التنزيل… %1$d%%</string>
     <string name="settings_update_ready">تم تنزيل التحديث %1$s</string>
     <string name="settings_update_install">تثبيت</string>
+    <string name="settings_update_incomplete">لم يكتمل تنزيل التحديث أو حجمه غير مطابق، لم يتم التثبيت. حاول مرة أخرى</string>
+    <string name="settings_update_corrupt">ملف التحديث تالف أو لا يطابق النسخة المنشورة، لم يتم التثبيت</string>
+    <string name="settings_update_untrusted">ملف التحديث ليس من مصدر موثوق (تطبيق أو توقيع أو إصدار غير مطابق)، لم يتم التثبيت</string>
+    <string name="settings_update_unverifiable">لا يمكن التحقق من هذا التحديث لأن بيانات إصداره ناقصة، لم يتم التثبيت</string>
     <string name="settings_update_no_space">لا توجد مساحة كافية لتنزيل التحديث</string>
 </resources>
