@@ -17,7 +17,7 @@ public sealed class ServerTimeSource : ITimeSource
     public long MonotonicMilliseconds => Environment.TickCount64;
     public long BootId { get; }
 
-    private static long ResolveBootId(ILogger logger)
+    private long ResolveBootId(ILogger logger)
     {
         try
         {
