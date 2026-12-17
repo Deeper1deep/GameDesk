@@ -103,7 +103,8 @@ else {
 
 # Enable the service SID before selecting its virtual service account.
 Invoke-Sc sidtype $serviceName unrestricted
-Invoke-Sc config $serviceName 'obj=' ('"' + $serviceSid + '"') 'password=' '""'
+# A virtual account has no password; omit the password option so SCM receives NULL.
+Invoke-Sc config $serviceName 'obj=' ('"' + $serviceSid + '"')
 Invoke-Sc description $serviceName "GameDesk Cyber local shop management API and session authority."
 Invoke-Sc failure $serviceName 'reset=' '86400' 'actions=' 'restart/5000/restart/30000/restart/60000'
 Invoke-Sc failureflag $serviceName 1
