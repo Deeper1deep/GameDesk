@@ -235,6 +235,7 @@ function Invoke-CyberRobocopy {
         }
         return
     }
+    Assert-CyberNoReparsePointTree -RootPath $Source
 
     $arguments = @(
         $Source,
@@ -410,7 +411,7 @@ function Invoke-CyberRobocopy {
         "/NP"
     )
 
-    & "$env:SystemRoot\System32\robocopy.exe" @arguments
+    & "$env:SystemRoot\System32\robocopy.exe" @arguments | ForEach-Object { Write-Host $_ }
     $exitCode = $LASTEXITCODE
     # Robocopy codes 0..7 indicate success or success with differences.
     if ($exitCode -ge 8) {
