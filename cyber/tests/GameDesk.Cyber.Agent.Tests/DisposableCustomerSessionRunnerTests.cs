@@ -194,7 +194,7 @@ public sealed class DisposableCustomerSessionRunnerTests
 
         const string gameDeskComment = "Temporary GameDesk Cyber customer session account";
         var markedAccount = CreateLocalTestUser(gameDeskComment);
-        var unrelatedAccount = CreateLocalTestUser("Unrelated test account; recovery must leave it alone.");
+        var unrelatedAccount = CreateLocalTestUser("Not a GameDesk account");
         var runner = new DisposableCustomerSessionRunner(
             NullLogger<DisposableCustomerSessionRunner>.Instance);
 
