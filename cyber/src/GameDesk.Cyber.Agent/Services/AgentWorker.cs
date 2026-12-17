@@ -93,6 +93,26 @@ public sealed class AgentWorker(
             "GameDesk Cyber Agent enrolled as {DeviceCode}.",
             identity.DeviceCode);
 
+        // A prior Agent process may have been terminated before its normal
+        // session-disposal path ran. Recover only accounts carrying the exact
+        // GameDesk marker, and never remove a profile Windows still reports loaded.
+        try
+        {
+            var recoveredProfiles = await customerSessionRunner.RecoverAbandonedCustomerProfilesAsync(stoppingToken);
+            if (recoveredProfiles > 0)
+                logger.LogWarning("Recovered {Count} abandoned GameDesk customer account(s) at Agent startup.", recoveredProfiles);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            // Keep the Agent online; the periodic retry below will try again
+            // after Windows finishes releasing any profile left by a crash.
+            logger.LogError(exception, "Startup recovery of abandoned GameDesk customer profiles failed.");
+        }
+
         await Task.WhenAll(
             RunHeartbeatLoopAsync(identity, options, stoppingToken),
             RunCommandLoopAsync(identity, options, stoppingToken),
@@ -136,6 +156,7 @@ public sealed class AgentWorker(
     {
         bool? previousSessionActive = null;
         var cleanupPending = false;
+        var lastOrphanRecoveryUtc = DateTimeOffset.UtcNow;
 
         while (!cancellationToken.IsCancellationRequested)
         {
@@ -165,6 +186,24 @@ public sealed class AgentWorker(
                     sessionWorkspaceCleaner.EnsureWorkspace(identity.DeviceId);
 
                 stateStore.Update(session, games, DateTimeOffset.UtcNow);
+
+                // Retry recovery while the PC is idle. A profile that was still
+                // marked Loaded during the startup pass may become safe to remove
+                // after Windows completes logoff/unload.
+                if (!sessionActive && DateTimeOffset.UtcNow - lastOrphanRecoveryUtc >= TimeSpan.FromMinutes(1))
+                {
+                    lastOrphanRecoveryUtc = DateTimeOffset.UtcNow;
+                    try
+                    {
+                        var recoveredProfiles = await customerSessionRunner.RecoverAbandonedCustomerProfilesAsync(cancellationToken);
+                        if (recoveredProfiles > 0)
+                            logger.LogWarning("Recovered {Count} abandoned GameDesk customer account(s).", recoveredProfiles);
+                    }
+                    catch (Exception recoveryException) when (recoveryException is not OperationCanceledException)
+                    {
+                        logger.LogWarning(recoveryException, "Periodic recovery of abandoned GameDesk customer profiles failed.");
+                    }
+                }
 
                 // A paused session may keep its temporary profile so the same customer
                 // can resume, but no game process may remain active while paused.
