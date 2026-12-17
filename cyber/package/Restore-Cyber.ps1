@@ -71,12 +71,13 @@ function Restore-CyberBackupContent {
     foreach ($entry in @($SourceManifest.files)) {
         $relative = [string]$entry.path
         if ($relative.StartsWith("Database/", [StringComparison]::OrdinalIgnoreCase)) {
-            $databaseRelative = $relative.Substring("Database/".Length).Replace("/", [System.IO.Path]::DirectorySeparatorChar)
-            $targetFile = if ($databaseRelative -eq [string]$SourceManifest.databaseFileName) {
-                $TargetDatabase
+            $databaseRelative = $relative.Substring("Database/".Length)
+            if ($databaseRelative -eq [string]$SourceManifest.databaseFileName) {
+                $targetFile = $TargetDatabase
             }
             else {
-                Join-Path $targetDatabaseDirectory $databaseRelative
+                $suffix = $databaseRelative.Substring([string]$SourceManifest.databaseFileName.Length)
+                $targetFile = $TargetDatabase + $suffix
             }
         }
         elseif ($relative.StartsWith("GameDepot/", [StringComparison]::OrdinalIgnoreCase)) {
