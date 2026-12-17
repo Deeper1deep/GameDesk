@@ -71,7 +71,14 @@ function Restore-CyberBackupContent {
         Remove-Item -LiteralPath ($TargetDatabase + $suffix) -Force -ErrorAction SilentlyContinue
     }
 
-    Move-Item -LiteralPath $temporaryDatabase -Destination $TargetDatabase -Force
+    if (Test-Path -LiteralPath $TargetDatabase -PathType Leaf) {
+        # The staging file lives beside the live database, so File.Replace performs an
+        # atomic same-volume replacement instead of Move-Item's create-over-existing path.
+        [System.IO.File]::Replace($temporaryDatabase, $TargetDatabase, $null)
+    }
+    else {
+        [System.IO.File]::Move($temporaryDatabase, $TargetDatabase)
+    }
 
     foreach ($suffix in @("-wal", "-shm", "-journal")) {
         $sourceSidecar = Join-Path (Join-Path $SourceBackup "Database") ([string]$SourceManifest.databaseFileName + $suffix)
