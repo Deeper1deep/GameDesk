@@ -93,6 +93,14 @@ public sealed record CyberDailyReport(
     long WalletSalesMinor, long TransferSalesMinor, long TotalExpensesMinor,
     long CashExpensesMinor, long NetRevenueMinor, int PaidSessionsCount);
 
+public sealed record CyberManagedUser(
+    Guid Id, string UserName, string DisplayName, string Role, bool IsEnabled,
+    DateTimeOffset CreatedAtUtc, DateTimeOffset? LastLoginAtUtc);
+
+public sealed record CyberAuditEntry(
+    Guid Id, string ActorDisplayName, Guid ActorUserId, string Action,
+    string TargetType, string TargetId, string DetailsJson, DateTimeOffset OccurredAtUtc);
+
 public sealed record CyberGameCatalogItem(
     Guid GameId,
     string Name,
@@ -416,6 +424,32 @@ public sealed class CyberApiClient : IDisposable
         GetAuthorizedAsync<CyberDailyReport>(
             $"api/v1/reports/day?date={date:yyyy-MM-dd}", cancellationToken);
 
+    public Task<IReadOnlyList<CyberManagedUser>> GetManagedUsersAsync(
+        CancellationToken cancellationToken = default) =>
+        GetAuthorizedListAsync<CyberManagedUser>("api/v1/users", cancellationToken);
+
+    public Task<IReadOnlyList<CyberAuditEntry>> GetAuditEntriesAsync(
+        int take = 100, CancellationToken cancellationToken = default) =>
+        GetAuthorizedListAsync<CyberAuditEntry>($"api/v1/audit?take={Math.Clamp(take, 1, 250)}", cancellationToken);
+
+    public Task<CyberManagedUser> CreateManagedUserAsync(
+        string userName, string displayName, string password, string role,
+        CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<CyberManagedUser>(
+            "api/v1/users", new { userName, displayName, password, role }, cancellationToken);
+
+    public Task<CyberManagedUser> UpdateManagedUserAsync(
+        Guid userId, string displayName, string role, bool isEnabled,
+        CancellationToken cancellationToken = default) =>
+        SendAuthorizedAsync<CyberManagedUser>(
+            HttpMethod.Put, $"api/v1/users/{userId:D}",
+            new { displayName, role, isEnabled }, cancellationToken);
+
+    public Task ResetManagedUserPasswordAsync(
+        Guid userId, string newPassword, CancellationToken cancellationToken = default) =>
+        PostAuthorizedNoContentAsync(
+            $"api/v1/users/{userId:D}/password", new { newPassword }, cancellationToken);
+
     public Task<CyberSessionSummary> StartSessionAsync(
         Guid deviceId,
         string? customerName,
@@ -499,6 +533,17 @@ public sealed class CyberApiClient : IDisposable
         object body,
         CancellationToken cancellationToken) =>
         await SendAuthorizedAsync<T>(HttpMethod.Post, path, body, cancellationToken);
+
+    private async Task PostAuthorizedNoContentAsync(
+        string path,
+        object body,
+        CancellationToken cancellationToken)
+    {
+        using var request = AuthorizedRequest(HttpMethod.Post, path);
+        request.Content = JsonContent.Create(body, options: JsonOptions);
+        using var response = await _http.SendAsync(request, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
 
     private async Task<T> SendAuthorizedAsync<T>(
         HttpMethod method,

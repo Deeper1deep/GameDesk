@@ -483,6 +483,80 @@
                         </Border>
                     </Grid>
                 </TabItem>
+                <TabItem Header="Users">
+                    <Grid Margin="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.35*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <DataGrid x:Name="ManagedUsersGrid" Grid.Column="0" AutoGenerateColumns="False"
+                                  IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single"
+                                  SelectionChanged="ManagedUsersGrid_SelectionChanged"
+                                  Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"
+                                  BorderThickness="0" RowHeaderWidth="0" RowHeight="40"
+                                  AlternatingRowBackground="#172438" RowBackground="#131D2D">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="USERNAME" Binding="{Binding UserName}" Width="*"/>
+                                <DataGridTextColumn Header="DISPLAY NAME" Binding="{Binding DisplayName}" Width="1.3*"/>
+                                <DataGridTextColumn Header="ROLE" Binding="{Binding Role}" Width="*"/>
+                                <DataGridCheckBoxColumn Header="ENABLED" Binding="{Binding IsEnabled}" Width="75"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <Border Grid.Column="1" Margin="12,0,0,0" Padding="16"
+                                Background="{StaticResource SurfaceRaisedBrush}" CornerRadius="10">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock Text="USER ACCOUNT" FontWeight="Bold" FontSize="12"
+                                               Foreground="{StaticResource SecondaryBrush}" Margin="0,0,0,12"/>
+                                    <TextBlock Text="Username" Foreground="{StaticResource MutedBrush}"/>
+                                    <TextBox x:Name="ManagedUserNameBox" Margin="0,4,0,9"/>
+                                    <TextBlock Text="Display name" Foreground="{StaticResource MutedBrush}"/>
+                                    <TextBox x:Name="ManagedUserDisplayNameBox" Margin="0,4,0,9"/>
+                                    <TextBlock Text="Role" Foreground="{StaticResource MutedBrush}"/>
+                                    <ComboBox x:Name="ManagedUserRoleBox" SelectedIndex="0" Margin="0,4,0,9">
+                                        <ComboBoxItem Content="Cashier"/>
+                                        <ComboBoxItem Content="Manager"/>
+                                        <ComboBoxItem Content="Owner"/>
+                                    </ComboBox>
+                                    <CheckBox x:Name="ManagedUserEnabledBox" Content="Account enabled"
+                                              IsChecked="True" Margin="0,2,0,10"/>
+                                    <TextBlock Text="Password (new account or reset)" Foreground="{StaticResource MutedBrush}"/>
+                                    <PasswordBox x:Name="ManagedUserPasswordBox" Margin="0,4,0,10"/>
+                                    <WrapPanel>
+                                        <Button Content="Create account" Click="CreateManagedUserButton_Click"
+                                                Margin="0,0,6,6"/>
+                                        <Button Content="Save selected" Click="SaveManagedUserButton_Click"
+                                                Margin="0,0,6,6" Background="{StaticResource SurfaceRaisedBrush}"/>
+                                        <Button Content="Reset password" Click="ResetManagedUserPasswordButton_Click"
+                                                Margin="0,0,6,6" Background="{StaticResource SurfaceRaisedBrush}"/>
+                                        <Button Content="New / clear" Click="NewManagedUserButton_Click"
+                                                Margin="0,0,6,6" Background="{StaticResource SurfaceRaisedBrush}"/>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="ManagedUserStatusText" TextWrapping="Wrap"
+                                               Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0"/>
+                                    <TextBlock Text="Managers can create and manage cashiers only. Owners manage manager and cashier accounts."
+                                               TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}"
+                                               FontSize="11" Margin="0,12,0,0"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </TabItem>
+                <TabItem Header="Audit log">
+                    <DataGrid x:Name="AuditEntriesGrid" Margin="12" AutoGenerateColumns="False"
+                              IsReadOnly="True" CanUserAddRows="False"
+                              Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"
+                              BorderThickness="0" RowHeaderWidth="0" RowHeight="38"
+                              AlternatingRowBackground="#172438" RowBackground="#131D2D">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="TIME" Binding="{Binding OccurredText}" Width="1.2*"/>
+                            <DataGridTextColumn Header="ACTOR" Binding="{Binding ActorDisplayName}" Width="*"/>
+                            <DataGridTextColumn Header="ACTION" Binding="{Binding Action}" Width="1.2*"/>
+                            <DataGridTextColumn Header="TARGET" Binding="{Binding TargetText}" Width="*"/>
+                            <DataGridTextColumn Header="DETAILS" Binding="{Binding DetailsJson}" Width="2*"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </TabItem>
             </TabControl>
 
             <DockPanel Grid.Row="3" Margin="0,16,0,0">

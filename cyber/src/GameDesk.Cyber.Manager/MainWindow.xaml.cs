@@ -18,6 +18,8 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<DeviceRow> _devices = [];
     private readonly ObservableCollection<SessionRow> _sessions = [];
     private readonly ObservableCollection<UnpaidSessionRow> _unpaidSessions = [];
+    private readonly ObservableCollection<CyberManagedUser> _managedUsers = [];
+    private readonly ObservableCollection<CyberAuditRow> _auditRows = [];
     private readonly ObservableCollection<GameRow> _games = [];
     private readonly ObservableCollection<CyberGameReleaseView> _gameReleases = [];
     private readonly ObservableCollection<CyberGameDeploymentView> _gameDeployments = [];
@@ -33,6 +35,8 @@ public partial class MainWindow : Window
         DevicesGrid.ItemsSource = _devices;
         SessionsGrid.ItemsSource = _sessions;
         UnpaidSessionsGrid.ItemsSource = _unpaidSessions;
+        ManagedUsersGrid.ItemsSource = _managedUsers;
+        AuditEntriesGrid.ItemsSource = _auditRows;
         DailyReportDatePicker.SelectedDate = DateTime.Today;
         GameCatalogGrid.ItemsSource = _games;
         GameTargetDeviceBox.ItemsSource = _devices;
@@ -176,6 +180,8 @@ public partial class MainWindow : Window
             await RefreshDevicesAsync();
             await RefreshSessionsAsync();
             await RefreshCashierAsync();
+            await RefreshManagedUsersAsync();
+            await RefreshAuditAsync();
             await RefreshGamesAsync();
             ServerStatusText.Text = $"Connected • {_session?.ServerUrl}";
         }
@@ -215,6 +221,8 @@ public partial class MainWindow : Window
         await RefreshSessionsAsync();
         await RefreshPricingAsync();
         await RefreshCashierAsync();
+        await RefreshManagedUsersAsync();
+        await RefreshAuditAsync();
         await RefreshGamesAsync();
         await RefreshGameDepotAsync();
     }
@@ -1220,6 +1228,8 @@ public partial class MainWindow : Window
             _devices.Clear();
             _sessions.Clear();
             _unpaidSessions.Clear();
+            _managedUsers.Clear();
+            _auditRows.Clear();
             _games.Clear();
             _lastInvoice = null;
             InvoiceNumberBox.Clear();
@@ -1330,6 +1340,26 @@ public sealed class GameRow
     public int SortOrder { get; }
     public bool IsEnabled { get; }
     public int InstalledDeviceCount { get; }
+}
+
+public sealed class CyberAuditRow
+{
+    public CyberAuditRow(CyberAuditEntry entry)
+    {
+        Id = entry.Id;
+        ActorDisplayName = entry.ActorDisplayName;
+        Action = entry.Action;
+        TargetText = $"{entry.TargetType}: {entry.TargetId}";
+        DetailsJson = entry.DetailsJson;
+        OccurredText = entry.OccurredAtUtc.ToLocalTime().ToString("g");
+    }
+
+    public Guid Id { get; }
+    public string ActorDisplayName { get; }
+    public string Action { get; }
+    public string TargetText { get; }
+    public string DetailsJson { get; }
+    public string OccurredText { get; }
 }
 
 public sealed class UnpaidSessionRow
