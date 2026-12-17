@@ -17,10 +17,8 @@ public sealed class CyberSessionLifecycleServiceTests
         var now = DateTimeOffset.UtcNow;
         var owner = CreateOwner();
         var device = CreateDevice("session-extend-expired");
-        var session = CreateSession(device, CyberSessionStatus.Paused, now, 60 * 60_000)
-        {
-            PlannedDurationMilliseconds = 60 * 60_000
-        };
+        var session = CreateSession(device, CyberSessionStatus.Paused, now, 60 * 60_000);
+        session.PlannedDurationMilliseconds = 60 * 60_000;
         database.Users.Add(owner);
         database.Sessions.Add(session);
         await database.SaveChangesAsync();
