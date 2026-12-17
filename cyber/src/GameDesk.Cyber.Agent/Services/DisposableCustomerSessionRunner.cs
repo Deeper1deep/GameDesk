@@ -1,0 +1,862 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace GameDesk.Cyber.Agent.Services;
+
+/// <summary>
+/// Owns one disposable standard Windows account for the current paid customer
+/// session. Every game process is started from that account's loaded profile
+/// and inside a kill-on-close Job Object.
+/// </summary>
+public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSessionRunner> logger)
+    : IAsyncDisposable
+{
+    private const uint UserPrivUser = 1;
+    private const uint UserFlagScript = 0x0001;
+    private const uint UserFlagNormalAccount = 0x0200;
+    private const uint UserFlagPasswordNeverExpires = 0x10000;
+    private const int Logon32LogonInteractive = 2;
+    private const int Logon32ProviderDefault = 0;
+    private const uint TokenAllAccess = 0x000F01FF;
+    private const int SecurityImpersonation = 2;
+    private const int TokenPrimary = 1;
+    private const int TokenSessionId = 12;
+    private const uint CreateSuspended = 0x00000004;
+    private const uint CreateUnicodeEnvironment = 0x00000400;
+    private const uint JobObjectLimitKillOnJobClose = 0x00002000;
+    private const int JobObjectExtendedLimitInformationClass = 9;
+    private const uint ProfileNoUi = 1;
+    private const uint Infinite = 0xFFFFFFFF;
+    private const int NerrUserExists = 2224;
+    private const int ErrorMemberInAlias = 1378;
+
+    private readonly SemaphoreSlim gate = new(1, 1);
+    private CustomerProfile? customerProfile;
+    private ActiveGame? activeGame;
+
+    public bool HasCustomerProfile
+    {
+        get
+        {
+            gate.Wait();
+            try { return customerProfile is not null; }
+            finally { gate.Release(); }
+        }
+    }
+
+    public bool IsGameRunning
+    {
+        get
+        {
+            gate.Wait();
+            try
+            {
+                if (activeGame is null)
+                    return false;
+                try { return !activeGame.Process.HasExited; }
+                catch (InvalidOperationException) { return false; }
+            }
+            finally { gate.Release(); }
+        }
+    }
+
+    public async Task StartGameAsync(
+        AgentGameLaunchGrant grant,
+        uint interactiveSessionId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Disposable Windows customer sessions are available only on Windows.");
+        if (grant.SessionId == Guid.Empty || grant.GameId == Guid.Empty)
+            throw new ArgumentException("The authorized game grant is missing its session or game identity.", nameof(grant));
+        if (!Path.IsPathFullyQualified(grant.ExecutablePath) ||
+            !string.Equals(Path.GetExtension(grant.ExecutablePath), ".exe", StringComparison.OrdinalIgnoreCase) ||
+            !File.Exists(grant.ExecutablePath))
+            throw new InvalidDataException("The authorized game executable is not available on this PC.");
+        if (!Path.IsPathFullyQualified(grant.WorkingDirectory) || !Directory.Exists(grant.WorkingDirectory))
+            throw new InvalidDataException("The authorized game working directory is not available on this PC.");
+        if (grant.Arguments.IndexOf('\0') >= 0)
+            throw new InvalidDataException("The authorized game arguments contain an invalid null character.");
+
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (activeGame is not null)
+            {
+                if (!activeGame.Process.HasExited)
+                    throw new InvalidOperationException("A game is already running for this customer session.");
+                CloseActiveGame(activeGame);
+                activeGame = null;
+            }
+
+            if (customerProfile is not null && customerProfile.SessionId != grant.SessionId)
+                await EndCurrentSessionCoreAsync();
+
+            customerProfile ??= CreateCustomerProfile(grant.SessionId, interactiveSessionId);
+            if (customerProfile.SessionId != grant.SessionId)
+                throw new InvalidOperationException("The disposable Windows profile does not belong to the authorized session.");
+
+            activeGame = StartContainedGame(customerProfile, grant);
+            _ = MonitorGameExitAsync(activeGame);
+            logger.LogInformation(
+                "Started game {GameId} in disposable customer session {SessionId} (account SID {AccountSid}).",
+                grant.GameId,
+                grant.SessionId,
+                customerProfile.Sid);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    public async Task StopGameAsync(CancellationToken cancellationToken = default)
+    {
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            await StopGameCoreAsync();
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    public async Task EndCurrentSessionAsync(CancellationToken cancellationToken = default)
+    {
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            await EndCurrentSessionCoreAsync();
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task EndCurrentSessionCoreAsync()
+    {
+        await StopGameCoreAsync();
+        var profile = customerProfile;
+        if (profile is null)
+            return;
+
+        // Never delete a profile while Windows still has the user hive loaded.
+        if (profile.ProfileHandle != IntPtr.Zero)
+        {
+            if (!UnloadUserProfile(profile.Token, profile.ProfileHandle))
+                throw NativeFailure("Windows could not unload the disposable customer profile.");
+            profile.ProfileHandle = IntPtr.Zero;
+        }
+
+        if (!DeleteProfile(profile.Sid, profile.ProfilePath, null))
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (Directory.Exists(profile.ProfilePath) &&
+                !TryDeleteProfileThroughCim(profile.Sid, profile.ProfilePath, out var fallbackError))
+            {
+                // Keep the local account when profile deletion fails. The account has
+                // a random in-memory-only password and is never reused for another PC.
+                throw new InvalidOperationException(
+                    $"Windows could not delete disposable customer profile SID {profile.Sid} (Win32 {error}); safe CIM cleanup failed: {fallbackError}");
+            }
+        }
+
+        if (Directory.Exists(profile.ProfilePath))
+            throw new IOException("Windows still has files in the disposable customer profile after profile deletion.");
+
+        var deleteResult = NetUserDel(null, profile.UserName);
+        if (deleteResult != 0 && deleteResult != 2221)
+            throw new InvalidOperationException($"Windows could not remove disposable customer account {profile.UserName} (NetUserDel {deleteResult}).");
+
+        CloseHandle(profile.Token);
+        customerProfile = null;
+        logger.LogInformation(
+            "Deleted disposable customer account {AccountName} and its Windows profile for session {SessionId}.",
+            profile.UserName,
+            profile.SessionId);
+    }
+
+    private async Task StopGameCoreAsync()
+    {
+        var game = activeGame;
+        if (game is null)
+            return;
+
+        activeGame = null;
+        game.Job.Dispose(); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE terminates the game tree.
+        try
+        {
+            await game.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
+        }
+        catch (TimeoutException)
+        {
+            try { game.Process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            await game.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            game.Process.Dispose();
+        }
+    }
+
+    private async Task MonitorGameExitAsync(ActiveGame watched)
+    {
+        try
+        {
+            await watched.Process.WaitForExitAsync();
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException)
+        {
+        }
+
+        await gate.WaitAsync();
+        try
+        {
+            if (ReferenceEquals(activeGame, watched))
+            {
+                CloseActiveGame(watched);
+                activeGame = null;
+                logger.LogInformation("The customer game exited; its disposable profile remains available until the paid session ends.");
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private static void CloseActiveGame(ActiveGame game)
+    {
+        game.Job.Dispose();
+        game.Process.Dispose();
+    }
+
+    private static CustomerProfile CreateCustomerProfile(Guid sessionId, uint interactiveSessionId)
+    {
+        if (interactiveSessionId == uint.MaxValue)
+            throw new InvalidOperationException("There is no interactive Windows desktop session for the customer game.");
+
+        var (userName, password) = CreateLocalStandardAccount();
+        IntPtr logonToken = IntPtr.Zero;
+        IntPtr primaryToken = IntPtr.Zero;
+        IntPtr profileHandle = IntPtr.Zero;
+        string? profilePath = null;
+
+        try
+        {
+            if (!LogonUser(userName, Environment.MachineName, password, Logon32LogonInteractive,
+                    Logon32ProviderDefault, out logonToken))
+                throw NativeFailure("Windows could not create an interactive logon token for the disposable customer account.");
+
+            if (!DuplicateTokenEx(logonToken, TokenAllAccess, IntPtr.Zero, SecurityImpersonation,
+                    TokenPrimary, out primaryToken))
+                throw NativeFailure("Windows could not create a primary token for the disposable customer account.");
+
+            if (!SetTokenInformation(primaryToken, TokenSessionId, ref interactiveSessionId, sizeof(uint)))
+                throw NativeFailure("Windows could not attach the disposable account token to the Launcher's interactive desktop session.");
+
+            if (IsAdministratorToken(primaryToken))
+                throw new InvalidOperationException("The disposable customer account unexpectedly has local administrator privileges.");
+
+            var userNamePointer = Marshal.StringToHGlobalUni(userName);
+            try
+            {
+                var profileInfo = new ProfileInfo
+                {
+                    Size = (uint)Marshal.SizeOf<ProfileInfo>(),
+                    Flags = ProfileNoUi,
+                    UserName = userNamePointer
+                };
+                if (!LoadUserProfile(primaryToken, ref profileInfo, out profileHandle))
+                    throw NativeFailure("Windows could not load the disposable customer profile.");
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(userNamePointer);
+            }
+
+            profilePath = GetUserProfileDirectory(primaryToken);
+            if (!Directory.Exists(profilePath))
+                throw new IOException("Windows did not create the expected disposable customer profile directory.");
+
+            CloseHandle(logonToken);
+            logonToken = IntPtr.Zero;
+            return new CustomerProfile(sessionId, userName, GetAccountSid(primaryToken),
+                primaryToken, profileHandle, profilePath);
+        }
+        catch
+        {
+            if (profileHandle != IntPtr.Zero)
+                UnloadUserProfile(primaryToken, profileHandle);
+            if (primaryToken != IntPtr.Zero)
+                CloseHandle(primaryToken);
+            if (logonToken != IntPtr.Zero)
+                CloseHandle(logonToken);
+
+            // A partially-created account is removed only after its loaded profile
+            // was successfully unloaded and any created profile directory was removed.
+            if (!string.IsNullOrWhiteSpace(profilePath))
+            {
+                var sid = TryGetAccountSidByName(userName);
+                if (!string.IsNullOrWhiteSpace(sid))
+                    DeleteProfile(sid, profilePath, null);
+            }
+            if (string.IsNullOrWhiteSpace(profilePath) || !Directory.Exists(profilePath))
+                NetUserDel(null, userName);
+            throw;
+        }
+        finally
+        {
+            // The password exists only long enough to create the Windows logon token.
+            password = string.Empty;
+        }
+    }
+
+    private static (string UserName, string Password) CreateLocalStandardAccount()
+    {
+        for (var attempt = 0; attempt < 4; attempt++)
+        {
+            var userName = "GDC_" + Guid.NewGuid().ToString("N")[..12];
+            var password = CreateStrongPassword();
+            var namePointer = Marshal.StringToHGlobalUni(userName);
+            var passwordPointer = Marshal.StringToHGlobalUni(password);
+            var commentPointer = Marshal.StringToHGlobalUni("Temporary GameDesk Cyber customer session account");
+            var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<UserInfo1>());
+            try
+            {
+                var info = new UserInfo1
+                {
+                    Name = namePointer,
+                    Password = passwordPointer,
+                    Privilege = UserPrivUser,
+                    Comment = commentPointer,
+                    Flags = UserFlagScript | UserFlagNormalAccount | UserFlagPasswordNeverExpires
+                };
+                Marshal.StructureToPtr(info, buffer, false);
+                var result = NetUserAdd(null, 1, buffer, out _);
+                if (result == 0)
+                    return (userName, password);
+                if (result != NerrUserExists)
+                    throw new InvalidOperationException($"Windows could not create a standard customer account (NetUserAdd {result}).");
+            }
+            finally
+            {
+                Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer);
+                Marshal.FreeHGlobal(namePointer);
+                Marshal.FreeHGlobal(commentPointer);
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+
+        throw new InvalidOperationException("Windows could not allocate a unique disposable customer account name.");
+    }
+
+    private static string CreateStrongPassword()
+    {
+        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*()-_=+";
+        var chars = new char[48];
+        for (var index = 0; index < chars.Length; index++)
+            chars[index] = alphabet[RandomNumberGenerator.GetInt32(alphabet.Length)];
+        return new string(chars);
+    }
+
+    private static ActiveGame StartContainedGame(CustomerProfile profile, AgentGameLaunchGrant grant)
+    {
+        var job = CreateJobObject(IntPtr.Zero, null);
+        if (job.IsInvalid)
+        {
+            var error = Marshal.GetLastWin32Error();
+            job.Dispose();
+            throw new Win32Exception(error, "Windows could not create a game process containment job.");
+        }
+
+        IntPtr environment = IntPtr.Zero;
+        IntPtr desktop = IntPtr.Zero;
+        ProcessInformation processInfo = default;
+        var processCreated = false;
+        var processResumed = false;
+        Process? process = null;
+
+        try
+        {
+            var limits = new JobObjectExtendedLimitInformation
+            {
+                BasicLimitInformation = new JobObjectBasicLimitInformation
+                {
+                    LimitFlags = JobObjectLimitKillOnJobClose
+                }
+            };
+            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformationClass, ref limits,
+                    checked((uint)Marshal.SizeOf<JobObjectExtendedLimitInformation>())))
+                throw NativeFailure("Windows could not enable automatic cleanup for the customer game process tree.");
+
+            if (!CreateEnvironmentBlock(out var baseEnvironment, profile.Token, false))
+                throw NativeFailure("Windows could not create the disposable customer's process environment.");
+
+            try
+            {
+                var profileEnvironment = ReadEnvironmentBlock(baseEnvironment);
+                var localAppData = Path.Combine(profile.ProfilePath, "AppData", "Local");
+                var roamingAppData = Path.Combine(profile.ProfilePath, "AppData", "Roaming");
+                var tempDirectory = Path.Combine(localAppData, "Temp");
+                var gameDeskData = Path.Combine(localAppData, "GameDesk", "SessionData");
+                var cacheDirectory = Path.Combine(localAppData, "GameDesk", "Cache");
+                Directory.CreateDirectory(tempDirectory);
+                Directory.CreateDirectory(gameDeskData);
+                Directory.CreateDirectory(cacheDirectory);
+
+                profileEnvironment["USERPROFILE"] = profile.ProfilePath;
+                profileEnvironment["APPDATA"] = roamingAppData;
+                profileEnvironment["LOCALAPPDATA"] = localAppData;
+                profileEnvironment["TEMP"] = tempDirectory;
+                profileEnvironment["TMP"] = tempDirectory;
+                profileEnvironment["GAMEDESK_SESSION_DATA"] = gameDeskData;
+                profileEnvironment["XDG_CACHE_HOME"] = cacheDirectory;
+                environment = BuildEnvironmentBlock(profileEnvironment);
+            }
+            finally
+            {
+                DestroyEnvironmentBlock(baseEnvironment);
+            }
+
+            desktop = Marshal.StringToHGlobalUni(@"winsta0\default");
+            var startupInfo = new StartupInfo
+            {
+                Size = Marshal.SizeOf<StartupInfo>(),
+                Desktop = desktop
+            };
+            var commandLine = new StringBuilder(QuoteWindowsArgument(grant.ExecutablePath) +
+                (string.IsNullOrWhiteSpace(grant.Arguments) ? string.Empty : " " + grant.Arguments));
+
+            if (!CreateProcessAsUser(profile.Token, grant.ExecutablePath, commandLine,
+                    IntPtr.Zero, IntPtr.Zero, false,
+                    CreateSuspended | CreateUnicodeEnvironment,
+                    environment, grant.WorkingDirectory, ref startupInfo, out processInfo))
+                throw NativeFailure("Windows could not launch the approved game under the disposable customer account.");
+
+            processCreated = true;
+            if (!AssignProcessToJobObject(job, processInfo.Process))
+                throw NativeFailure("Windows could not contain the customer game before its first instruction.");
+
+            process = Process.GetProcessById(checked((int)processInfo.ProcessId));
+            if (ResumeThread(processInfo.Thread) == uint.MaxValue)
+                throw NativeFailure("Windows could not resume the contained customer game process.");
+
+            processResumed = true;
+            return new ActiveGame(process, job);
+        }
+        catch
+        {
+            process?.Dispose();
+            if (processCreated && !processResumed)
+            {
+                TerminateProcess(processInfo.Process, 1);
+                WaitForSingleObject(processInfo.Process, 5_000);
+            }
+            job.Dispose();
+            throw;
+        }
+        finally
+        {
+            if (processInfo.Thread != IntPtr.Zero)
+                CloseHandle(processInfo.Thread);
+            if (processInfo.Process != IntPtr.Zero)
+                CloseHandle(processInfo.Process);
+            if (environment != IntPtr.Zero)
+                Marshal.FreeHGlobal(environment);
+            if (desktop != IntPtr.Zero)
+                Marshal.FreeHGlobal(desktop);
+        }
+    }
+
+    private static Dictionary<string, string> ReadEnvironmentBlock(IntPtr block)
+    {
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var offset = 0;
+        while (true)
+        {
+            var start = offset;
+            while (Marshal.ReadInt16(block, offset * sizeof(char)) != 0)
+                offset++;
+            if (offset == start)
+                break;
+
+            var entry = Marshal.PtrToStringUni(block + start * sizeof(char), offset - start)!;
+            var separator = entry.IndexOf('=', entry.StartsWith('=') ? 1 : 0);
+            if (separator > 0)
+                values[entry[..separator]] = entry[(separator + 1)..];
+            offset++;
+        }
+        return values;
+    }
+
+    private static IntPtr BuildEnvironmentBlock(IDictionary<string, string> values)
+    {
+        var block = string.Join("\0", values
+            .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(pair => pair.Key + "=" + pair.Value)) + "\0\0";
+        return Marshal.StringToHGlobalUni(block);
+    }
+
+    private static string QuoteWindowsArgument(string value)
+    {
+        if (value.Length > 0 && !value.Any(char.IsWhiteSpace) && !value.Contains('"'))
+            return value;
+
+        var result = new StringBuilder(value.Length + 2);
+        result.Append('"');
+        var backslashes = 0;
+        foreach (var character in value)
+        {
+            if (character == '\\')
+            {
+                backslashes++;
+                continue;
+            }
+            if (character == '"')
+            {
+                result.Append('\\', backslashes * 2 + 1);
+                result.Append('"');
+                backslashes = 0;
+                continue;
+            }
+            result.Append('\\', backslashes);
+            backslashes = 0;
+            result.Append(character);
+        }
+        result.Append('\\', backslashes * 2);
+        result.Append('"');
+        return result.ToString();
+    }
+
+    private static string GetUserProfileDirectory(IntPtr token)
+    {
+        uint required = 0;
+        GetUserProfileDirectory(token, null, ref required);
+        if (required == 0)
+            throw NativeFailure("Windows did not return the disposable customer profile path.");
+        var path = new StringBuilder(checked((int)required));
+        if (!GetUserProfileDirectory(token, path, ref required))
+            throw NativeFailure("Windows could not read the disposable customer profile path.");
+        return Path.GetFullPath(path.ToString());
+    }
+
+    private static string GetAccountSid(IntPtr token)
+    {
+        using var identity = new System.Security.Principal.WindowsIdentity(token);
+        return identity.User?.Value
+            ?? throw new InvalidOperationException("Windows did not return the disposable account SID.");
+    }
+
+    private static string? TryGetAccountSidByName(string userName)
+    {
+        try
+        {
+            using var account = new System.Security.Principal.NTAccount(Environment.MachineName, userName);
+            return ((System.Security.Principal.SecurityIdentifier)account.Translate(
+                typeof(System.Security.Principal.SecurityIdentifier))).Value;
+        }
+        catch (SystemException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsAdministratorToken(IntPtr token)
+    {
+        if (!ConvertStringSidToSid("S-1-5-32-544", out var administratorsSid))
+            throw NativeFailure("Windows could not resolve the local Administrators group SID.");
+        try
+        {
+            if (!CheckTokenMembership(token, administratorsSid, out var isMember))
+                throw NativeFailure("Windows could not verify the disposable account's local group membership.");
+            return isMember;
+        }
+        finally
+        {
+            LocalFree(administratorsSid);
+        }
+    }
+
+    private static bool TryDeleteProfileThroughCim(string sid, string profilePath, out string failure)
+    {
+        const string script = """
+            $ErrorActionPreference = 'Stop'
+            $sid = $args[0]
+            $expectedPath = [IO.Path]::GetFullPath($args[1])
+            if ($sid -notmatch '^S-1-5-21-(d+-){2}d+-d+$') { throw 'Invalid local account SID.' }
+            $profile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'"
+            if ($null -eq $profile) { exit 0 }
+            if ($profile.SID -ne $sid -or $profile.Special -or $profile.Loaded -or [int]$profile.RefCount -gt 0) {
+                throw 'The exact customer profile is special, loaded, or still referenced.'
+            }
+            $actualPath = [IO.Path]::GetFullPath([string]$profile.LocalPath)
+            if (-not [string]::Equals($actualPath, $expectedPath, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'The Windows profile path did not match the expected exact path.'
+            }
+            Remove-CimInstance -InputObject $profile -ErrorAction Stop
+            """;
+        var powershell = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+        if (!File.Exists(powershell))
+        {
+            failure = "Windows PowerShell is not installed.";
+            return false;
+        }
+
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = powershell,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded, sid, profilePath }
+        });
+        if (process is null)
+        {
+            failure = "Windows could not start the safe CIM cleanup command.";
+            return false;
+        }
+
+        if (!process.WaitForExit(20_000))
+        {
+            process.Kill(entireProcessTree: true);
+            failure = "Windows timed out while deleting the exact customer profile through CIM.";
+            return false;
+        }
+        failure = process.ExitCode == 0 ? string.Empty : $"CIM cleanup exited with code {process.ExitCode}.";
+        return process.ExitCode == 0;
+    }
+
+    private static InvalidOperationException NativeFailure(string message) =>
+        new($"{message} (Win32 {Marshal.GetLastWin32Error()}).");
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await EndCurrentSessionAsync(); }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "The disposable customer session could not be fully removed during Agent shutdown.");
+        }
+        gate.Dispose();
+    }
+
+    private sealed class CustomerProfile(
+        Guid sessionId,
+        string userName,
+        string sid,
+        IntPtr token,
+        IntPtr profileHandle,
+        string profilePath)
+    {
+        public Guid SessionId { get; } = sessionId;
+        public string UserName { get; } = userName;
+        public string Sid { get; } = sid;
+        public IntPtr Token { get; } = token;
+        public IntPtr ProfileHandle { get; set; } = profileHandle;
+        public string ProfilePath { get; } = profilePath;
+    }
+
+    private sealed record ActiveGame(Process Process, SafeJobHandle Job);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UserInfo1
+    {
+        public IntPtr Name;
+        public IntPtr Password;
+        public uint PasswordAge;
+        public uint Privilege;
+        public IntPtr HomeDirectory;
+        public IntPtr Comment;
+        public uint Flags;
+        public IntPtr ScriptPath;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ProfileInfo
+    {
+        public uint Size;
+        public uint Flags;
+        public IntPtr UserName;
+        public IntPtr ProfilePath;
+        public IntPtr DefaultPath;
+        public IntPtr ServerName;
+        public IntPtr PolicyPath;
+        public IntPtr ProfileHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StartupInfo
+    {
+        public int Size;
+        public IntPtr Reserved;
+        public IntPtr Desktop;
+        public IntPtr Title;
+        public int X;
+        public int Y;
+        public int XSize;
+        public int YSize;
+        public int XCountChars;
+        public int YCountChars;
+        public int FillAttribute;
+        public int Flags;
+        public ushort ShowWindow;
+        public ushort Reserved2Size;
+        public IntPtr Reserved2;
+        public IntPtr StandardInput;
+        public IntPtr StandardOutput;
+        public IntPtr StandardError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInformation
+    {
+        public IntPtr Process;
+        public IntPtr Thread;
+        public uint ProcessId;
+        public uint ThreadId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectBasicLimitInformation
+    {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters
+    {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectExtendedLimitInformation
+    {
+        public JobObjectBasicLimitInformation BasicLimitInformation;
+        public IoCounters IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
+
+    private sealed class SafeJobHandle() : SafeHandleZeroOrMinusOneIsInvalid(true)
+    {
+        protected override bool ReleaseHandle() => CloseHandle(handle);
+    }
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserAdd(string? serverName, uint level, IntPtr buffer, out uint parameterError);
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserDel(string? serverName, string userName);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LogonUser(string userName, string domain, string password,
+        int logonType, int logonProvider, out IntPtr token);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DuplicateTokenEx(IntPtr existingToken, uint desiredAccess,
+        IntPtr tokenAttributes, int impersonationLevel, int tokenType, out IntPtr newToken);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetTokenInformation(IntPtr token, int tokenInformationClass,
+        ref uint tokenInformation, uint tokenInformationLength);
+
+    [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LoadUserProfile(IntPtr token, ref ProfileInfo profileInfo, out IntPtr profileHandle);
+
+    [DllImport("userenv.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnloadUserProfile(IntPtr token, IntPtr profileHandle);
+
+    [DllImport("userenv.dll", EntryPoint = "DeleteProfileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteProfile(string sid, string profilePath, string? computerName);
+
+    [DllImport("userenv.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateEnvironmentBlock(out IntPtr environment, IntPtr token,
+        [MarshalAs(UnmanagedType.Bool)] bool inherit);
+
+    [DllImport("userenv.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyEnvironmentBlock(IntPtr environment);
+
+    [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetUserProfileDirectory(IntPtr token, StringBuilder? profileDirectory, ref uint size);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateProcessAsUser(IntPtr token, string applicationName,
+        StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandles, uint creationFlags,
+        IntPtr environment, string currentDirectory, ref StartupInfo startupInfo,
+        out ProcessInformation processInformation);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CheckTokenMembership(IntPtr token, IntPtr sid,
+        [MarshalAs(UnmanagedType.Bool)] out bool isMember);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ConvertStringSidToSid(string stringSid, out IntPtr sid);
+
+    [DllImport("kernel32.dll", EntryPoint = "LocalFree")]
+    private static extern IntPtr LocalFree(IntPtr memory);
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateJobObjectW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeJobHandle CreateJobObject(IntPtr jobAttributes, string? name);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetInformationJobObject(SafeJobHandle job, int informationClass,
+        ref JobObjectExtendedLimitInformation information, uint informationLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AssignProcessToJobObject(SafeJobHandle job, IntPtr process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint ResumeThread(IntPtr thread);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr handle);
+}
