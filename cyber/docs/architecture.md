@@ -85,8 +85,8 @@ pilot mode is now available, but it is deliberately explicit and fail-closed:
   HTTP listener; remote plain HTTP is never accepted.
 - `AllowedHosts` must include the DNS name used by Manager and Agent.
 - The Server installer creates/reuses a non-exportable local certificate, runs the
-  service under a dedicated virtual service identity, grants access to the Cyber
-  data directory/private key, and adds a Domain/Private firewall rule scoped to
+  service under the restricted LocalService account with its unique Service SID enabled,
+  grants that SID access to the Cyber data directory/private key, and adds a Domain/Private firewall rule scoped to
   `LocalSubnet`.
 - Manager and Agent PCs must import the public certificate into
   `LocalMachine\\Root` after checking its thumbprint out of band. Agent installation
