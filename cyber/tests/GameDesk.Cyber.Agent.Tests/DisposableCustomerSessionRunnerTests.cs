@@ -13,7 +13,7 @@ public sealed class DisposableCustomerSessionRunnerTests
     public async Task RunsGameAsNonAdminInDisposableProfileAndDeletesItsDataAtSessionEnd()
     {
         Assert.True(OperatingSystem.IsWindows(), "This integration test requires Windows.");
-        var currentIdentity = WindowsIdentity.GetCurrent();
+        using var currentIdentity = WindowsIdentity.GetCurrent();
         var principal = new WindowsPrincipal(currentIdentity);
         Assert.True(principal.IsInRole(WindowsBuiltInRole.Administrator),
             "The Windows integration runner must be elevated to create and remove local test accounts.");
@@ -26,7 +26,7 @@ public sealed class DisposableCustomerSessionRunnerTests
         var gameInstall = Path.Combine(testRoot, "GameInstall");
         var scriptPath = Path.Combine(testRoot, "Write-CustomerData.ps1");
         var markerPath = Path.Combine(gameInstall, "install-marker.txt");
-        var originalInstallMarker = "GameDesk managed game install must remain unchanged.";
+        const string originalInstallMarker = "GameDesk managed game install must remain unchanged.";
         var runner = new DisposableCustomerSessionRunner(
             NullLogger<DisposableCustomerSessionRunner>.Instance);
 
@@ -50,8 +50,8 @@ public sealed class DisposableCustomerSessionRunnerTests
                     New-Item -ItemType Directory -Path $path -Force | Out-Null
                     [IO.File]::WriteAllText((Join-Path $path 'customer.marker'), $sid)
                 }
-                New-Item -Path 'HKCU:SoftwareGameDeskCyberDisposableSessionProbe' -Force | Out-Null
-                New-ItemProperty -Path 'HKCU:SoftwareGameDeskCyberDisposableSessionProbe' -Name 'CustomerSid' -Value $sid -PropertyType String -Force | Out-Null
+                New-Item -Path 'HKCU:\Software\GameDeskCyberDisposableSessionProbe' -Force | Out-Null
+                New-ItemProperty -Path 'HKCU:\Software\GameDeskCyberDisposableSessionProbe' -Name 'CustomerSid' -Value $sid -PropertyType String -Force | Out-Null
                 [IO.File]::WriteAllText((Join-Path $probeRoot 'account.txt'), [Environment]::UserName)
                 [IO.File]::WriteAllText((Join-Path $probeRoot 'sid.txt'), $sid)
                 [IO.File]::WriteAllText((Join-Path $probeRoot 'profile.txt'), $profile)
@@ -67,8 +67,8 @@ public sealed class DisposableCustomerSessionRunnerTests
 
             var arguments = string.Join(" ", new[]
             {
-                "-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                "-File", Quote(scriptPath), Quote(testRoot)
+                "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+                "-ExecutionPolicy", "Bypass", "-File", Quote(scriptPath), Quote(testRoot)
             });
 
             var grant = new AgentGameLaunchGrant(
@@ -100,8 +100,9 @@ public sealed class DisposableCustomerSessionRunnerTests
             Assert.True(File.Exists(Path.Combine(profilePath, "AppData", "Local", "GameDeskProbe", "customer.marker")));
             Assert.True(File.Exists(Path.Combine(profilePath, "AppData", "Local", "Temp", "GameDeskProbe", "customer.marker")));
             Assert.True(File.Exists(Path.Combine(profilePath, "AppData", "Local", "GameDesk", "SessionData", "customer.marker")));
-            using (var loadedHive = Registry.Users.OpenSubKey(accountSid, writable: false))
-                Assert.NotNull(loadedHive);
+            using (var loadedHiveMarker = Registry.Users.OpenSubKey(
+                       accountSid + @"\Software\GameDeskCyberDisposableSessionProbe", writable: false))
+                Assert.NotNull(loadedHiveMarker);
 
             await runner.EndCurrentSessionAsync();
 
@@ -185,9 +186,9 @@ public sealed class DisposableCustomerSessionRunnerTests
         catch (IdentityNotMappedException)
         {
             return false;
-    }
+        }
     }
 
     private static string Quote(string value) =>
-        """ + value.Replace(""", "\\"", StringComparison.Ordinal) + """;
+        "\"" + value.Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
 }
