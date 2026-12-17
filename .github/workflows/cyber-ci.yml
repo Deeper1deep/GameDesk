@@ -121,6 +121,10 @@ jobs:
         working-directory: cyber
         run: dotnet test tests/GameDesk.Cyber.Launcher.Tests/GameDesk.Cyber.Launcher.Tests.csproj --configuration Release
 
+      - name: Test disposable Windows customer-profile cleanup
+        shell: pwsh
+        run: ./cyber/package/Test-CyberDisposableProfileCleanup.ps1
+
       - name: Verify migrations, owner login, pairing, and device heartbeat
         working-directory: cyber
         shell: pwsh
