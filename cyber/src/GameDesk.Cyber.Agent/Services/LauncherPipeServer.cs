@@ -1,4 +1,4 @@
-using System.IO.Pipes;
+using System.IO.Pipes;\nusing System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -7,7 +7,7 @@ using System.Text.Json;
 namespace GameDesk.Cyber.Agent.Services;
 
 public sealed record LauncherPipeRequest(string Type, Guid? GameId = null);
-public sealed record LauncherPipeError(string ErrorCode, string Message);
+public sealed record LauncherPipeError(string ErrorCode, string Message);\npublic sealed record LauncherPipeOperationResult(bool Succeeded, string Message);
 
 public sealed class LauncherPipeServer(
     LauncherStateStore stateStore,
@@ -114,8 +114,27 @@ public sealed class LauncherPipeServer(
 
         if (string.Equals(request?.Type, "GetState", StringComparison.Ordinal))
         {
-            var snapshot = stateStore.GetSnapshot();
+            var snapshot = stateStore.GetSnapshot(customerSessionRunner.IsGameRunning);
             await writer.WriteLineAsync(JsonSerializer.Serialize(snapshot, JsonOptions));
+            return;
+        }
+
+        if (string.Equals(request?.Type, "StopGame", StringComparison.Ordinal))
+        {
+            try
+            {
+                await customerSessionRunner.StopGameAsync(requestTimeout.Token);
+                await writer.WriteLineAsync(JsonSerializer.Serialize(
+                    new LauncherPipeOperationResult(true, "The customer game was stopped."),
+                    JsonOptions));
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                logger.LogWarning(exception, "The Agent could not stop the customer game on Launcher request.");
+                await writer.WriteLineAsync(JsonSerializer.Serialize(
+                    new LauncherPipeError("stop-denied", "The Agent could not safely stop the customer game."),
+                    JsonOptions));
+            }
             return;
         }
 
@@ -128,8 +147,9 @@ public sealed class LauncherPipeServer(
             return;
         }
 
-        var currentState = stateStore.GetSnapshot();
+        var currentState = stateStore.GetSnapshot(customerSessionRunner.IsGameRunning);
         if (!currentState.ServerConnected || !currentState.CanLaunchGames ||
+            currentState.SessionId is null ||
             !currentState.AvailableGames.Any(x => x.GameId == request.GameId.Value))
         {
             await writer.WriteLineAsync(JsonSerializer.Serialize(
@@ -144,31 +164,40 @@ public sealed class LauncherPipeServer(
             if (identity is null)
                 throw new InvalidOperationException("The PC Agent has not been paired.");
 
+            var clientSessionId = GetClientInteractiveSessionId(pipe);
             var grant = await api.RequestGameLaunchAsync(identity, request.GameId.Value, requestTimeout.Token);
-            if (!Path.IsPathFullyQualified(grant.ExecutablePath) ||
-                !string.Equals(Path.GetExtension(grant.ExecutablePath), ".exe", StringComparison.OrdinalIgnoreCase) ||
-                !File.Exists(grant.ExecutablePath) ||
-                !Path.IsPathFullyQualified(grant.WorkingDirectory) ||
-                !Directory.Exists(grant.WorkingDirectory))
-            {
-                await writer.WriteLineAsync(JsonSerializer.Serialize(
-                    new LauncherPipeError("game-not-installed", "The configured game executable or working directory is missing on this PC."),
-                    JsonOptions));
-                return;
-            }
+            if (grant.SessionId != currentState.SessionId.Value || grant.GameId != request.GameId.Value)
+                throw new InvalidOperationException("The server returned a launch grant for a different customer session or game.");
 
-            await writer.WriteLineAsync(JsonSerializer.Serialize(grant, JsonOptions));
-        }
-        catch (Exception exception) when (
-            exception is HttpRequestException or
-            InvalidOperationException or
-            IOException or
-            UnauthorizedAccessException)
-        {
-            logger.LogWarning(exception, "GameDesk denied a local game launch request.");
+            await customerSessionRunner.StartGameAsync(grant, clientSessionId, requestTimeout.Token);
             await writer.WriteLineAsync(JsonSerializer.Serialize(
-                new LauncherPipeError("launch-denied", "The server could not authorize this game launch."),
+                new LauncherPipeOperationResult(true, "The game started in the disposable customer account."),
+                JsonOptions));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "GameDesk denied or could not execute a local game launch request.");
+            await writer.WriteLineAsync(JsonSerializer.Serialize(
+                new LauncherPipeError("launch-denied", "The Agent could not safely launch the game in a disposable customer account."),
                 JsonOptions));
         }
     }
+
+    private static uint GetClientInteractiveSessionId(NamedPipeServerStream pipe)
+    {
+        if (!GetNamedPipeClientProcessId(pipe.SafePipeHandle.DangerousGetHandle(), out var processId) ||
+            !ProcessIdToSessionId(processId, out var sessionId) ||
+            sessionId == 0 || sessionId == uint.MaxValue)
+            throw new InvalidOperationException("The Launcher must run in an interactive Windows desktop session.");
+
+        return sessionId;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetNamedPipeClientProcessId(IntPtr pipe, out uint clientProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);
 }
