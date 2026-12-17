@@ -1,0 +1,142 @@
+# Install the GameDesk Cyber server as an HTTPS-only Windows Service.
+# Run from an elevated PowerShell 7 session after extracting the Windows x64 package.
+[CmdletBinding()]
+param(
+    [string]$InstallDirectory = (Join-Path $env:ProgramFiles "GameDesk Cyber"),
+    [string]$ServerDnsName = $env:COMPUTERNAME,
+    [ValidateRange(1024, 65535)]
+    [int]$Port = 5180
+)
+
+$ErrorActionPreference = "Stop"
+$serviceName = "GameDesk Cyber Server"
+$serviceSid = "NT SERVICE\$serviceName"
+$sourceServer = Join-Path $PSScriptRoot "Server"
+
+function Assert-Administrator {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw "Run this installer from an elevated PowerShell 7 session."
+    }
+}
+
+function Invoke-Sc {
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$Arguments)
+    & sc.exe @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "Windows service configuration failed: sc.exe $($Arguments -join ' ')"
+    }
+}
+
+Assert-Administrator
+if ($PSVersionTable.PSVersion.Major -lt 7) { throw "PowerShell 7 or later is required." }
+if (-not (Test-Path (Join-Path $sourceServer "GameDesk.Cyber.Server.exe"))) {
+    throw "Server binaries were not found beside this installer: $sourceServer"
+}
+if ([string]::IsNullOrWhiteSpace($ServerDnsName) -or $ServerDnsName -match '[^A-Za-z0-9.-]' -or
+    $ServerDnsName.StartsWith(".") -or $ServerDnsName.EndsWith(".")) {
+    throw "ServerDnsName must be a DNS host name, not an IP address or URL."
+}
+
+New-Item -ItemType Directory -Force -Path $InstallDirectory | Out-Null
+$serverDirectory = Join-Path $InstallDirectory "Server"
+New-Item -ItemType Directory -Force -Path $serverDirectory | Out-Null
+Copy-Item -Path (Join-Path $sourceServer "*") -Destination $serverDirectory -Recurse -Force
+$serverExe = Join-Path $serverDirectory "GameDesk.Cyber.Server.exe"
+if (-not (Test-Path $serverExe)) { throw "Server executable copy failed." }
+
+# The private key is non-exportable. Only the dedicated virtual service account receives read access.
+$certificate = New-SelfSignedCertificate -Type SSLServerAuthentication -Subject "CN=$ServerDnsName" -DnsName @($ServerDnsName, $env:COMPUTERNAME) -CertStoreLocation Cert:\LocalMachine\My
+if (-not $certificate.HasPrivateKey) { throw "Windows did not create a usable TLS private key." }
+
+$serverAuthOid = "1.3.6.1.5.5.7.3.1"
+$eku = $certificate.Extensions | Where-Object { $_ -is [System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension] } | Select-Object -First 1
+if ($null -eq $eku -or -not ($eku.EnhancedKeyUsages | Where-Object { $_.Value -eq $serverAuthOid })) {
+    throw "The generated certificate does not include Server Authentication EKU."
+}
+
+$rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($certificate)
+try {
+    if ($rsa -is [System.Security.Cryptography.RSACng]) {
+        $privateKeyPath = Join-Path $env:ProgramData ("Microsoft\Crypto\Keys\" + $rsa.Key.UniqueName)
+    }
+    elseif ($rsa -is [System.Security.Cryptography.RSACryptoServiceProvider]) {
+        $privateKeyPath = Join-Path $env:ProgramData ("Microsoft\Crypto\RSA\MachineKeys\" + $rsa.CspKeyContainerInfo.UniqueKeyContainerName)
+    }
+    else {
+        throw "Unsupported Windows certificate key provider; refusing to install a service that cannot read its TLS key."
+    }
+}
+finally {
+    if ($null -ne $rsa) { $rsa.Dispose() }
+}
+if (-not (Test-Path $privateKeyPath)) { throw "The TLS private-key file could not be located." }
+
+$certificatePath = Join-Path $InstallDirectory "GameDeskCyberServer.cer"
+Export-Certificate -Cert $certificate -FilePath $certificatePath -Force | Out-Null
+$thumbprint = ($certificate.Thumbprint -replace '\s', '').ToUpperInvariant()
+
+# Create/update service, then switch it to its own virtual account (not LocalSystem).
+$existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+if ($null -eq $existing) {
+    Invoke-Sc create $serviceName ('binPath= "' + $serverExe + '"') 'start= delayed-auto'
+}
+else {
+    Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
+    $existing.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(30))
+    Invoke-Sc config $serviceName ('binPath= "' + $serverExe + '"') 'start= delayed-auto'
+}
+
+Invoke-Sc config $serviceName "obj= $serviceSid" "password= "
+Invoke-Sc sidtype $serviceName unrestricted
+Invoke-Sc description $serviceName "GameDesk Cyber local shop management API and session authority."
+Invoke-Sc failure $serviceName "reset= 86400" "actions= restart/5000/restart/30000/restart/60000"
+Invoke-Sc failureflag $serviceName 1
+
+# Grant the virtual service identity access only to its data root and certificate private key.
+$dataRoot = Join-Path $env:ProgramData "GameDesk\Cyber"
+New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
+& icacls.exe $dataRoot /grant "$($serviceSid):(OI)(CI)M" /T /C | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Could not grant the server service access to its data directory." }
+& icacls.exe $privateKeyPath /grant "$($serviceSid):R" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Could not grant the server service access to its TLS private key." }
+
+$serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$serviceName"
+$allowedHosts = "$ServerDnsName;$env:COMPUTERNAME;localhost;127.0.0.1"
+$serviceEnvironment = @(
+    "GameDesk__Cyber__Network__Mode=Lan"
+    "GameDesk__Cyber__Network__Port=$Port"
+    "GameDesk__Cyber__Tls__CertificateThumbprint=$thumbprint"
+    "AllowedHosts=$allowedHosts"
+)
+New-ItemProperty -Path $serviceKey -Name Environment -PropertyType MultiString -Value $serviceEnvironment -Force | Out-Null
+
+$firewallRule = "GameDesk Cyber HTTPS $Port"
+Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+New-NetFirewallRule -DisplayName $firewallRule -Description "HTTPS access to the GameDesk Cyber server from the local shop subnet only." -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -RemoteAddress LocalSubnet -Profile Domain,Private | Out-Null
+
+Start-Service -Name $serviceName
+(Get-Service -Name $serviceName).WaitForStatus("Running", [TimeSpan]::FromSeconds(30))
+
+$healthUrl = "https://localhost:{0}/health/ready" -f $Port
+$ready = $false
+for ($attempt = 0; $attempt -lt 30; $attempt++) {
+    try {
+        $health = Invoke-RestMethod -Uri $healthUrl -SkipCertificateCheck -TimeoutSec 3
+        if ($health.status -eq "ready") { $ready = $true; break }
+    }
+    catch { Start-Sleep -Seconds 1 }
+}
+if (-not $ready) {
+    throw "The Windows Service started but its HTTPS readiness endpoint did not become ready. Check Event Viewer > Windows Logs > Application."
+}
+
+Write-Host ""
+Write-Host "GameDesk Cyber Server service installed and healthy." -ForegroundColor Green
+Write-Host ("Server URL: https://{0}:{1}" -f $ServerDnsName, $Port)
+Write-Host ("TLS certificate thumbprint: {0}" -f $thumbprint)
+Write-Host ("Public certificate for client trust: {0}" -f $certificatePath)
+Write-Host "Copy the .cer file to each Manager/Agent PC and run Install-Server-Trust.ps1 with the exact thumbprint above."
+Write-Host "The firewall rule is limited to Domain/Private profiles and the local subnet."
+Write-Host "The database and Game Depot remain under ProgramData and are not removed by an application update."
