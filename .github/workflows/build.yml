@@ -34,6 +34,11 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
+      # The release pre-check script decides whether a release may be published; its own tests run
+      # on every push so a change to it cannot quietly weaken the guard.
+      - name: Release script tests
+        run: python3 .github/scripts/test_validate_release.py
+
       # Resolve every dependency (including the Robolectric runtime jar) before the tests start,
       # retrying transient network failures. Tests themselves are never retried or skipped.
       - name: Resolve dependencies (with retry)

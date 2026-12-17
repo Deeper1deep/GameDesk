@@ -15,6 +15,10 @@ on:
         description: "Publish to the GameDesk-Updates repo"
         type: boolean
         default: false
+      first_release:
+        description: "Only for the very first release: allow it when GameDesk-Updates has no latest.json (HTTP 404). Never set for later releases."
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -61,29 +65,23 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      # D3: version_code must be higher than the last published release.
-      # Reads the last release's versionCode from GameDesk-Updates latest.json.
-      # If latest.json cannot be fetched or has no versionCode, this is
-      # treated as a first release and the check is skipped (warn, don't fail).
-      - name: Check version_code is higher than last release
+      # Fail-safe pre-check. The published latest.json must be readable AND valid: a network
+      # error, API error, 5xx, rate limit or malformed file aborts the run — it is never read as
+      # "this is the first release". Only an HTTP 404 plus the first_release input allows that.
+      # Also rejects a duplicate or lower version code/name and an existing tag for this version.
+      - name: Validate release against published metadata
+        id: precheck
         env:
+          GH_TOKEN: ${{ secrets.UPDATES_TOKEN }}
+          VERSION_NAME: ${{ inputs.version_name }}
           VERSION_CODE: ${{ inputs.version_code }}
+          FIRST_RELEASE: ${{ inputs.first_release }}
         run: |
-          URL="https://raw.githubusercontent.com/${UPDATES_REPO}/main/latest.json"
-          if ! curl -fsSL "$URL" -o "$RUNNER_TEMP/last-latest.json"; then
-            echo "::warning::Could not fetch last latest.json from ${UPDATES_REPO} — treating as first release"
-            exit 0
-          fi
-          LAST_CODE=$(LAST_FILE="$RUNNER_TEMP/last-latest.json" python3 -c "import json, os; d = json.load(open(os.environ['LAST_FILE'])); v = d.get('versionCode'); print(v if isinstance(v, int) else '')" 2>/dev/null || echo "")
-          if [ -z "$LAST_CODE" ]; then
-            echo "::warning::No versionCode in last latest.json — treating as first release"
-            exit 0
-          fi
-          if [ "$VERSION_CODE" -le "$LAST_CODE" ]; then
-            echo "::error::version_code $VERSION_CODE is not higher than last release versionCode $LAST_CODE"
-            exit 1
-          fi
-          echo "version_code $VERSION_CODE is higher than last release versionCode $LAST_CODE"
+          python3 .github/scripts/test_validate_release.py
+          python3 .github/scripts/validate_release.py \
+            --repo "$UPDATES_REPO" --name "$VERSION_NAME" --code "$VERSION_CODE" \
+            --first-release "$FIRST_RELEASE" \
+            --save-previous "$RUNNER_TEMP/previous-latest.json"
 
       - name: Decode keystore
         env:
@@ -123,6 +121,16 @@ jobs:
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" "$RUNNER_TEMP/verify.txt" \
             || grep -q "Verified using v3 scheme" "$RUNNER_TEMP/verify.txt" \
             || { echo "::error::APK is not properly signed"; exit 1; }
+          # The built APK must be this app at exactly the requested version: the inputs and the
+          # file the app will read at runtime cannot disagree.
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n1)
+          BADGING=$("$AAPT2" dump badging "$APK" | head -n1)
+          echo "$BADGING" | grep -q "package: name='com.deeper.gamedesk' " \
+            || { echo "::error::APK package name is not com.deeper.gamedesk"; exit 1; }
+          echo "$BADGING" | grep -q "versionCode='${VERSION_CODE}' " \
+            || { echo "::error::APK versionCode does not match version_code ${VERSION_CODE}"; exit 1; }
+          echo "$BADGING" | grep -q "versionName='${VERSION_NAME}' " \
+            || { echo "::error::APK versionName does not match version_name ${VERSION_NAME}"; exit 1; }
           OUT="GameDesk-${VERSION_NAME}.apk"
           cp "$APK" "$OUT"
           SHA=$(sha256sum "$OUT" | cut -d' ' -f1)
@@ -154,20 +162,6 @@ jobs:
           path: ${{ steps.verify.outputs.apk }}
           if-no-files-found: error
 
-      # D4: snapshot the currently published latest.json so a failed
-      # publish can be rolled back (restored, or removed for a first release).
-      - name: Snapshot current latest.json
-        id: snapshot
-        if: ${{ inputs.publish }}
-        run: |
-          if curl -fsSL "https://raw.githubusercontent.com/${UPDATES_REPO}/main/latest.json" -o "$RUNNER_TEMP/previous-latest.json"; then
-            echo "had_previous=true" >> "$GITHUB_OUTPUT"
-            echo "A previous latest.json exists; snapshot saved for rollback"
-          else
-            echo "had_previous=false" >> "$GITHUB_OUTPUT"
-            echo "No previous latest.json found; treating as first release"
-          fi
-
       - name: Publish to updates repo
         id: publish
         if: ${{ inputs.publish }}
@@ -193,9 +187,20 @@ jobs:
             "signingCertSha256": "${CERT}"
           }
           EOF
-          python3 -c "import json;json.load(open('latest.json'))"
+          python3 - <<'PY'
+          import json, re
+          d = json.load(open("latest.json"))
+          assert isinstance(d["versionCode"], int) and d["versionCode"] > 0
+          assert re.fullmatch(r"[0-9a-f]{64}", d["sha256"]), "bad sha256"
+          assert re.fullmatch(r"[0-9a-f]{64}", d["signingCertSha256"]), "bad signingCertSha256"
+          assert isinstance(d["sizeBytes"], int) and d["sizeBytes"] > 0, "bad sizeBytes"
+          assert d["apkUrl"].startswith("https://")
+          PY
+          # Never overwrite: this fails if the tag/release already exists (the pre-check also
+          # refuses that earlier). Only after it succeeds may a rollback delete this release.
           gh release create "$TAG" "$APK" --repo "$UPDATES_REPO" \
             --title "GameDesk ${VERSION_NAME}" --notes "GameDesk ${VERSION_NAME}"
+          echo "release_created=true" >> "$GITHUB_OUTPUT"
           git clone "https://x-access-token:${GH_TOKEN}@github.com/${UPDATES_REPO}.git" updates
           cp latest.json updates/latest.json
           cd updates
@@ -271,12 +276,12 @@ jobs:
       # release + tag. Each sub-step warns instead of failing so a partial
       # rollback still reports what needs manual cleanup.
       - name: Roll back failed publish
-        if: ${{ failure() && inputs.publish && steps.publish.outcome != 'skipped' }}
+        if: ${{ failure() && inputs.publish && steps.publish.outputs.release_created == 'true' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.UPDATES_TOKEN }}
           VERSION_NAME: ${{ inputs.version_name }}
-          HAD_PREVIOUS: ${{ steps.snapshot.outputs.had_previous }}
+          HAD_PREVIOUS: ${{ steps.precheck.outputs.had_previous }}
         run: |
           echo "::warning::Publish verification failed — rolling back release v${VERSION_NAME}"
           TAG="v${VERSION_NAME}"
