@@ -131,7 +131,7 @@ public sealed class CyberCheckoutService(
             throw Invalid("The cashier account is unavailable.");
 
         var shift = await database.Shifts
-            .SingleOrDefaultAsync(x => x.ClosedAtUtc == null, cancellationToken);
+            .SingleOrDefaultAsync(x => x.OpenShiftKey == 1, cancellationToken);
         if (shift is null)
             throw new CheckoutServiceException(
                 CheckoutServiceError.ShiftNotOpen,
@@ -184,7 +184,7 @@ public sealed class CyberCheckoutService(
     public async Task<CyberShiftView> GetCurrentShiftAsync(CancellationToken cancellationToken)
     {
         var shift = await database.Shifts.AsNoTracking()
-            .Where(x => x.ClosedAtUtc == null)
+            .Where(x => x.OpenShiftKey == 1)
             .OrderByDescending(x => x.OpenedAtUtc)
             .FirstOrDefaultAsync(cancellationToken);
         return shift is null
@@ -203,7 +203,7 @@ public sealed class CyberCheckoutService(
         await using var transaction = await database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
         var alreadyOpen = await database.Shifts.AnyAsync(
-            x => x.ClosedAtUtc == null, cancellationToken);
+            x => x.OpenShiftKey == 1, cancellationToken);
         if (alreadyOpen)
             throw new CheckoutServiceException(
                 CheckoutServiceError.ShiftAlreadyOpen,
@@ -218,7 +218,8 @@ public sealed class CyberCheckoutService(
         {
             OpenedByUserId = actorUserId,
             OpenedAtUtc = timeProvider.GetUtcNow(),
-            OpeningFloatMinor = openingFloatMinor
+            OpeningFloatMinor = openingFloatMinor,
+            OpenShiftKey = 1
         };
         database.Shifts.Add(shift);
         await database.SaveChangesAsync(cancellationToken);
@@ -237,7 +238,7 @@ public sealed class CyberCheckoutService(
         await using var transaction = await database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
         var shift = await database.Shifts.SingleOrDefaultAsync(
-            x => x.ClosedAtUtc == null, cancellationToken);
+            x => x.OpenShiftKey == 1, cancellationToken);
         if (shift is null)
             throw new CheckoutServiceException(
                 CheckoutServiceError.ShiftNotOpen,
@@ -258,6 +259,7 @@ public sealed class CyberCheckoutService(
 
         shift.ClosedByUserId = actorUserId;
         shift.ClosedAtUtc = timeProvider.GetUtcNow();
+        shift.OpenShiftKey = null;
         shift.CountedCashMinor = countedCashMinor;
         shift.ExpectedCashMinor = expectedCash;
         shift.CashDifferenceMinor = countedCashMinor - expectedCash;
@@ -282,7 +284,7 @@ public sealed class CyberCheckoutService(
         await using var transaction = await database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
         var shift = await database.Shifts.SingleOrDefaultAsync(
-            x => x.ClosedAtUtc == null, cancellationToken);
+            x => x.OpenShiftKey == 1, cancellationToken);
         if (shift is null)
             throw new CheckoutServiceException(
                 CheckoutServiceError.ShiftNotOpen,
@@ -338,7 +340,7 @@ public sealed class CyberCheckoutService(
     }
 
     public async Task<CyberDailyReportView> GetDailyReportAsync(
-        DateOnly dateUtc,
+        DateOnly date,
         CancellationToken cancellationToken)
     {
         var localStart = DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
@@ -387,7 +389,7 @@ public sealed class CyberCheckoutService(
             checked(shift.OpeningFloatMinor + cashPayments - cashExpenses);
 
         return new CyberShiftView(
-            shift.Id, shift.ClosedAtUtc is null, openedBy, shift.OpenedAtUtc,
+            shift.Id, shift.OpenShiftKey == 1, openedBy, shift.OpenedAtUtc,
             shift.OpeningFloatMinor, cashPayments, cashExpenses, expectedCash,
             shift.ClosedAtUtc, shift.CountedCashMinor, shift.CashDifferenceMinor);
     }

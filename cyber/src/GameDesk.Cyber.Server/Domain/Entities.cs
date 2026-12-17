@@ -99,6 +99,8 @@ public sealed class CyberShift
     public Guid OpenedByUserId { get; set; }
     public DateTimeOffset OpenedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public long OpeningFloatMinor { get; set; }
+    // SQLite permits multiple NULLs in a unique index; key 1 reserves the single open shift.
+    public int? OpenShiftKey { get; set; }
     public Guid? ClosedByUserId { get; set; }
     public DateTimeOffset? ClosedAtUtc { get; set; }
     public long? CountedCashMinor { get; set; }

@@ -61,6 +61,9 @@ public sealed class CyberCheckoutServiceTests
         var shift = await service.OpenShiftAsync(10_000, cashier.Id, CancellationToken.None);
         Assert.True(shift.IsOpen);
         Assert.Equal(10_000, shift.OpeningFloatMinor);
+        var duplicateOpen = await Assert.ThrowsAsync<CheckoutServiceException>(() =>
+            service.OpenShiftAsync(0, cashier.Id, CancellationToken.None));
+        Assert.Equal(CheckoutServiceError.ShiftAlreadyOpen, duplicateOpen.Error);
 
         var key = Guid.NewGuid();
         var invoice = await service.CheckoutAsync(

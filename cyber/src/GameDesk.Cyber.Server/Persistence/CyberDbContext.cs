@@ -212,13 +212,15 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
                 table.HasCheckConstraint("CK_CyberShifts_OpeningFloatNonNegative", "OpeningFloatMinor >= 0");
                 table.HasCheckConstraint("CK_CyberShifts_CountsNonNegative",
                     "CountedCashMinor IS NULL OR CountedCashMinor >= 0");
+                table.HasCheckConstraint("CK_CyberShifts_OpenShiftKey", "OpenShiftKey IS NULL OR OpenShiftKey = 1");
             });
             entity.HasKey(x => x.Id);
             entity.HasOne<CyberUser>().WithMany().HasForeignKey(x => x.OpenedByUserId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<CyberUser>().WithMany().HasForeignKey(x => x.ClosedByUserId)
                 .OnDelete(DeleteBehavior.Restrict);
-            entity.HasIndex(x => x.ClosedAtUtc).IsUnique().HasFilter("ClosedAtUtc IS NULL");
+            entity.HasIndex(x => x.OpenShiftKey).IsUnique();
+            entity.HasIndex(x => x.ClosedAtUtc);
             entity.HasIndex(x => x.OpenedAtUtc);
         });
 

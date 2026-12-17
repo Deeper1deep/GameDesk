@@ -18,6 +18,7 @@ public sealed class CashierAndCheckout : Migration
                 OpenedByUserId = table.Column<Guid>(type: "TEXT", nullable: false),
                 OpenedAtUtc = table.Column<DateTimeOffset>(type: "TEXT", nullable: false),
                 OpeningFloatMinor = table.Column<long>(type: "INTEGER", nullable: false),
+                OpenShiftKey = table.Column<int>(type: "INTEGER", nullable: true),
                 ClosedByUserId = table.Column<Guid>(type: "TEXT", nullable: true),
                 ClosedAtUtc = table.Column<DateTimeOffset>(type: "TEXT", nullable: true),
                 CountedCashMinor = table.Column<long>(type: "INTEGER", nullable: true),
@@ -30,6 +31,7 @@ public sealed class CashierAndCheckout : Migration
                 table.CheckConstraint("CK_CyberShifts_OpeningFloatNonNegative", "OpeningFloatMinor >= 0");
                 table.CheckConstraint("CK_CyberShifts_CountsNonNegative",
                     "CountedCashMinor IS NULL OR CountedCashMinor >= 0");
+                table.CheckConstraint("CK_CyberShifts_OpenShiftKey", "OpenShiftKey IS NULL OR OpenShiftKey = 1");
                 table.ForeignKey("FK_CyberShifts_CyberUsers_OpenedByUserId", x => x.OpenedByUserId,
                     "CyberUsers", "Id", onDelete: ReferentialAction.Restrict);
                 table.ForeignKey("FK_CyberShifts_CyberUsers_ClosedByUserId", x => x.ClosedByUserId,
@@ -97,8 +99,8 @@ public sealed class CashierAndCheckout : Migration
 
         migrationBuilder.CreateIndex("IX_CyberShifts_OpenedByUserId", "CyberShifts", "OpenedByUserId");
         migrationBuilder.CreateIndex("IX_CyberShifts_ClosedByUserId", "CyberShifts", "ClosedByUserId");
-        migrationBuilder.CreateIndex("IX_CyberShifts_ClosedAtUtc", "CyberShifts", "ClosedAtUtc",
-            unique: true, filter: "ClosedAtUtc IS NULL");
+        migrationBuilder.CreateIndex("IX_CyberShifts_OpenShiftKey", "CyberShifts", "OpenShiftKey", unique: true);
+        migrationBuilder.CreateIndex("IX_CyberShifts_ClosedAtUtc", "CyberShifts", "ClosedAtUtc");
         migrationBuilder.CreateIndex("IX_CyberShifts_OpenedAtUtc", "CyberShifts", "OpenedAtUtc");
 
         migrationBuilder.CreateIndex("IX_CyberPayments_SessionId", "CyberPayments", "SessionId", unique: true);
