@@ -272,7 +272,8 @@ public sealed class DisposableCustomerSessionRunnerTests
         finally
         {
             Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer);
-            Array.Clear(password);
+            if (!created)
+                Array.Clear(password);
             Marshal.FreeHGlobal(namePointer);
             Marshal.FreeHGlobal(commentPointer);
             Marshal.FreeHGlobal(buffer);
