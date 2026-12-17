@@ -44,6 +44,7 @@ try {
     foreach ($backupScript in @("CyberBackup.Common.ps1", "Backup-Cyber.ps1", "Test-CyberBackup.ps1", "Restore-Cyber.ps1")) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $backupScript) -Destination (Join-Path $packageRoot $backupScript)
     }
+    . (Join-Path $packageRoot "CyberBackup.Common.ps1")
     $serverExe = Join-Path $serverSource "GameDesk.Cyber.Server.exe"
     if (-not (Test-Path $serverExe)) { throw "Self-contained Server executable was not produced." }
 
