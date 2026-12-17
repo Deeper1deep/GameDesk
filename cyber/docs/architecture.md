@@ -160,3 +160,16 @@ Cyber source is isolated under `cyber/` on a feature branch. The Android project
 - The Server, Manager, Agent, and Launcher have CI build coverage; the Launcher has not yet been interactively validated on a physical Windows client.
 - A 50-device physical LAN test, signed MSI/upgrade package, certificate authority integration and rotation, operational backup/restore rehearsal, and Android connected-mode regression tests remain required.
 - The existing Android app and its production update channel must remain unchanged until its separate integration phase passes regression checks.
+
+## Customer data isolation — mandatory production gap
+
+The current Agent workspace cleanup is **not** full customer-data isolation. The Launcher and games still run under the interactive Windows account that starts the Launcher. Clearing `%ProgramData%\\GameDeskCyberSessions\\<deviceId>` does not clear that account's `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%`, browser data, or HKCU registry state.
+
+Do not delete or reset the shop owner's Windows profile to work around this limitation. Until disposable customer profiles are implemented and verified, the Windows client must be described as providing only GameDesk-workspace cleanup, not complete customer-data removal. It is not production-ready for the requested privacy guarantee.
+
+The accepted target design is documented in [ADR 0002 — Disposable Windows customer profiles](adr/0002-disposable-windows-customer-profiles.md). In that design, the Agent provisions one local standard account/profile per paid session, launches the game under that identity inside an Agent-owned Job Object, waits for the entire process tree to exit, unloads and deletes the profile by SID, then removes the temporary account. Failed cleanup is journaled, visible to staff, and blocks the next customer launch. The per-device ProgramData workspace remains supplemental only.
+
+Kiosk lockdown is a separate layer. Do not configure Assigned Access or Shell Launcher as part of session expiry; require edition detection, a tested administrator recovery path, and rollback before enabling either.
+
+**Status:** design accepted; implementation and physical Windows validation not started. See ADR 0002 for phases and acceptance criteria.
+
