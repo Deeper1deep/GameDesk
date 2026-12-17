@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Win32;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -180,6 +181,99 @@ public sealed class DisposableCustomerSessionRunnerTests
             }
         }
     }
+
+    [Fact]
+    public async Task RecoveryDeletesOnlyMarkedOrphanedGameDeskAccounts()
+    {
+        Assert.True(OperatingSystem.IsWindows(), "This recovery test requires Windows.");
+        using var currentIdentity = WindowsIdentity.GetCurrent();
+        var principal = new WindowsPrincipal(currentIdentity);
+        var isLocalSystem = string.Equals(currentIdentity.User?.Value, "S-1-5-18", StringComparison.Ordinal);
+        Assert.True(isLocalSystem || principal.IsInRole(WindowsBuiltInRole.Administrator),
+            "The Windows recovery test must run as LocalSystem or an elevated administrator.");
+
+        const string gameDeskComment = "Temporary GameDesk Cyber customer session account";
+        var markedAccount = CreateLocalTestUser(gameDeskComment);
+        var unrelatedAccount = CreateLocalTestUser("Unrelated test account; recovery must leave it alone.");
+        var runner = new DisposableCustomerSessionRunner(
+            NullLogger<DisposableCustomerSessionRunner>.Instance);
+
+        try
+        {
+            var recovered = await runner.RecoverAbandonedCustomerProfilesAsync();
+
+            Assert.Equal(1, recovered);
+            Assert.False(AccountExists(markedAccount),
+                "A marked orphaned GameDesk account without a profile must be removed.");
+            Assert.True(AccountExists(unrelatedAccount),
+                "Recovery must not remove an unrelated local Windows account.");
+        }
+        finally
+        {
+            await runner.DisposeAsync();
+            if (AccountExists(markedAccount))
+                NetUserDel(null, markedAccount);
+            if (AccountExists(unrelatedAccount))
+                NetUserDel(null, unrelatedAccount);
+        }
+    }
+
+    private static string CreateLocalTestUser(string comment)
+    {
+        var userName = "GDC_" + Guid.NewGuid().ToString("N")[..12];
+        var password = ("Aa1!" + Guid.NewGuid().ToString("N") + "Z").ToCharArray();
+        var namePointer = Marshal.StringToHGlobalUni(userName);
+        var commentPointer = Marshal.StringToHGlobalUni(comment);
+        var passwordPointer = Marshal.AllocHGlobal(checked((password.Length + 1) * sizeof(char)));
+        var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<TestUserInfo1>());
+
+        try
+        {
+            Marshal.Copy(password, 0, passwordPointer, password.Length);
+            Marshal.WriteInt16(passwordPointer, password.Length * sizeof(char), 0);
+
+            var info = new TestUserInfo1
+            {
+                Name = namePointer,
+                Password = passwordPointer,
+                Privilege = 1,
+                Comment = commentPointer,
+                Flags = 0x0001 | 0x0200 | 0x10000
+            };
+            Marshal.StructureToPtr(info, buffer, false);
+            var result = NetUserAdd(null, 1, buffer, out _);
+            Assert.Equal(0, result);
+            return userName;
+        }
+        finally
+        {
+            Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer);
+            Array.Clear(password);
+            Marshal.FreeHGlobal(namePointer);
+            Marshal.FreeHGlobal(commentPointer);
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TestUserInfo1
+    {
+        public IntPtr Name;
+        public IntPtr Password;
+        public uint PasswordAge;
+        public uint Privilege;
+        public IntPtr HomeDirectory;
+        public IntPtr Comment;
+        public uint Flags;
+        public IntPtr ScriptPath;
+    }
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserAdd(
+        string? serverName, uint level, IntPtr buffer, out uint parameterError);
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserDel(string? serverName, string userName);
 
     private static async Task WaitForFileAsync(string path, TimeSpan timeout)
     {
