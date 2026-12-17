@@ -26,7 +26,9 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     private const int SecurityImpersonation = 2;
     private const int TokenPrimary = 1;
     private const int TokenImpersonation = 2;
+    private const int TokenGroups = 2;
     private const int TokenSessionId = 12;
+    private const uint SeGroupLogonId = 0xC0000000;
     private const uint CreateSuspended = 0x00000004;
     private const uint CreateUnicodeEnvironment = 0x00000400;
     private const uint CreateNoWindow = 0x08000000;
@@ -180,7 +182,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
 
         // The temporary account no longer needs access to the customer's desktop.
         // Revoke both window-station and desktop ACEs before deleting its SID.
-        SetInteractiveDesktopAccess(profile.InteractiveSessionId, profile.Sid, allow: false);
+        SetInteractiveDesktopAccess(profile.InteractiveSessionId, profile.LogonSid, allow: false);
 
         if (!DeleteProfile(profile.Sid, profile.ProfilePath, null))
         {
@@ -355,15 +357,15 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 throw new IOException("Windows did not create the expected disposable customer profile directory.");
 
             var accountSid = GetAccountSid(primaryToken);
+            var logonSid = GetLogonSid(primaryToken);
 
-            // Services run in Session 0. A GUI process started for another user's
-            // interactive session needs an explicit ACE on that session's WinSta0
-            // and Default desktop, even when its token and environment are correct.
-            SetInteractiveDesktopAccess(interactiveSessionId, accountSid, allow: true);
+            // Services run in Session 0. Grant the unique logon SID (not the
+            // account SID) access to only this interactive session's WinSta0/Default.
+            SetInteractiveDesktopAccess(interactiveSessionId, logonSid, allow: true);
 
             CloseHandle(logonToken);
             logonToken = IntPtr.Zero;
-            return new CustomerProfile(sessionId, userName, accountSid,
+            return new CustomerProfile(sessionId, userName, accountSid, logonSid,
                 interactiveSessionId, primaryToken, profileHandle, profilePath);
         }
         catch
@@ -708,6 +710,41 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         catch (SystemException)
         {
             return null;
+        }
+    }
+
+    private static string GetLogonSid(IntPtr token)
+    {
+        uint required = 0;
+        GetTokenInformationBuffer(token, TokenGroups, IntPtr.Zero, 0, out required);
+        var sizeError = Marshal.GetLastWin32Error();
+        if (required == 0 && sizeError != 122)
+            throw new Win32Exception(sizeError, "Windows could not size the temporary account token groups.");
+
+        var buffer = Marshal.AllocHGlobal(checked((int)required));
+        try
+        {
+            if (!GetTokenInformationBuffer(token, TokenGroups, buffer, required, out required))
+                throw NativeFailure("Windows could not read the temporary account token groups.");
+
+            var groupCount = unchecked((uint)Marshal.ReadInt32(buffer));
+            var firstGroupOffset = Marshal.OffsetOf<TokenGroupsHeader>(nameof(TokenGroupsHeader.FirstGroup)).ToInt32();
+            var groupSize = Marshal.SizeOf<SidAndAttributes>();
+
+            for (var index = 0; index < groupCount; index++)
+            {
+                var entry = IntPtr.Add(buffer, checked(firstGroupOffset + (int)index * groupSize));
+                var sidPointer = Marshal.ReadIntPtr(entry);
+                var attributes = unchecked((uint)Marshal.ReadInt32(entry, IntPtr.Size));
+                if (sidPointer != IntPtr.Zero && (attributes & SeGroupLogonId) == SeGroupLogonId)
+                    return new System.Security.Principal.SecurityIdentifier(sidPointer).Value;
+            }
+
+            throw new InvalidOperationException("Windows did not include a unique logon SID in the disposable customer token.");
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
         }
     }
 
@@ -1152,6 +1189,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         Guid sessionId,
         string userName,
         string sid,
+        string logonSid,
         uint interactiveSessionId,
         IntPtr token,
         IntPtr profileHandle,
@@ -1160,6 +1198,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         public Guid SessionId { get; } = sessionId;
         public string UserName { get; } = userName;
         public string Sid { get; } = sid;
+        public string LogonSid { get; } = logonSid;
         public uint InteractiveSessionId { get; } = interactiveSessionId;
         public IntPtr Token { get; } = token;
         public IntPtr ProfileHandle { get; set; } = profileHandle;
@@ -1167,6 +1206,20 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     }
 
     private sealed record ActiveGame(Process Process, SafeJobHandle Job);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SidAndAttributes
+    {
+        public IntPtr Sid;
+        public uint Attributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TokenGroupsHeader
+    {
+        public uint GroupCount;
+        public SidAndAttributes FirstGroup;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct UserInfo1
@@ -1299,6 +1352,12 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetTokenInformation(IntPtr token, int tokenInformationClass,
         out uint tokenInformation, uint tokenInformationLength, out uint returnLength);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetTokenInformationBuffer(
+        IntPtr token, int tokenInformationClass, IntPtr tokenInformation,
+        uint tokenInformationLength, out uint returnLength);
 
     [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
