@@ -113,6 +113,14 @@ jobs:
         working-directory: cyber
         run: dotnet test tests/GameDesk.Cyber.Domain.Tests/GameDesk.Cyber.Domain.Tests.csproj --configuration Release
 
+      - name: Restore Launcher process-containment tests
+        working-directory: cyber
+        run: dotnet restore tests/GameDesk.Cyber.Launcher.Tests/GameDesk.Cyber.Launcher.Tests.csproj
+
+      - name: Test Launcher process containment
+        working-directory: cyber
+        run: dotnet test tests/GameDesk.Cyber.Launcher.Tests/GameDesk.Cyber.Launcher.Tests.csproj --configuration Release
+
       - name: Verify migrations, owner login, pairing, and device heartbeat
         working-directory: cyber
         shell: pwsh
