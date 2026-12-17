@@ -20,6 +20,7 @@ builder.Services.AddSingleton<AgentApiClient>(services =>
 builder.Services.AddSingleton<AgentIdentityStore>();
 builder.Services.AddSingleton<LauncherStateStore>();
 builder.Services.AddSingleton<SessionWorkspaceCleaner>();
+builder.Services.AddSingleton<DisposableCustomerSessionRunner>();
 builder.Services.AddSingleton<GameDeploymentInstaller>();
 builder.Services.AddHostedService<AgentWorker>();
 builder.Services.AddHostedService<GameDeploymentWorker>();
