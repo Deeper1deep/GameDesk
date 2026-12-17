@@ -249,6 +249,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         IntPtr logonToken = IntPtr.Zero;
         IntPtr primaryToken = IntPtr.Zero;
         IntPtr profileHandle = IntPtr.Zero;
+        var profileWasLoaded = false;
         string? profilePath = null;
 
         try
@@ -288,6 +289,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 if (!LoadUserProfile(primaryToken, ref profileInfo))
                     throw NativeFailure("Windows could not load the disposable customer profile.");
                 profileHandle = profileInfo.ProfileHandle;
+                profileWasLoaded = profileHandle != IntPtr.Zero;
                 if (profileHandle == IntPtr.Zero)
                     throw new InvalidOperationException("Windows reported success without returning a customer profile handle.");
             }
@@ -326,13 +328,19 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 throw new InvalidOperationException("The partially-created customer profile is still loaded; account deletion was refused.");
             }
 
+            if (profileWasLoaded && string.IsNullOrWhiteSpace(profilePath))
+            {
+                logger.LogError("The disposable profile was unloaded but its exact path could not be resolved; the account was retained to avoid orphaning profile data.");
+                throw new InvalidOperationException("The customer profile path could not be verified; account deletion was refused.");
+            }
+
             if (!string.IsNullOrWhiteSpace(profilePath))
             {
                 var sid = TryGetAccountSidByName(userName);
                 if (!string.IsNullOrWhiteSpace(sid))
                     DeleteProfile(sid, profilePath, null);
             }
-            if (string.IsNullOrWhiteSpace(profilePath) || !Directory.Exists(profilePath))
+            if (!profileWasLoaded || (!string.IsNullOrWhiteSpace(profilePath) && !Directory.Exists(profilePath)))
                 NetUserDel(null, userName);
             throw;
         }
