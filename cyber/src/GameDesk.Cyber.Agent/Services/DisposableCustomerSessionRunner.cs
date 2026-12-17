@@ -800,7 +800,12 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             $sid = '{{logonSid}}'
             $resultPath = '{{safeResultPath}}'
             $allow = {{(allow ? "$true" : "$false")}}
+            $expectedSessionId = {{sessionId}}
             try {
+                $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+                if ($identity.User.Value -ne 'S-1-5-18') { throw 'The desktop ACL helper is not running as LocalSystem.' }
+                $actualSessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
+                if ($actualSessionId -ne $expectedSessionId) { throw "Desktop ACL helper session mismatch: expected $expectedSessionId, got $actualSessionId." }
                 Add-Type -TypeDefinition @'
             using System;
             using System.ComponentModel;
