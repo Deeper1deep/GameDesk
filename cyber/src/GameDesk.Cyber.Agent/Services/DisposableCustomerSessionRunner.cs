@@ -22,8 +22,10 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     private const int Logon32LogonInteractive = 2;
     private const int Logon32ProviderDefault = 0;
     private const uint TokenAllAccess = 0x000F01FF;
+    private const uint TokenQuery = 0x0008;
     private const int SecurityImpersonation = 2;
     private const int TokenPrimary = 1;
+    private const int TokenImpersonation = 2;
     private const int TokenSessionId = 12;
     private const uint CreateSuspended = 0x00000004;
     private const uint CreateUnicodeEnvironment = 0x00000400;
@@ -646,19 +648,37 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         }
     }
 
-    private static bool IsAdministratorToken(IntPtr token)
+    private static bool IsAdministratorToken(IntPtr primaryToken)
     {
-        if (!ConvertStringSidToSid("S-1-5-32-544", out var administratorsSid))
-            throw NativeFailure("Windows could not resolve the local Administrators group SID.");
+        if (!DuplicateTokenEx(
+                primaryToken,
+                TokenQuery,
+                IntPtr.Zero,
+                SecurityImpersonation,
+                TokenImpersonation,
+                out var impersonationToken))
+            throw NativeFailure("Windows could not create an impersonation token to verify customer group membership.");
+
         try
         {
-            if (!CheckTokenMembership(token, administratorsSid, out var isMember))
-                throw NativeFailure("Windows could not verify the disposable account's local group membership.");
-            return isMember;
+            if (!ConvertStringSidToSid("S-1-5-32-544", out var administratorsSid))
+                throw NativeFailure("Windows could not resolve the local Administrators group SID.");
+            try
+            {
+                // CheckTokenMembership requires an impersonation token, not the
+                // primary token that CreateProcessAsUser will later consume.
+                if (!CheckTokenMembership(impersonationToken, administratorsSid, out var isMember))
+                    throw NativeFailure("Windows could not verify the disposable account's local group membership.");
+                return isMember;
+            }
+            finally
+            {
+                LocalFree(administratorsSid);
+            }
         }
         finally
         {
-            LocalFree(administratorsSid);
+            CloseHandle(impersonationToken);
         }
     }
 
