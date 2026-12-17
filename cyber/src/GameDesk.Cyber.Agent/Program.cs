@@ -5,7 +5,7 @@ var builder = Host.CreateApplicationBuilder(args);
 
 builder.Services.AddWindowsService(options =>
 {
-    options.ServiceName = "GameDesk Cyber PC Agent";
+    options.ServiceName = "GameDeskCyberAgent";
 });
 
 builder.Services.Configure<AgentOptions>(
