@@ -656,6 +656,29 @@ jobs:
               throw "The server did not remove the customer label when the real Agent session ended."
             }
 
+            # The next customer must not be admitted while the previous customer's
+            # workspace is still awaiting real Agent cleanup acknowledgement.
+            $prematureStartBody = @{
+              deviceId = $realAgentDevice.id
+              customerName = "CI Must Be Blocked Until Cleanup"
+              plannedDurationMilliseconds = 3600000
+              idempotencyKey = [guid]::NewGuid().ToString()
+            } | ConvertTo-Json -Compress
+            $prematureStartRejected = $false
+            try {
+              Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/start" -Headers $managerHeaders -ContentType "application/json" -Body $prematureStartBody | Out-Null
+            }
+            catch {
+              if ($_.Exception.Response.StatusCode.value__ -eq 409) {
+                $prematureStartRejected = $true
+              } else {
+                throw
+              }
+            }
+            if (-not $prematureStartRejected) {
+              throw "The server admitted a new customer before the previous Agent workspace cleanup was acknowledged."
+            }
+
             $realAgentCleanupCompleted = $false
             for ($attempt = 0; $attempt -lt 45; $attempt++) {
               $currentDevices = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
