@@ -41,6 +41,9 @@ try {
 
     Copy-Item -LiteralPath $installerSource -Destination (Join-Path $packageRoot "Install-Server-Service.ps1")
     Copy-Item -LiteralPath $trustInstallerSource -Destination (Join-Path $packageRoot "Install-Server-Trust.ps1")
+    foreach ($backupScript in @("CyberBackup.Common.ps1", "Backup-Cyber.ps1", "Test-CyberBackup.ps1", "Restore-Cyber.ps1")) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $backupScript) -Destination (Join-Path $packageRoot $backupScript)
+    }
     $serverExe = Join-Path $serverSource "GameDesk.Cyber.Server.exe"
     if (-not (Test-Path $serverExe)) { throw "Self-contained Server executable was not produced." }
 
@@ -96,7 +99,62 @@ try {
         throw "The installer firewall rule is not restricted to the local subnet."
     }
 
-    Write-Host "Windows Server Service integration test passed." -ForegroundColor Green
+    # Exercise a complete service stop/copy/hash/restore/restart cycle using actual SQLite and Game Depot paths.
+    $gameDepotRoot = Join-Path $dataRoot "GameDepot"
+    New-Item -ItemType Directory -Force -Path $gameDepotRoot | Out-Null
+    $sentinelPath = Join-Path $gameDepotRoot "backup-restore-smoke.txt"
+    $extraPath = Join-Path $gameDepotRoot "must-be-removed-by-mirror.txt"
+    $baselineText = "before-backup-" + [Guid]::NewGuid().ToString("N")
+    [System.IO.File]::WriteAllText($sentinelPath, $baselineText, [System.Text.UTF8Encoding]::new($false))
+
+    $backupRoot = Join-Path $root "Backups"
+    $backupScript = Join-Path $packageRoot "Backup-Cyber.ps1"
+    $verifyScript = Join-Path $packageRoot "Test-CyberBackup.ps1"
+    $restoreScript = Join-Path $packageRoot "Restore-Cyber.ps1"
+    $backupOutput = @(& $backupScript -DestinationRoot $backupRoot -ServiceName $serverName)
+    $backupPaths = @($backupOutput | Where-Object { $_ -is [string] -and (Test-Path -LiteralPath $_ -PathType Container) })
+    if ($backupPaths.Count -eq 0) { throw "Backup-Cyber did not return a backup folder path." }
+    $backupPath = [string]$backupPaths[-1]
+
+    & $verifyScript -BackupPath $backupPath | Out-Null
+
+    # Prove that integrity validation rejects a changed backup file before restore.
+    $corruptCopy = Join-Path $root "CorruptBackup"
+    Copy-Item -LiteralPath $backupPath -Destination $corruptCopy -Recurse
+    $corruptSentinel = Join-Path $corruptCopy "GameDepot\backup-restore-smoke.txt"
+    [System.IO.File]::AppendAllText($corruptSentinel, "-tampered")
+    $tamperRejected = $false
+    try {
+        & $verifyScript -BackupPath $corruptCopy | Out-Null
+    }
+    catch {
+        $tamperRejected = $true
+    }
+    if (-not $tamperRejected) { throw "Backup verification accepted a tampered Game Depot file." }
+    Remove-Item -LiteralPath $corruptCopy -Recurse -Force
+
+    # Mutate live data. Restore must reinstate the original and remove files absent from the manifest.
+    [System.IO.File]::WriteAllText($sentinelPath, "after-backup", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($extraPath, "remove-me", [System.Text.UTF8Encoding]::new($false))
+
+    $rollbackRoot = Join-Path $root "RestoreRollback"
+    & $restoreScript -BackupPath $backupPath -ServiceName $serverName -RollbackRoot $rollbackRoot | Out-Null
+    $restoredText = [System.IO.File]::ReadAllText($sentinelPath)
+    if ($restoredText -ne $baselineText) { throw "Restore did not reinstate the pre-backup Game Depot file." }
+    if (Test-Path -LiteralPath $extraPath) { throw "Restore did not remove a file that was absent from the backup." }
+    & $verifyScript -BackupPath $backupPath | Out-Null
+
+    $serviceAfterRestore = Get-Service -Name $serverName -ErrorAction Stop
+    if ($serviceAfterRestore.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Running) {
+        throw "The Server service did not return to its original Running state after backup/restore."
+    }
+    if (-not (Test-CyberServerHealth -ServiceName $serverName -TimeoutSeconds 60)) {
+        throw "The Server service did not pass HTTPS health after backup/restore."
+    }
+    $rollbackBackups = @(Get-ChildItem -LiteralPath $rollbackRoot -Directory -ErrorAction SilentlyContinue)
+    if ($rollbackBackups.Count -eq 0) { throw "Restore did not retain its automatic pre-restore rollback backup." }
+
+    Write-Host "Windows Server Service, HTTPS, backup, integrity, restore, and rollback smoke tests passed." -ForegroundColor Green
 }
 finally {
     if ($serviceCreated -or (Get-Service -Name $serverName -ErrorAction SilentlyContinue)) {
