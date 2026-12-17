@@ -149,6 +149,9 @@ public sealed class CyberSessionService(
             ApplyClockState(session, completedState);
             var finalCharge = CalculateCharge(session, plannedMilliseconds).Minor;
             session.FinalPlayChargeMinor = finalCharge;
+            // Customer-identifying data is intentionally removed at session completion;
+            // billing totals and the immutable session event trail remain available.
+            session.CustomerName = null;
 
             // Preserve Offline and Maintenance if the PC is no longer available.
             if (session.Device.Status == CyberDeviceStatus.Busy)
@@ -206,6 +209,14 @@ public sealed class CyberSessionService(
             throw new SessionServiceException(SessionServiceError.NotFound, "Device was not found.");
         if (device.Status != CyberDeviceStatus.Online)
             throw new SessionServiceException(SessionServiceError.DeviceUnavailable, "Device is not online and available.");
+
+        var deploymentInProgress = await database.GameDeployments.AnyAsync(
+            x => x.DeviceId == deviceId &&
+                 x.Status == CyberGameDeploymentStatus.Downloading &&
+                 x.LeaseExpiresAtUtc != null && x.LeaseExpiresAtUtc > timeProvider.GetUtcNow(),
+            cancellationToken);
+        if (deploymentInProgress)
+            throw new SessionServiceException(SessionServiceError.DeviceUnavailable, "A game update is being installed on this PC.");
 
         var activeExists = await database.Sessions.AnyAsync(
             x => x.DeviceId == deviceId &&
@@ -317,6 +328,8 @@ public sealed class CyberSessionService(
                 chargeMinor = CalculateCharge(session, next.AccumulatedMilliseconds).Minor;
                 session.Status = CyberSessionStatus.Completed;
                 session.FinalPlayChargeMinor = chargeMinor;
+                // Retain accounting history without retaining the customer label after checkout.
+                session.CustomerName = null;
                 if (session.Device.Status != CyberDeviceStatus.Maintenance)
                     session.Device.Status = CyberDeviceStatus.Online;
                 break;

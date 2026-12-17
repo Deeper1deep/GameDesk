@@ -11,6 +11,8 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
     public DbSet<CyberDeviceCommand> DeviceCommands => Set<CyberDeviceCommand>();
     public DbSet<CyberGame> Games => Set<CyberGame>();
     public DbSet<CyberGameInstallation> GameInstallations => Set<CyberGameInstallation>();
+    public DbSet<CyberGameRelease> GameReleases => Set<CyberGameRelease>();
+    public DbSet<CyberGameDeployment> GameDeployments => Set<CyberGameDeployment>();
     public DbSet<CyberUser> Users => Set<CyberUser>();
     public DbSet<CyberManagerToken> ManagerTokens => Set<CyberManagerToken>();
     public DbSet<CyberPairingInvitation> PairingInvitations => Set<CyberPairingInvitation>();
@@ -124,6 +126,43 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
                 .OnDelete(DeleteBehavior.Cascade);
             entity.HasIndex(x => new { x.DeviceId, x.GameId }).IsUnique();
             entity.HasIndex(x => new { x.DeviceId, x.IsEnabled });
+        });
+
+
+        modelBuilder.Entity<CyberGameRelease>(entity =>
+        {
+            entity.ToTable("CyberGameReleases", table =>
+            {
+                table.HasCheckConstraint("CK_CyberGameReleases_PackageSizePositive", "PackageSizeBytes > 0");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Version).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.Channel).HasMaxLength(16).IsRequired();
+            entity.Property(x => x.PackageFileName).HasMaxLength(80).IsRequired();
+            entity.Property(x => x.PackageSha256).HasMaxLength(64).IsRequired();
+            entity.Property(x => x.ManifestJson).IsRequired();
+            entity.HasOne(x => x.Game).WithMany(x => x.Releases)
+                .HasForeignKey(x => x.GameId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasIndex(x => new { x.GameId, x.Version, x.Channel }).IsUnique();
+            entity.HasIndex(x => new { x.GameId, x.CreatedAtUtc });
+        });
+
+        modelBuilder.Entity<CyberGameDeployment>(entity =>
+        {
+            entity.ToTable("CyberGameDeployments", table =>
+            {
+                table.HasCheckConstraint("CK_CyberGameDeployments_AttemptCountNonNegative", "AttemptCount >= 0");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(24).IsRequired();
+            entity.Property(x => x.ResultMessage).HasMaxLength(240);
+            entity.HasOne(x => x.Release).WithMany(x => x.Deployments)
+                .HasForeignKey(x => x.ReleaseId).OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.Device).WithMany().HasForeignKey(x => x.DeviceId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => new { x.ReleaseId, x.DeviceId }).IsUnique();
+            entity.HasIndex(x => new { x.DeviceId, x.Status, x.CreatedAtUtc });
+            entity.HasIndex(x => new { x.Status, x.LeaseExpiresAtUtc });
         });
 
         modelBuilder.Entity<CyberUser>(entity =>

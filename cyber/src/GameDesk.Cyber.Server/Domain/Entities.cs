@@ -3,6 +3,7 @@ namespace GameDesk.Cyber.Server.Domain;
 public enum CyberDeviceStatus { PendingApproval, Online, Offline, Busy, Maintenance }
 public enum CyberSessionStatus { Running, Paused, Completed, Cancelled }
 public enum CyberDeviceCommandStatus { Pending, Leased, Completed, Failed, Expired }
+public enum CyberGameDeploymentStatus { Queued, Downloading, Completed, Failed }
 public enum CyberUserRole { Owner, Manager, Cashier }
 
 public sealed class CyberUser
@@ -158,6 +159,7 @@ public sealed class CyberGame
     public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public ICollection<CyberGameInstallation> Installations { get; } = new List<CyberGameInstallation>();
+    public ICollection<CyberGameRelease> Releases { get; } = new List<CyberGameRelease>();
 }
 
 public sealed class CyberGameInstallation
@@ -172,4 +174,36 @@ public sealed class CyberGameInstallation
     public string Arguments { get; set; } = string.Empty;
     public bool IsEnabled { get; set; } = true;
     public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+}
+
+
+public sealed class CyberGameRelease
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid GameId { get; set; }
+    public CyberGame Game { get; set; } = null!;
+    public string Version { get; set; } = string.Empty;
+    public string Channel { get; set; } = "stable";
+    public string PackageFileName { get; set; } = string.Empty;
+    public string PackageSha256 { get; set; } = string.Empty;
+    public long PackageSizeBytes { get; set; }
+    public string ManifestJson { get; set; } = "[]";
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public ICollection<CyberGameDeployment> Deployments { get; } = new List<CyberGameDeployment>();
+}
+
+public sealed class CyberGameDeployment
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ReleaseId { get; set; }
+    public CyberGameRelease Release { get; set; } = null!;
+    public Guid DeviceId { get; set; }
+    public CyberDevice Device { get; set; } = null!;
+    public CyberGameDeploymentStatus Status { get; set; } = CyberGameDeploymentStatus.Queued;
+    public int AttemptCount { get; set; }
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset? LeaseExpiresAtUtc { get; set; }
+    public DateTimeOffset? CompletedAtUtc { get; set; }
+    public string? ResultMessage { get; set; }
 }

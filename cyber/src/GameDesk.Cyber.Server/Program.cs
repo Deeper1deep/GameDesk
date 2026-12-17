@@ -11,6 +11,7 @@ using GameDesk.Cyber.Server.Security;
 using GameDesk.Cyber.Domain.Sessions;
 using GameDesk.Cyber.Server.Services;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
@@ -33,6 +34,15 @@ var cyberDataDirectory = Path.Combine(dataRoot, "GameDesk", "Cyber");
 Directory.CreateDirectory(cyberDataDirectory);
 
 var defaultDatabasePath = Path.Combine(cyberDataDirectory, "gamedesk-cyber.db");
+var gameDepotDirectory = builder.Configuration["GameDepot:RootPath"];
+if (string.IsNullOrWhiteSpace(gameDepotDirectory))
+    gameDepotDirectory = Path.Combine(cyberDataDirectory, "GameDepot");
+Directory.CreateDirectory(gameDepotDirectory);
+
+const long maximumUploadBytes = 20L * 1024 * 1024 * 1024;
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = maximumUploadBytes);
+builder.Services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = maximumUploadBytes);
+
 var configuredConnectionString = builder.Configuration.GetConnectionString("CyberDatabase");
 var connectionString = !string.IsNullOrWhiteSpace(configuredConnectionString)
     ? configuredConnectionString
@@ -46,6 +56,8 @@ builder.Services.AddScoped<CyberDevicePairingService>();
 builder.Services.AddScoped<CyberSessionService>();
 builder.Services.AddScoped<CyberDeviceCommandService>();
 builder.Services.AddScoped<CyberGameService>();
+builder.Services.AddSingleton(new GameDepotStorage(gameDepotDirectory));
+builder.Services.AddScoped<CyberGameDepotService>();
 builder.Services.AddSingleton<ITimeSource, ServerTimeSource>();
 builder.Services.AddHostedService<CyberDevicePresenceWorker>();
 builder.Services.AddHostedService<CyberSessionExpiryWorker>();
@@ -340,6 +352,72 @@ app.MapPut("/api/v1/devices/{deviceId:guid}/games/{gameId:guid}/installation", a
     }
 }).RequireAuthorization("ShopManagers");
 
+app.MapGet("/api/v1/games/{gameId:guid}/releases", async (
+    Guid gameId,
+    CyberGameDepotService depot,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await depot.GetReleasesAsync(gameId, cancellationToken)))
+    .RequireAuthorization("ShopManagers");
+
+app.MapPost("/api/v1/games/{gameId:guid}/releases", async (
+    Guid gameId,
+    HttpRequest request,
+    CyberGameDepotService depot,
+    CancellationToken cancellationToken) =>
+{
+    if (!request.HasFormContentType)
+        return Results.BadRequest(new { error = "multipart-form-required" });
+
+    try
+    {
+        var form = await request.ReadFormAsync(cancellationToken);
+        var package = form.Files.GetFile("package");
+        if (package is null || package.Length <= 0)
+            return Results.BadRequest(new { error = "game-package-required" });
+
+        await using var stream = package.OpenReadStream();
+        var release = await depot.CreateReleaseAsync(
+            gameId,
+            form["version"].ToString(),
+            string.IsNullOrWhiteSpace(form["channel"].ToString()) ? "stable" : form["channel"].ToString(),
+            stream,
+            package.Length,
+            cancellationToken);
+
+        return release is null ? Results.NotFound() : Results.Created(
+            $"/api/v1/games/{gameId:D}/releases/{release.ReleaseId:D}", release);
+    }
+    catch (Exception exception) when (exception is ArgumentException or InvalidDataException or InvalidOperationException or IOException)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+}).RequireAuthorization("ShopManagers");
+
+app.MapGet("/api/v1/games/{gameId:guid}/deployments", async (
+    Guid gameId,
+    CyberGameDepotService depot,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await depot.GetDeploymentsAsync(gameId, cancellationToken)))
+    .RequireAuthorization("ShopManagers");
+
+app.MapPost("/api/v1/games/{gameId:guid}/releases/{releaseId:guid}/deploy", async (
+    Guid gameId,
+    Guid releaseId,
+    DeployCyberGameReleaseRequest request,
+    CyberGameDepotService depot,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        return Results.Ok(await depot.DeployReleaseAsync(
+            gameId, releaseId, request.DeviceIds, cancellationToken));
+    }
+    catch (InvalidOperationException exception)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+}).RequireAuthorization("ShopManagers");
+
 app.MapPost("/api/v1/devices/pairing-invitations", async (
     ClaimsPrincipal user,
     CyberDevicePairingService pairing,
@@ -399,6 +477,76 @@ app.MapPost("/api/v1/agent/commands/{commandId:guid}/complete", async (
     var accepted = await commands.CompleteAsync(
         ReadBearerCredential(context), commandId, request, cancellationToken);
     return accepted ? Results.NoContent() : Results.Unauthorized();
+}).RequireRateLimiting("AgentMutation");
+
+app.MapGet("/api/v1/agent/deployments/next", async (
+    HttpContext context,
+    CyberDevicePairingService pairing,
+    CyberGameDepotService depot,
+    CancellationToken cancellationToken) =>
+{
+    var deviceId = await pairing.GetAuthenticatedDeviceIdAsync(
+        ReadBearerCredential(context), cancellationToken);
+    if (deviceId is null)
+        return Results.Unauthorized();
+
+    var deployment = await depot.ClaimNextDeploymentAsync(deviceId.Value, cancellationToken);
+    return deployment is null ? Results.NoContent() : Results.Ok(deployment);
+}).RequireRateLimiting("AgentPolling");
+
+app.MapGet("/api/v1/agent/deployments/{deploymentId:guid}/package", async (
+    Guid deploymentId,
+    HttpContext context,
+    CyberDevicePairingService pairing,
+    CyberGameDepotService depot,
+    CancellationToken cancellationToken) =>
+{
+    var deviceId = await pairing.GetAuthenticatedDeviceIdAsync(
+        ReadBearerCredential(context), cancellationToken);
+    if (deviceId is null)
+        return Results.Unauthorized();
+
+    var packagePath = await depot.GetAuthorizedPackagePathAsync(
+        deviceId.Value, deploymentId, cancellationToken);
+    return packagePath is null
+        ? Results.NotFound()
+        : Results.File(packagePath, "application/zip", enableRangeProcessing: true);
+}).RequireRateLimiting("AgentPolling");
+
+app.MapPost("/api/v1/agent/deployments/{deploymentId:guid}/complete", async (
+    Guid deploymentId,
+    CompleteCyberGameDeploymentRequest request,
+    HttpContext context,
+    CyberDevicePairingService pairing,
+    CyberGameDepotService depot,
+    CancellationToken cancellationToken) =>
+{
+    var deviceId = await pairing.GetAuthenticatedDeviceIdAsync(
+        ReadBearerCredential(context), cancellationToken);
+    if (deviceId is null)
+        return Results.Unauthorized();
+
+    var accepted = await depot.CompleteDeploymentAsync(
+        deviceId.Value, deploymentId, request, cancellationToken);
+    return accepted ? Results.NoContent() : Results.NotFound();
+}).RequireRateLimiting("AgentMutation");
+
+app.MapPost("/api/v1/agent/deployments/{deploymentId:guid}/defer", async (
+    Guid deploymentId,
+    CompleteCyberGameDeploymentRequest request,
+    HttpContext context,
+    CyberDevicePairingService pairing,
+    CyberGameDepotService depot,
+    CancellationToken cancellationToken) =>
+{
+    var deviceId = await pairing.GetAuthenticatedDeviceIdAsync(
+        ReadBearerCredential(context), cancellationToken);
+    if (deviceId is null)
+        return Results.Unauthorized();
+
+    var accepted = await depot.DeferDeploymentAsync(
+        deviceId.Value, deploymentId, request.ResultMessage, cancellationToken);
+    return accepted ? Results.NoContent() : Results.NotFound();
 }).RequireRateLimiting("AgentMutation");
 
 app.MapGet("/api/v1/agent/session-state", async (
