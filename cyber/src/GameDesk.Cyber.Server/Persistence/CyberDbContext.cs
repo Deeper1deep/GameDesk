@@ -220,7 +220,6 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             {
                 table.HasCheckConstraint("CK_CyberSessionEvents_AccumulatedNonNegative", "AccumulatedActiveMilliseconds >= 0");
                 table.HasCheckConstraint("CK_CyberSessionEvents_ChargeNonNegative", "ChargeMinor IS NULL OR ChargeMinor >= 0");
-                table.HasCheckConstraint("CK_CyberSessionEvents_AddedDurationPositive", "AddedDurationMilliseconds IS NULL OR AddedDurationMilliseconds > 0");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.EventType).HasMaxLength(24).IsRequired();
