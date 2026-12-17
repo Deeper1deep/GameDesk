@@ -41,7 +41,7 @@ jobs:
         shell: pwsh
         run: ./cyber/package/Test-LanTls.ps1
 
-      - name: Verify restricted LocalService and per-service SID access
+      - name: Verify LocalService credentials, SID ACLs, and LAN HTTPS
         shell: pwsh
         run: ./cyber/package/Test-ServerServiceInstall.ps1
 
