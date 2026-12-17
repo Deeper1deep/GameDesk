@@ -43,7 +43,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     private const int ErrorMoreData = 234;
     private const uint UserFilterNormalAccount = 0x0002;
     private const string DisposableAccountComment = "Temporary GameDesk Cyber customer session account";
-    private const string ProfileListRegistryPath = @"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList";
+    private const string ProfileListRegistryPath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
 
     private readonly SemaphoreSlim gate = new(1, 1);
     private CustomerProfile? customerProfile;
@@ -1263,10 +1263,10 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         {
             var status = NetUserEnum(
                 null,
-                level: 1,
+                1,
                 UserFilterNormalAccount,
                 out var buffer,
-                preferredMaximumLength: uint.MaxValue,
+                uint.MaxValue,
                 out var entriesRead,
                 out _,
                 ref resumeHandle);
@@ -1333,7 +1333,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     private static bool TryGetRegisteredProfilePath(string sid, out string? profilePath)
     {
         using var profileKey = Registry.LocalMachine.OpenSubKey(
-            ProfileListRegistryPath + "\\\\" + sid,
+            ProfileListRegistryPath + "\\" + sid,
             writable: false);
         if (profileKey is null)
         {
