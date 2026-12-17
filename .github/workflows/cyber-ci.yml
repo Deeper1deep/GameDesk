@@ -41,7 +41,7 @@ jobs:
         shell: pwsh
         run: ./cyber/package/Test-LanTls.ps1
 
-      - name: Verify Windows Service SID before virtual account binding
+      - name: Verify virtual account binding without a password value
         shell: pwsh
         run: ./cyber/package/Test-ServerServiceInstall.ps1
 
