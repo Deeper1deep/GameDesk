@@ -121,10 +121,12 @@ public sealed class DisposableCustomerSessionRunnerTests
                         timeout);
                 if (File.Exists(startedPath))
                     throw new InvalidOperationException(
-                        "The disposable customer process started but did not complete its identity and profile probes.",
+                        "The disposable customer process started but did not complete its identity and profile probes. " +
+                        $"Last exit code: {runner.LastGameExitCode?.ToString() ?? "still running"}.",
                         timeout);
                 throw new InvalidOperationException(
-                    "The disposable customer process did not start its PowerShell probe.",
+                    "The disposable customer process did not start its PowerShell probe. " +
+                    $"Last exit code: {runner.LastGameExitCode?.ToString() ?? "still running"}.",
                     timeout);
             }
             await WaitForGameExitAsync(runner, TimeSpan.FromSeconds(15));
