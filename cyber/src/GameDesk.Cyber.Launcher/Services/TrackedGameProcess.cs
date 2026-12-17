@@ -255,8 +255,15 @@ public sealed class TrackedGameProcess : IDisposable
             .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
             .Select(pair =>
             {
-                if (pair.Key.Length == 0 || pair.Key.Contains('\0') || pair.Value!.Contains('\0'))
+                var equalsIndex = pair.Key.IndexOf('=');
+                if (pair.Key.Length == 0 ||
+                    pair.Key.Contains('\0') ||
+                    pair.Value!.Contains('\0') ||
+                    equalsIndex > 0 ||
+                    (equalsIndex == 0 && pair.Key.IndexOf('=', 1) >= 0))
+                {
                     throw new ArgumentException("The game environment contains an invalid variable.");
+                }
 
                 return pair.Key + "=" + pair.Value;
             });
@@ -264,7 +271,7 @@ public sealed class TrackedGameProcess : IDisposable
         // CreateProcess expects a Unicode environment block with a double-null
         // terminator. ProcessStartInfo.Environment already contains inherited
         // variables plus the per-session TEMP/cache overrides.
-        var block = string.Join('\0', entries) + "\0\0";
+        var block = string.Join("\0", entries) + "\0\0";
         return Marshal.StringToHGlobalUni(block);
     }
 
