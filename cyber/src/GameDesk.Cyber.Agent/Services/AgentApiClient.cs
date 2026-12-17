@@ -85,7 +85,7 @@ public sealed class AgentApiClient(HttpClient http)
     {
         using var response = await http.PostAsJsonAsync(
             "api/v1/devices/enroll", request, JsonOptions, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, cancellationToken);
 
         return await response.Content.ReadFromJsonAsync<DeviceEnrollmentResult>(
             JsonOptions, cancellationToken)
@@ -101,7 +101,7 @@ public sealed class AgentApiClient(HttpClient http)
             new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
 
         using var response = await http.SendAsync(message, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<AgentSessionState>(
             JsonOptions, cancellationToken);
     }
@@ -115,7 +115,7 @@ public sealed class AgentApiClient(HttpClient http)
             new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
 
         using var response = await http.SendAsync(message, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<List<AgentGameOption>>(
             JsonOptions, cancellationToken) ?? [];
     }
@@ -131,7 +131,7 @@ public sealed class AgentApiClient(HttpClient http)
             new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
 
         using var response = await http.SendAsync(message, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<AgentGameLaunchGrant>(
             JsonOptions, cancellationToken)
             ?? throw new InvalidOperationException("The server returned an empty game launch grant.");
@@ -149,7 +149,7 @@ public sealed class AgentApiClient(HttpClient http)
         if (response.StatusCode == HttpStatusCode.NoContent)
             return null;
 
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<AgentDeviceCommand>(
             JsonOptions, cancellationToken)
             ?? throw new InvalidOperationException("The server returned an empty command response.");
@@ -170,7 +170,7 @@ public sealed class AgentApiClient(HttpClient http)
             new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
 
         using var response = await http.SendAsync(message, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, cancellationToken);
     }
 
     public async Task SendHeartbeatAsync(
@@ -186,6 +186,47 @@ public sealed class AgentApiClient(HttpClient http)
             new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
 
         using var response = await http.SendAsync(message, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+    private static async Task EnsureSuccessAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode)
+            return;
+
+        string? detail = null;
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!string.IsNullOrWhiteSpace(body))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(body);
+                foreach (var key in new[] { "error", "title", "detail" })
+                {
+                    if (document.RootElement.TryGetProperty(key, out var value) &&
+                        value.ValueKind == JsonValueKind.String)
+                    {
+                        detail = value.GetString();
+                        if (!string.IsNullOrWhiteSpace(detail))
+                            break;
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Do not echo arbitrary HTML or non-JSON response bodies.
+            }
+        }
+
+        var message = $"GameDesk Cyber API returned HTTP {(int)response.StatusCode} ({response.StatusCode}).";
+        if (!string.IsNullOrWhiteSpace(detail))
+            message += " " + (detail.Length > 240 ? detail[..240] : detail);
+
+        var retryAfter = response.Headers.RetryAfter?.ToString();
+        if (!string.IsNullOrWhiteSpace(retryAfter))
+            message += $" Retry after {retryAfter}.";
+
+        throw new HttpRequestException(message, null, response.StatusCode);
     }
 }

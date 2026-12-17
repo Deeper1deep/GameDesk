@@ -43,6 +43,11 @@ jobs:
           $ErrorActionPreference = "Stop"
           $root = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Test"
           New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $scriptPath = "package/Configure-Agent-Demo.ps1"
+          $tokens = $null
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $scriptPath), [ref]$tokens, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count -gt 0) { throw "Configure-Agent-Demo.ps1 has PowerShell syntax errors: $($parseErrors -join '; ')" }
           $projects = @(
             @{ Name = "Server"; Project = "src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj" },
             @{ Name = "Manager"; Project = "src/GameDesk.Cyber.Manager/GameDesk.Cyber.Manager.csproj" },
@@ -57,6 +62,7 @@ jobs:
             if (-not (Test-Path $exe)) { throw "Expected executable missing for $($item.Name): $exe" }
           }
           Copy-Item "package/Start-Demo.ps1" $root
+          Copy-Item "package/Configure-Agent-Demo.ps1" $root
           Copy-Item "package/README-TESTING.md" $root
           $sha = $env:GITHUB_SHA
           Set-Content -Path (Join-Path $root "BUILD.txt") -Value ("GameDesk Cyber test build" + [Environment]::NewLine + "Commit: " + $sha + [Environment]::NewLine + "Runtime: self-contained win-x64")
