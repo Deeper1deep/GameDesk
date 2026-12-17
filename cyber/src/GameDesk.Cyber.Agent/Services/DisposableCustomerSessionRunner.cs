@@ -795,7 +795,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             Path.GetTempPath(),
             "GameDesk-DesktopAcl-" + Guid.NewGuid().ToString("N") + ".log");
         var safeResultPath = resultPath.Replace("'", "''", StringComparison.Ordinal);
-        var script = $"""
+        var script = $$"""
             $ErrorActionPreference = 'Stop'
             $sid = '{{accountSid}}'
             $resultPath = '{{safeResultPath}}'
