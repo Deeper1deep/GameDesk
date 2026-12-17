@@ -65,12 +65,14 @@ builder.Services.AddRateLimiter(options =>
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     options.OnRejected = async (context, cancellationToken) =>
     {
+        // Fixed-window leases do not always expose RetryAfter metadata. The policies
+        // in this server all use a one-minute window, so fall back to 60 seconds.
+        var retrySeconds = 60;
         if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
-        {
-            var retrySeconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
-            context.HttpContext.Response.Headers["Retry-After"] =
-                retrySeconds.ToString(CultureInfo.InvariantCulture);
-        }
+            retrySeconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
+
+        context.HttpContext.Response.Headers["Retry-After"] =
+            retrySeconds.ToString(CultureInfo.InvariantCulture);
 
         await context.HttpContext.Response.WriteAsJsonAsync(
             new { error = "rate-limit-exceeded" }, cancellationToken);
