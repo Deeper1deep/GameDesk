@@ -231,15 +231,31 @@ public sealed class AgentWorker(
             catch (Exception exception)
             {
                 logger.LogWarning(exception, "Could not refresh the local GameDesk Launcher session state.");
-                // Fail closed during a server outage: do not leave a customer game
-                // running after the Agent can no longer validate the paid session.
+                // Fail closed during a server outage: stop the process tree and
+                // remove customer-local data rather than retaining a profile whose
+                // paid-session status can no longer be validated. If the server
+                // later confirms the session is still active, a fresh profile can
+                // be created for the next launch.
                 try
                 {
-                    await customerSessionRunner.StopGameAsync(CancellationToken.None);
+                    await customerSessionRunner.EndCurrentSessionAsync(CancellationToken.None);
                 }
-                catch (Exception stopException)
+                catch (Exception cleanupException)
                 {
-                    logger.LogError(stopException, "The customer game could not be stopped after session-state validation failed.");
+                    logger.LogError(
+                        cleanupException,
+                        "The disposable customer process/profile could not be fully cleaned after session-state validation failed.");
+                }
+
+                try
+                {
+                    await sessionWorkspaceCleaner.ClearAsync(identity.DeviceId, CancellationToken.None);
+                }
+                catch (Exception workspaceException)
+                {
+                    logger.LogError(
+                        workspaceException,
+                        "The customer session workspace could not be cleared after session-state validation failed.");
                 }
             }
 
