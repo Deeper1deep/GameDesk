@@ -72,9 +72,15 @@ function Restore-CyberBackupContent {
     }
 
     if (Test-Path -LiteralPath $TargetDatabase -PathType Leaf) {
-        # The staging file lives beside the live database, so File.Replace performs an
-        # atomic same-volume replacement instead of Move-Item's create-over-existing path.
-        [System.IO.File]::Replace($temporaryDatabase, $TargetDatabase, $null)
+        # The staging and backup files live beside the database, so File.Replace
+        # performs an atomic same-volume replacement and keeps a short-lived previous copy.
+        $replaceBackup = "$TargetDatabase.replace-backup-$([Guid]::NewGuid().ToString('N')).tmp"
+        try {
+            [System.IO.File]::Replace($temporaryDatabase, $TargetDatabase, $replaceBackup)
+        }
+        finally {
+            Remove-Item -LiteralPath $replaceBackup -Force -ErrorAction SilentlyContinue
+        }
     }
     else {
         [System.IO.File]::Move($temporaryDatabase, $TargetDatabase)
