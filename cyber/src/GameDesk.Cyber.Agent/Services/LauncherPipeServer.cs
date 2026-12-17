@@ -1,4 +1,5 @@
-using System.IO.Pipes;\nusing System.Runtime.InteropServices;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -7,12 +8,14 @@ using System.Text.Json;
 namespace GameDesk.Cyber.Agent.Services;
 
 public sealed record LauncherPipeRequest(string Type, Guid? GameId = null);
-public sealed record LauncherPipeError(string ErrorCode, string Message);\npublic sealed record LauncherPipeOperationResult(bool Succeeded, string Message);
+public sealed record LauncherPipeError(string ErrorCode, string Message);
+public sealed record LauncherPipeOperationResult(bool Succeeded, string Message);
 
 public sealed class LauncherPipeServer(
     LauncherStateStore stateStore,
     AgentApiClient api,
     AgentIdentityStore identityStore,
+    DisposableCustomerSessionRunner customerSessionRunner,
     ILogger<LauncherPipeServer> logger) : BackgroundService
 {
     private const string PipeName = "GameDeskCyberLauncher";
