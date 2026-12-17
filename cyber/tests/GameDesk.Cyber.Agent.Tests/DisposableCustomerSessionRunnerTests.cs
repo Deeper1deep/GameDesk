@@ -183,7 +183,7 @@ public sealed class DisposableCustomerSessionRunnerTests
     }
 
     [Fact]
-    public async Task RecoveryDeletesOnlyMarkedOrphanedGameDeskAccounts()
+    public async Task RecoveryDeletesOnlyMarkedOrphanedGameDeskProfilesAndAccounts()
     {
         Assert.True(OperatingSystem.IsWindows(), "This recovery test requires Windows.");
         using var currentIdentity = WindowsIdentity.GetCurrent();
@@ -197,28 +197,48 @@ public sealed class DisposableCustomerSessionRunnerTests
         var unrelatedAccount = CreateLocalTestUser("Not a GameDesk account");
         var runner = new DisposableCustomerSessionRunner(
             NullLogger<DisposableCustomerSessionRunner>.Instance);
+        string? abandonedProfilePath = null;
+        string? markedAccountSid = null;
 
         try
         {
+            abandonedProfilePath = LoadAndUnloadTestProfile(markedAccount);
+            markedAccountSid = GetAccountSidForTest(markedAccount.Name);
+            using (var registration = Registry.LocalMachine.OpenSubKey(
+                       @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\\" + markedAccountSid))
+                Assert.NotNull(registration);
+
             var recovered = await runner.RecoverAbandonedCustomerProfilesAsync();
 
             Assert.Equal(1, recovered);
-            Assert.False(AccountExists(markedAccount),
-                "A marked orphaned GameDesk account without a profile must be removed.");
-            Assert.True(AccountExists(unrelatedAccount),
+            Assert.False(Directory.Exists(abandonedProfilePath),
+                "Recovery must remove the exact unloaded GameDesk customer profile.");
+            using (var registration = Registry.LocalMachine.OpenSubKey(
+                       @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\\" + markedAccountSid))
+                Assert.Null(registration);
+            Assert.False(AccountExists(markedAccount.Name),
+                "The marked orphaned GameDesk account must be removed.");
+            Assert.True(AccountExists(unrelatedAccount.Name),
                 "Recovery must not remove an unrelated local Windows account.");
         }
         finally
         {
             await runner.DisposeAsync();
-            if (AccountExists(markedAccount))
-                NetUserDel(null, markedAccount);
-            if (AccountExists(unrelatedAccount))
-                NetUserDel(null, unrelatedAccount);
+            Array.Clear(markedAccount.Password);
+            Array.Clear(unrelatedAccount.Password);
+
+            if (AccountExists(unrelatedAccount.Name))
+                NetUserDel(null, unrelatedAccount.Name);
+
+            if (AccountExists(markedAccount.Name) &&
+                (abandonedProfilePath is null || !Directory.Exists(abandonedProfilePath)) &&
+                (markedAccountSid is null || Registry.LocalMachine.OpenSubKey(
+                    @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\\" + markedAccountSid) is null))
+                NetUserDel(null, markedAccount.Name);
         }
     }
 
-    private static string CreateLocalTestUser(string comment)
+    private static TestLocalUser CreateLocalTestUser(string comment)
     {
         var userName = "GDC_" + Guid.NewGuid().ToString("N")[..12];
         var password = ("Aa1!" + Guid.NewGuid().ToString("N") + "Z").ToCharArray();
@@ -226,6 +246,7 @@ public sealed class DisposableCustomerSessionRunnerTests
         var commentPointer = Marshal.StringToHGlobalUni(comment);
         var passwordPointer = Marshal.AllocHGlobal(checked((password.Length + 1) * sizeof(char)));
         var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<TestUserInfo1>());
+        var created = false;
 
         try
         {
@@ -242,8 +263,11 @@ public sealed class DisposableCustomerSessionRunnerTests
             };
             Marshal.StructureToPtr(info, buffer, false);
             var result = NetUserAdd(null, 1, buffer, out _);
-            Assert.Equal(0, result);
-            return userName;
+            if (result != 0)
+                throw new InvalidOperationException($"Could not create the isolated recovery-test account (NetUserAdd {result}).");
+
+            created = true;
+            return new TestLocalUser(userName, password);
         }
         finally
         {
@@ -252,8 +276,77 @@ public sealed class DisposableCustomerSessionRunnerTests
             Marshal.FreeHGlobal(namePointer);
             Marshal.FreeHGlobal(commentPointer);
             Marshal.FreeHGlobal(buffer);
+            if (!created && AccountExists(userName))
+                NetUserDel(null, userName);
         }
     }
+
+    private static string LoadAndUnloadTestProfile(TestLocalUser account)
+    {
+        IntPtr token = IntPtr.Zero;
+        IntPtr profileHandle = IntPtr.Zero;
+        IntPtr userNamePointer = IntPtr.Zero;
+        var passwordPointer = Marshal.AllocHGlobal(checked((account.Password.Length + 1) * sizeof(char)));
+
+        try
+        {
+            Marshal.Copy(account.Password, 0, passwordPointer, account.Password.Length);
+            Marshal.WriteInt16(passwordPointer, account.Password.Length * sizeof(char), 0);
+
+            if (!LogonUser(account.Name, Environment.MachineName, passwordPointer, 2, 0, out token))
+                throw new System.ComponentModel.Win32Exception(
+                    Marshal.GetLastWin32Error(), "Could not create the isolated test user's logon token.");
+
+            userNamePointer = Marshal.StringToHGlobalUni(account.Name);
+            var profileInfo = new TestProfileInfo
+            {
+                Size = (uint)Marshal.SizeOf<TestProfileInfo>(),
+                Flags = 1,
+                UserName = userNamePointer
+            };
+            if (!LoadUserProfile(token, ref profileInfo))
+                throw new System.ComponentModel.Win32Exception(
+                    Marshal.GetLastWin32Error(), "Could not load the isolated test user's Windows profile.");
+            profileHandle = profileInfo.ProfileHandle;
+            if (profileHandle == IntPtr.Zero)
+                throw new InvalidOperationException("Windows did not return the isolated test profile handle.");
+
+            uint required = 0;
+            GetUserProfileDirectory(token, null, ref required);
+            if (required == 0)
+                throw new System.ComponentModel.Win32Exception(
+                    Marshal.GetLastWin32Error(), "Windows did not return the isolated test profile directory.");
+            var profileDirectory = new System.Text.StringBuilder(checked((int)required));
+            if (!GetUserProfileDirectory(token, profileDirectory, ref required))
+                throw new System.ComponentModel.Win32Exception(
+                    Marshal.GetLastWin32Error(), "Could not read the isolated test profile directory.");
+
+            var result = Path.GetFullPath(profileDirectory.ToString());
+            if (!UnloadUserProfile(token, profileHandle))
+                throw new System.ComponentModel.Win32Exception(
+                    Marshal.GetLastWin32Error(), "Could not unload the isolated test profile.");
+            profileHandle = IntPtr.Zero;
+            return result;
+        }
+        finally
+        {
+            Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer);
+            if (profileHandle != IntPtr.Zero && token != IntPtr.Zero)
+                UnloadUserProfile(token, profileHandle);
+            if (userNamePointer != IntPtr.Zero)
+                Marshal.FreeHGlobal(userNamePointer);
+            if (token != IntPtr.Zero)
+                CloseHandle(token);
+        }
+    }
+
+    private static string GetAccountSidForTest(string accountName)
+    {
+        var account = new NTAccount(Environment.MachineName, accountName);
+        return ((SecurityIdentifier)account.Translate(typeof(SecurityIdentifier))).Value;
+    }
+
+    private sealed record TestLocalUser(string Name, char[] Password);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct TestUserInfo1
@@ -268,12 +361,47 @@ public sealed class DisposableCustomerSessionRunnerTests
         public IntPtr ScriptPath;
     }
 
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct TestProfileInfo
+    {
+        public uint Size;
+        public uint Flags;
+        public IntPtr UserName;
+        public IntPtr ProfilePath;
+        public IntPtr DefaultPath;
+        public IntPtr ServerName;
+        public IntPtr PolicyPath;
+        public IntPtr ProfileHandle;
+    }
+
     [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
     private static extern int NetUserAdd(
         string? serverName, uint level, IntPtr buffer, out uint parameterError);
 
     [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
     private static extern int NetUserDel(string? serverName, string userName);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LogonUser(
+        string userName, string domain, IntPtr password, int logonType, int logonProvider, out IntPtr token);
+
+    [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LoadUserProfile(IntPtr token, ref TestProfileInfo profileInfo);
+
+    [DllImport("userenv.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnloadUserProfile(IntPtr token, IntPtr profileHandle);
+
+    [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetUserProfileDirectory(
+        IntPtr token, System.Text.StringBuilder? profileDirectory, ref uint size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr handle);
 
     private static async Task WaitForFileAsync(string path, TimeSpan timeout)
     {
