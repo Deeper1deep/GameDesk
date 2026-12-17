@@ -212,6 +212,32 @@ function Read-CyberBackupManifest {
                 throw "A backup file failed its SHA-256 check: $relative"
             }
         }
+
+        # The manifest must account for every backup file (except manifest.json itself).
+        # This prevents an unlisted Game Depot file from being silently restored by Robocopy /MIR.
+        $actualPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $actualItems = Get-ChildItem -LiteralPath $backupFull -Recurse -Force
+        foreach ($actualItem in $actualItems) {
+            if (($actualItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "The backup contains a reparse point: $($actualItem.FullName)"
+            }
+
+            if (-not $actualItem.PSIsContainer) {
+                $actualRelative = [System.IO.Path]::GetRelativePath($backupFull, $actualItem.FullName).Replace("\", "/")
+                if ($actualRelative -ne "manifest.json") {
+                    [void]$actualPaths.Add($actualRelative)
+                }
+            }
+        }
+
+        if ($actualPaths.Count -ne $entries.Count) {
+            throw "The backup contains missing or unlisted files compared with manifest.json."
+        }
+        foreach ($entry in $entries) {
+            if (-not $actualPaths.Contains([string]$entry.path)) {
+                throw "The backup contains an unlisted file or a missing manifest entry: $($entry.path)"
+            }
+        }
     }
 
     return $manifest
