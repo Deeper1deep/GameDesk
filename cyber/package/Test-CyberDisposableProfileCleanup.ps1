@@ -12,12 +12,11 @@ if (-not $IsWindows) {
 
 Import-Module Microsoft.PowerShell.LocalAccounts -ErrorAction Stop
 
-$nativeTypeName = "GameDeskProfileCleanupNative_" + [guid]::NewGuid().ToString("N")
 $nativeSource = @"
 using System;
 using System.Runtime.InteropServices;
 
-public static class $nativeTypeName
+public static class GameDeskProfileCleanupNative
 {
     [DllImport("userenv.dll", EntryPoint = "DeleteProfileW", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -27,7 +26,9 @@ public static class $nativeTypeName
         [MarshalAs(UnmanagedType.LPWStr)] string computerName);
 }
 "@
-Add-Type -TypeDefinition $nativeSource
+if (-not ("GameDeskProfileCleanupNative" -as [type])) {
+    Add-Type -TypeDefinition $nativeSource
+}
 
 $testId = [guid]::NewGuid().ToString("N")
 $userName = "GDCIT" + $testId.Substring(0, 10)
@@ -143,7 +144,7 @@ New-ItemProperty -Path "HKCU:\Software\GameDeskPrivacyProbe" -Name "CustomerMark
         throw "The temporary user profile registry hive was not created."
     }
 
-    $deleteSucceeded = [$nativeTypeName]::DeleteProfile($profileSid, $null, $null)
+    $deleteSucceeded = [GameDeskProfileCleanupNative]::DeleteProfile($profileSid, $null, $null)
     if (-not $deleteSucceeded) {
         $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
         throw [ComponentModel.Win32Exception]::new($errorCode, "DeleteProfileW failed for the exact temporary test SID.")
@@ -177,7 +178,7 @@ finally {
         try {
             $leftoverProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$profileSid'" -ErrorAction SilentlyContinue
             if ($null -ne $leftoverProfile -and -not $leftoverProfile.Loaded) {
-                $cleanupSucceeded = [$nativeTypeName]::DeleteProfile($profileSid, $null, $null)
+                $cleanupSucceeded = [GameDeskProfileCleanupNative]::DeleteProfile($profileSid, $null, $null)
                 if (-not $cleanupSucceeded -and -not $profileDeleted) {
                     $cleanupError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
                     Write-Warning "Test cleanup could not delete profile SID $profileSid (Win32 $cleanupError)."
