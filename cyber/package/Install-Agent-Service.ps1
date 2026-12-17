@@ -12,7 +12,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$serviceName = "GameDesk Cyber PC Agent"
+$serviceName = "GameDeskCyberAgent"
 $sourceAgent = Join-Path $PSScriptRoot "Agent"
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -60,21 +60,21 @@ if ($LASTEXITCODE -ne 0) { throw "Could not restrict Agent configuration permiss
 $agentExe = Join-Path $agentDirectory "GameDesk.Cyber.Agent.exe"
 $existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 if ($null -eq $existing) {
-    & sc.exe create ('"' + $serviceName + '"') 'binPath=' ('"' + $agentExe + '"') 'start=' 'delayed-auto' 'obj=' 'LocalSystem'
+    & sc.exe create $serviceName 'binPath=' ('"' + $agentExe + '"') 'DisplayName=' '"GameDesk Cyber PC Agent"' 'start=' 'delayed-auto' 'obj=' 'LocalSystem'
     if ($LASTEXITCODE -ne 0) { throw "Could not create the Agent Windows Service." }
 }
 else {
     Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
     $existing.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(30))
-    & sc.exe config ('"' + $serviceName + '"') 'binPath=' ('"' + $agentExe + '"') 'start=' 'delayed-auto' 'obj=' 'LocalSystem'
+    & sc.exe config $serviceName 'binPath=' ('"' + $agentExe + '"') 'DisplayName=' '"GameDesk Cyber PC Agent"' 'start=' 'delayed-auto' 'obj=' 'LocalSystem'
     if ($LASTEXITCODE -ne 0) { throw "Could not update the Agent Windows Service." }
 }
 
-& sc.exe description ('"' + $serviceName + '"') "GameDesk Cyber PC background Agent."
+& sc.exe description $serviceName "GameDesk Cyber PC background Agent."
 if ($LASTEXITCODE -ne 0) { throw "Could not set the Agent service description." }
-& sc.exe failure ('"' + $serviceName + '"') 'reset=' '86400' 'actions=' 'restart/5000/restart/30000/restart/60000'
+& sc.exe failure $serviceName 'reset=' '86400' 'actions=' 'restart/5000/restart/30000/restart/60000'
 if ($LASTEXITCODE -ne 0) { throw "Could not configure Agent service recovery actions." }
-& sc.exe failureflag ('"' + $serviceName + '"') 1
+& sc.exe failureflag $serviceName 1
 if ($LASTEXITCODE -ne 0) { throw "Could not enable Agent service failure actions." }
 
 Start-Service -Name $serviceName
