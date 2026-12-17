@@ -492,7 +492,11 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 DestroyEnvironmentBlock(baseEnvironment);
             }
 
-            desktop = Marshal.StringToHGlobalUni(@"winsta0\default");
+            // Session 0 integration tests are intentionally headless. In production,
+            // the Agent retargets the account token to the Launcher's interactive
+            // session and explicitly uses that session's default desktop.
+            if (GetTokenSessionId(profile.Token) != 0)
+                desktop = Marshal.StringToHGlobalUni(@"winsta0\default");
             var startupInfo = new StartupInfo
             {
                 Size = Marshal.SizeOf<StartupInfo>(),
