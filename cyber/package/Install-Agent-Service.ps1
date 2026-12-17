@@ -60,13 +60,13 @@ if ($LASTEXITCODE -ne 0) { throw "Could not restrict Agent configuration permiss
 $agentExe = Join-Path $agentDirectory "GameDesk.Cyber.Agent.exe"
 $existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 if ($null -eq $existing) {
-    & sc.exe create $serviceName 'binPath=' ('"' + $agentExe + '"') 'DisplayName=' '"GameDesk Cyber PC Agent"' 'start=' 'delayed-auto' 'obj=' 'LocalSystem'
+    & sc.exe create $serviceName 'binPath=' $agentExe 'DisplayName=' 'GameDesk Cyber PC Agent' 'start=' 'delayed-auto' 'obj=' 'LocalSystem'
     if ($LASTEXITCODE -ne 0) { throw "Could not create the Agent Windows Service." }
 }
 else {
     Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
     $existing.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(30))
-    & sc.exe config $serviceName 'binPath=' ('"' + $agentExe + '"') 'DisplayName=' '"GameDesk Cyber PC Agent"' 'start=' 'delayed-auto' 'obj=' 'LocalSystem'
+    & sc.exe config $serviceName 'binPath=' $agentExe 'DisplayName=' 'GameDesk Cyber PC Agent' 'start=' 'delayed-auto' 'obj=' 'LocalSystem'
     if ($LASTEXITCODE -ne 0) { throw "Could not update the Agent Windows Service." }
 }
 
