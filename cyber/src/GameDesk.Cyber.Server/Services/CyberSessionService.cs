@@ -152,6 +152,7 @@ public sealed class CyberSessionService(
             // Customer-identifying data is intentionally removed at session completion;
             // billing totals and the immutable session event trail remain available.
             session.CustomerName = null;
+            session.Device.SessionCleanupPending = true;
 
             // Preserve Offline and Maintenance if the PC is no longer available.
             if (session.Device.Status == CyberDeviceStatus.Busy)
@@ -203,12 +204,18 @@ public sealed class CyberSessionService(
             return ToView(replay);
         }
 
+        var pricing = await database.PricingSettings.SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
+        if (pricing is null || pricing.HourlyRateMinor <= 0)
+            throw new SessionServiceException(SessionServiceError.PricingNotConfigured, "Configure an hourly rate before starting sessions.");
+
         var device = await database.Devices.SingleOrDefaultAsync(
             x => x.Id == deviceId && x.IsEnabled, cancellationToken);
         if (device is null)
             throw new SessionServiceException(SessionServiceError.NotFound, "Device was not found.");
         if (device.Status != CyberDeviceStatus.Online)
             throw new SessionServiceException(SessionServiceError.DeviceUnavailable, "Device is not online and available.");
+        if (device.SessionCleanupPending)
+            throw new SessionServiceException(SessionServiceError.DeviceUnavailable, "This PC is waiting for customer session data cleanup.");
 
         var deploymentInProgress = await database.GameDeployments.AnyAsync(
             x => x.DeviceId == deviceId &&
@@ -224,10 +231,6 @@ public sealed class CyberSessionService(
             cancellationToken);
         if (activeExists)
             throw new SessionServiceException(SessionServiceError.AlreadyActive, "This device already has an active session.");
-
-        var pricing = await database.PricingSettings.SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
-        if (pricing is null || pricing.HourlyRateMinor <= 0)
-            throw new SessionServiceException(SessionServiceError.PricingNotConfigured, "Configure an hourly rate before starting sessions.");
 
         if (!Enum.TryParse<BucketMode>(pricing.RoundingMode, true, out var bucketMode))
             throw new InvalidOperationException("Stored pricing rounding mode is invalid.");
@@ -330,6 +333,7 @@ public sealed class CyberSessionService(
                 session.FinalPlayChargeMinor = chargeMinor;
                 // Retain accounting history without retaining the customer label after checkout.
                 session.CustomerName = null;
+                session.Device.SessionCleanupPending = true;
                 if (session.Device.Status != CyberDeviceStatus.Maintenance)
                     session.Device.Status = CyberDeviceStatus.Online;
                 break;

@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Globalization;
+using Microsoft.Win32;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Threading;
@@ -13,6 +15,8 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<DeviceRow> _devices = [];
     private readonly ObservableCollection<SessionRow> _sessions = [];
     private readonly ObservableCollection<GameRow> _games = [];
+    private readonly ObservableCollection<CyberGameReleaseView> _gameReleases = [];
+    private readonly ObservableCollection<CyberGameDeploymentView> _gameDeployments = [];
     private CyberApiClient? _api;
     private PersistedManagerSession? _session;
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(5) };
@@ -25,6 +29,8 @@ public partial class MainWindow : Window
         SessionsGrid.ItemsSource = _sessions;
         GameCatalogGrid.ItemsSource = _games;
         GameTargetDeviceBox.ItemsSource = _devices;
+        GameReleasesListBox.ItemsSource = _gameReleases;
+        GameDeploymentsListBox.ItemsSource = _gameDeployments;
         _refreshTimer.Tick += RefreshTimer_Tick;
         Closed += (_, _) => _refreshTimer.Stop();
         Loaded += MainWindow_Loaded;
@@ -201,6 +207,7 @@ public partial class MainWindow : Window
         await RefreshSessionsAsync();
         await RefreshPricingAsync();
         await RefreshGamesAsync();
+        await RefreshGameDepotAsync();
     }
 
     private async Task RefreshDevicesAsync()
@@ -220,7 +227,7 @@ public partial class MainWindow : Window
             GameTargetDeviceBox.SelectedIndex = 0;
 
         TotalDevicesText.Text = devices.Count.ToString(CultureInfo.CurrentCulture);
-        OnlineDevicesText.Text = devices.Count(x => x.Status == "Online").ToString(CultureInfo.CurrentCulture);
+        OnlineDevicesText.Text = devices.Count(x => x.Status == "Online" && !x.SessionCleanupPending).ToString(CultureInfo.CurrentCulture);
         BusyDevicesText.Text = devices.Count(x => x.Status == "Busy").ToString(CultureInfo.CurrentCulture);
         OfflineDevicesText.Text = devices.Count(x => x.Status == "Offline").ToString(CultureInfo.CurrentCulture);
     }
@@ -266,6 +273,7 @@ public partial class MainWindow : Window
         GameEnabledCheckBox.IsChecked = game.IsEnabled;
         SaveGameButton.Content = "Save changes";
         await LoadSelectedGameInstallationAsync();
+        await RefreshGameDepotAsync();
     }
 
     private async void GameTargetDeviceBox_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
@@ -340,6 +348,129 @@ public partial class MainWindow : Window
         catch (Exception exception)
         {
             GameEditorMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async Task RefreshGameDepotAsync()
+    {
+        if (_api is null || GameCatalogGrid.SelectedItem is not GameRow game)
+        {
+            _gameReleases.Clear();
+            _gameDeployments.Clear();
+            GameDepotStatusText.Text = "Select a game to manage releases.";
+            return;
+        }
+
+        try
+        {
+            var releases = await _api.GetGameReleasesAsync(game.GameId);
+            var deployments = await _api.GetGameDeploymentsAsync(game.GameId);
+            _gameReleases.Clear();
+            foreach (var release in releases.OrderByDescending(x => x.CreatedAtUtc))
+                _gameReleases.Add(release);
+
+            _gameDeployments.Clear();
+            foreach (var deployment in deployments.OrderByDescending(x => x.UpdatedAtUtc).Take(50))
+                _gameDeployments.Add(deployment);
+
+            GameDepotStatusText.Text = _gameReleases.Count == 0
+                ? "No published releases yet. Upload a ZIP package once, then distribute it to all configured PCs."
+                : $"{_gameReleases.Count} published release(s) • {_gameDeployments.Count(x => x.Status == "Completed")} completed deployment(s) • {_gameDeployments.Count(x => x.Status is "Queued" or "Downloading")} pending.";
+        }
+        catch (Exception exception)
+        {
+            GameDepotStatusText.Text = SafeMessage(exception);
+        }
+    }
+
+    private void BrowseGamePackageButton_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFileDialog
+        {
+            Title = "Select game update package",
+            Filter = "ZIP game packages (*.zip)|*.zip",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+
+        if (dialog.ShowDialog(this) == true)
+            GameReleasePackagePathBox.Text = dialog.FileName;
+    }
+
+    private async void UploadGameReleaseButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null)
+            return;
+
+        if (GameCatalogGrid.SelectedItem is not GameRow game)
+        {
+            GameDepotStatusText.Text = "Select a game before uploading a release.";
+            return;
+        }
+
+        var version = GameReleaseVersionBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(version))
+        {
+            GameDepotStatusText.Text = "Enter a version such as 1.2.0.";
+            return;
+        }
+
+        var packagePath = GameReleasePackagePathBox.Text.Trim();
+        if (!File.Exists(packagePath))
+        {
+            GameDepotStatusText.Text = "Choose an existing ZIP package.";
+            return;
+        }
+
+        var channel = (GameReleaseChannelBox.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content?.ToString()
+            ?? "stable";
+
+        SetBusy(true);
+        GameDepotStatusText.Text = "Uploading the release to the central server...";
+        try
+        {
+            var release = await _api.UploadGameReleaseAsync(game.GameId, version, channel, packagePath);
+            GameDepotStatusText.Text = $"Version {release.Version} uploaded and verified. Queueing all configured PCs...";
+            var deployments = await _api.DeployGameReleaseAsync(game.GameId, release.ReleaseId);
+            await RefreshGameDepotAsync();
+            GameDepotStatusText.Text = $"Version {release.Version} published. Distribution queued for {deployments.Count} PC(s). The Agent installs it when each PC is idle.";
+        }
+        catch (Exception exception)
+        {
+            GameDepotStatusText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async void DeploySelectedGameReleaseButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null)
+            return;
+
+        if (GameCatalogGrid.SelectedItem is not GameRow game ||
+            GameReleasesListBox.SelectedItem is not CyberGameReleaseView release)
+        {
+            GameDepotStatusText.Text = "Select a game and one of its published releases.";
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            var deployments = await _api.DeployGameReleaseAsync(game.GameId, release.ReleaseId);
+            await RefreshGameDepotAsync();
+            GameDepotStatusText.Text = $"Version {release.Version} queued for {deployments.Count} configured PC(s).";
+        }
+        catch (Exception exception)
+        {
+            GameDepotStatusText.Text = SafeMessage(exception);
         }
         finally
         {
@@ -746,7 +877,7 @@ public sealed class DeviceRow
     {
         Id = device.Id;
         DisplayName = device.DisplayName;
-        Status = device.Status;
+        Status = device.SessionCleanupPending ? "Cleaning data" : device.Status;
         MachineName = device.MachineName;
         AgentVersion = device.AgentVersion;
         CpuText = device.CpuUsagePercent is { } cpu ? $"{cpu:0}%" : "—";

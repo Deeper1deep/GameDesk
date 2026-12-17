@@ -7,7 +7,8 @@ public sealed record PairingInvitationResponse(string Code, DateTimeOffset Expir
 public sealed record DeviceSummaryResponse(
     Guid Id, string DeviceCode, string DisplayName, string MachineName, string OperatingSystem,
     string AgentVersion, string LauncherVersion, string Status, DateTimeOffset? LastSeenAtUtc,
-    double? CpuUsagePercent, long? MemoryUsedBytes, long? MemoryTotalBytes, long? FreeDiskBytes);
+    double? CpuUsagePercent, long? MemoryUsedBytes, long? MemoryTotalBytes, long? FreeDiskBytes,
+    bool SessionCleanupPending);
 
 public sealed record UpdateCyberPricingRequest(
     long HourlyRateMinor, long MinimumChargeMinor, long RoundingBucketMilliseconds, string RoundingMode);

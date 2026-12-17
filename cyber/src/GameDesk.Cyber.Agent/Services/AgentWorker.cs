@@ -10,7 +10,8 @@ public sealed class AgentWorker(
     IOptionsMonitor<AgentOptions> options,
     AgentApiClient api,
     AgentIdentityStore identityStore,
-    LauncherStateStore launcherState) : BackgroundService
+    LauncherStateStore launcherState,
+    SessionWorkspaceCleaner sessionWorkspaceCleaner) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -131,16 +132,45 @@ public sealed class AgentWorker(
         LauncherStateStore stateStore,
         CancellationToken cancellationToken)
     {
+        bool? previousSessionActive = null;
+        var cleanupPending = false;
+
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
-                var session = await api.GetSessionStateAsync(identity, cancellationToken);
+                var sessionSnapshot = await api.GetSessionSnapshotAsync(identity, cancellationToken);
+                var session = sessionSnapshot.Session;
+                if (sessionSnapshot.CleanupRequired)
+                    cleanupPending = true;
+
                 var games = session is not null &&
                             string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase)
                     ? await api.GetAvailableGamesAsync(identity, cancellationToken)
                     : [];
+                var sessionActive = session is not null &&
+                    (string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(session.Status, "Paused", StringComparison.OrdinalIgnoreCase));
+
+                if (previousSessionActive is null && !sessionActive ||
+                    previousSessionActive == true && !sessionActive)
+                    cleanupPending = true;
+
+                previousSessionActive = sessionActive;
+                if (sessionActive)
+                    sessionWorkspaceCleaner.EnsureWorkspace(identity.DeviceId);
+
                 stateStore.Update(session, games, DateTimeOffset.UtcNow);
+
+                if (!sessionActive && cleanupPending)
+                {
+                    // Let the Launcher observe the authoritative end state and terminate
+                    // the tracked game process before deleting its session workspace.
+                    await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
+                    await sessionWorkspaceCleaner.ClearAsync(identity.DeviceId, cancellationToken);
+                    await api.CompleteSessionCleanupAsync(identity, cancellationToken);
+                    cleanupPending = false;
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {

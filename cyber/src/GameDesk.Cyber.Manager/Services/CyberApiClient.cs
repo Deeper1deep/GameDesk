@@ -1,4 +1,5 @@
 using System.Net.Http;
+using System.IO;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -27,7 +28,8 @@ public sealed record DeviceSummary(
     double? CpuUsagePercent,
     long? MemoryUsedBytes,
     long? MemoryTotalBytes,
-    long? FreeDiskBytes);
+    long? FreeDiskBytes,
+    bool SessionCleanupPending);
 
 public sealed record PairingInvitation(string Code, DateTimeOffset ExpiresAtUtc);
 
@@ -82,10 +84,43 @@ public sealed record CyberGameInstallationView(
     bool IsEnabled,
     DateTimeOffset UpdatedAtUtc);
 
+public sealed record CyberGameReleaseView(
+    Guid ReleaseId,
+    Guid GameId,
+    string GameName,
+    string Version,
+    string Channel,
+    long PackageSizeBytes,
+    string PackageSha256,
+    int FileCount,
+    DateTimeOffset CreatedAtUtc)
+{
+    public string DisplayLabel => $"{Version} • {Channel} • {FileCount:N0} files • {PackageSizeBytes / 1_048_576d:N0} MB";
+}
+
+public sealed record CyberGameDeploymentView(
+    Guid DeploymentId,
+    Guid ReleaseId,
+    Guid DeviceId,
+    string DeviceName,
+    string GameName,
+    string Version,
+    string Status,
+    int AttemptCount,
+    string? ResultMessage,
+    DateTimeOffset CreatedAtUtc,
+    DateTimeOffset UpdatedAtUtc,
+    DateTimeOffset? CompletedAtUtc)
+{
+    public string DisplayLabel => $"{DeviceName} • {Version} • {Status}" +
+        (string.IsNullOrWhiteSpace(ResultMessage) ? string.Empty : $" • {ResultMessage}");
+}
+
 public sealed class CyberApiClient : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly HttpClient _http = new();
+    private readonly HttpClient _uploadHttp = new();
     private string? _accessToken;
 
     public CyberApiClient(string serverUrl)
@@ -96,6 +131,8 @@ public sealed class CyberApiClient : IDisposable
 
         _http.BaseAddress = address;
         _http.Timeout = TimeSpan.FromSeconds(12);
+        _uploadHttp.BaseAddress = address;
+        _uploadHttp.Timeout = TimeSpan.FromHours(3);
     }
 
     public async Task BootstrapOwnerAsync(
@@ -207,6 +244,60 @@ public sealed class CyberApiClient : IDisposable
             HttpMethod.Put,
             $"api/v1/games/{gameId:D}",
             new { name, description, category, sortOrder, isEnabled },
+            cancellationToken);
+
+    public Task<IReadOnlyList<CyberGameReleaseView>> GetGameReleasesAsync(
+        Guid gameId,
+        CancellationToken cancellationToken = default) =>
+        GetAuthorizedListAsync<CyberGameReleaseView>(
+            $"api/v1/games/{gameId:D}/releases",
+            cancellationToken);
+
+    public Task<IReadOnlyList<CyberGameDeploymentView>> GetGameDeploymentsAsync(
+        Guid gameId,
+        CancellationToken cancellationToken = default) =>
+        GetAuthorizedListAsync<CyberGameDeploymentView>(
+            $"api/v1/games/{gameId:D}/deployments",
+            cancellationToken);
+
+    public async Task<CyberGameReleaseView> UploadGameReleaseAsync(
+        Guid gameId,
+        string version,
+        string channel,
+        string packagePath,
+        CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(packagePath))
+            throw new FileNotFoundException("The selected game package was not found.", packagePath);
+
+        using var request = AuthorizedRequest(
+            HttpMethod.Post, $"api/v1/games/{gameId:D}/releases");
+        using var multipart = new MultipartFormDataContent();
+        multipart.Add(new StringContent(version), "version");
+        multipart.Add(new StringContent(channel), "channel");
+
+        await using var file = File.OpenRead(packagePath);
+        using var fileContent = new StreamContent(file, 128 * 1024);
+        fileContent.Headers.ContentType = new MediaTypeHeaderValue("application/zip");
+        multipart.Add(fileContent, "package", Path.GetFileName(packagePath));
+        request.Content = multipart;
+
+        using var response = await _uploadHttp.SendAsync(
+            request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<CyberGameReleaseView>(
+            JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The server returned an empty game release response.");
+    }
+
+    public Task<List<CyberGameDeploymentView>> DeployGameReleaseAsync(
+        Guid gameId,
+        Guid releaseId,
+        IReadOnlyList<Guid>? deviceIds = null,
+        CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<List<CyberGameDeploymentView>>(
+            $"api/v1/games/{gameId:D}/releases/{releaseId:D}/deploy",
+            new { deviceIds = deviceIds ?? Array.Empty<Guid>() },
             cancellationToken);
 
     public Task<IReadOnlyList<CyberGameInstallationView>> GetDeviceGameInstallationsAsync(
@@ -390,5 +481,9 @@ public sealed class CyberApiClient : IDisposable
         return request;
     }
 
-    public void Dispose() => _http.Dispose();
+    public void Dispose()
+    {
+        _http.Dispose();
+        _uploadHttp.Dispose();
+    }
 }

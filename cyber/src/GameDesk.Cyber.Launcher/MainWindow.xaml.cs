@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -14,6 +15,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<LauncherGameOption> _games = [];
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private Process? _gameProcess;
+    private string? _sessionDataDirectory;
     private bool _refreshing;
 
     public MainWindow()
@@ -73,6 +75,7 @@ public partial class MainWindow : Window
 
     private void UpdateInterface(LauncherStateSnapshot state)
     {
+        _sessionDataDirectory = state.SessionDataDirectory;
         LocalClockText.Text = DateTime.Now.ToString("HH:mm:ss");
         UpdateAvailableGames(state.AvailableGames);
         LaunchGameButton.IsEnabled = state.CanLaunchGames &&
@@ -188,14 +191,33 @@ public partial class MainWindow : Window
                 !Directory.Exists(grant.WorkingDirectory))
                 throw new InvalidOperationException("The approved game installation is not available on this PC.");
 
-            var process = Process.Start(new ProcessStartInfo
+            var startInfo = new ProcessStartInfo
             {
                 FileName = grant.ExecutablePath,
                 WorkingDirectory = grant.WorkingDirectory,
                 Arguments = grant.Arguments,
                 UseShellExecute = false,
                 CreateNoWindow = false
-            });
+            };
+
+            if (string.IsNullOrWhiteSpace(_sessionDataDirectory))
+                throw new InvalidOperationException("The secure customer session workspace is not available; the game cannot be launched.");
+
+            var sessionRoot = Path.GetFullPath(_sessionDataDirectory);
+            var temporaryDirectory = Path.Combine(sessionRoot, "Temp");
+            var cacheDirectory = Path.Combine(sessionRoot, "Cache");
+            Directory.CreateDirectory(temporaryDirectory);
+            Directory.CreateDirectory(cacheDirectory);
+
+            // Keep application-owned data inside the per-session workspace where supported.
+            // Do not override USERPROFILE or Windows known folders globally: doing so can
+            // break Steam/DRM account state and other machine-level app integrations.
+            startInfo.Environment["GAMEDESK_SESSION_DATA"] = sessionRoot;
+            startInfo.Environment["TEMP"] = temporaryDirectory;
+            startInfo.Environment["TMP"] = temporaryDirectory;
+            startInfo.Environment["XDG_CACHE_HOME"] = cacheDirectory;
+
+            var process = Process.Start(startInfo);
 
             if (process is null)
                 throw new InvalidOperationException("Windows could not start the selected game.");

@@ -57,6 +57,7 @@ public sealed class CyberDevice
     public string? CertificateThumbprint { get; set; }
     public CyberDeviceStatus Status { get; set; } = CyberDeviceStatus.PendingApproval;
     public bool IsEnabled { get; set; } = true;
+    public bool SessionCleanupPending { get; set; } = true;
     public DateTimeOffset RegisteredAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? LastSeenAtUtc { get; set; }
     public double? CpuUsagePercent { get; set; }

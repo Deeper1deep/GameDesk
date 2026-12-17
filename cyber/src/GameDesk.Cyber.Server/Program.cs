@@ -254,7 +254,8 @@ app.MapGet("/api/v1/devices", async (
             x.CpuUsagePercent,
             x.MemoryUsedBytes,
             x.MemoryTotalBytes,
-            x.FreeDiskBytes))
+            x.FreeDiskBytes,
+            x.SessionCleanupPending))
         .ToListAsync(cancellationToken);
 
     return Results.Ok(devices);
@@ -549,10 +550,32 @@ app.MapPost("/api/v1/agent/deployments/{deploymentId:guid}/defer", async (
     return accepted ? Results.NoContent() : Results.NotFound();
 }).RequireRateLimiting("AgentMutation");
 
+app.MapPost("/api/v1/agent/session-cleanup/complete", async (
+    HttpContext context,
+    CyberDevicePairingService pairing,
+    CyberDbContext database,
+    CancellationToken cancellationToken) =>
+{
+    var deviceId = await pairing.GetAuthenticatedDeviceIdAsync(
+        ReadBearerCredential(context), cancellationToken);
+    if (deviceId is null)
+        return Results.Unauthorized();
+
+    var device = await database.Devices.SingleOrDefaultAsync(
+        x => x.Id == deviceId.Value, cancellationToken);
+    if (device is null)
+        return Results.NotFound();
+
+    device.SessionCleanupPending = false;
+    await database.SaveChangesAsync(cancellationToken);
+    return Results.NoContent();
+}).RequireRateLimiting("AgentMutation");
+
 app.MapGet("/api/v1/agent/session-state", async (
     HttpContext context,
     CyberDevicePairingService pairing,
     CyberSessionService sessions,
+    CyberDbContext database,
     CancellationToken cancellationToken) =>
 {
     var deviceId = await pairing.GetAuthenticatedDeviceIdAsync(
@@ -561,7 +584,12 @@ app.MapGet("/api/v1/agent/session-state", async (
         return Results.Unauthorized();
 
     var session = await sessions.GetOpenSessionForDeviceAsync(deviceId.Value, cancellationToken);
-    return Results.Ok(session);
+    var cleanupRequired = await database.Devices.AsNoTracking()
+        .Where(x => x.Id == deviceId.Value)
+        .Select(x => x.SessionCleanupPending)
+        .SingleOrDefaultAsync(cancellationToken);
+
+    return Results.Ok(new { session, cleanupRequired });
 }).RequireRateLimiting("AgentPolling");
 
 app.MapGet("/api/v1/agent/games", async (

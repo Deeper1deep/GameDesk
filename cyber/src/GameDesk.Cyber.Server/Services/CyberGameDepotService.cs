@@ -65,6 +65,7 @@ public sealed record AgentGameDeployment(
     string Version,
     string PackageSha256,
     long PackageSizeBytes,
+    int AttemptCount,
     string InstallRootPath,
     string ExecutablePath,
     IReadOnlyList<GameFileManifestEntry> Files);
@@ -294,6 +295,28 @@ public sealed class CyberGameDepotService(
         await using var transaction = await database.Database.BeginTransactionAsync(
             System.Data.IsolationLevel.Serializable, cancellationToken);
 
+        var stillHasOpenSession = await database.Sessions.AnyAsync(
+            x => x.DeviceId == deviceId &&
+                 (x.Status == CyberSessionStatus.Running || x.Status == CyberSessionStatus.Paused),
+            cancellationToken);
+        if (stillHasOpenSession)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return null;
+        }
+
+        var activeTransfers = await database.GameDeployments.CountAsync(
+            x => x.Status == CyberGameDeploymentStatus.Downloading &&
+                 x.LeaseExpiresAtUtc != null && x.LeaseExpiresAtUtc > now,
+            cancellationToken);
+        // A small bounded server-side fan-out protects a single shop server and disk
+        // from 50 PCs opening large package downloads at the same instant.
+        if (activeTransfers >= 8)
+        {
+            await transaction.CommitAsync(cancellationToken);
+            return null;
+        }
+
         var deployment = await database.GameDeployments
             .Include(x => x.Release)
             .ThenInclude(x => x.Game)
@@ -331,7 +354,7 @@ public sealed class CyberGameDepotService(
 
         deployment.Status = CyberGameDeploymentStatus.Downloading;
         deployment.AttemptCount++;
-        deployment.LeaseExpiresAtUtc = now.AddHours(2);
+        deployment.LeaseExpiresAtUtc = now.AddHours(6);
         deployment.UpdatedAtUtc = now;
 
         await database.SaveChangesAsync(cancellationToken);
@@ -344,6 +367,7 @@ public sealed class CyberGameDepotService(
             deployment.Release.Version,
             deployment.Release.PackageSha256,
             deployment.Release.PackageSizeBytes,
+            deployment.AttemptCount,
             installation.WorkingDirectory,
             installation.ExecutablePath,
             DeserializeManifest(deployment.Release.ManifestJson));
@@ -378,7 +402,8 @@ public sealed class CyberGameDepotService(
         var deployment = await database.GameDeployments.SingleOrDefaultAsync(
             x => x.Id == deploymentId && x.DeviceId == deviceId,
             cancellationToken);
-        if (deployment is null || deployment.Status != CyberGameDeploymentStatus.Downloading)
+        if (deployment is null || deployment.Status != CyberGameDeploymentStatus.Downloading ||
+            deployment.LeaseExpiresAtUtc is null || deployment.LeaseExpiresAtUtc <= timeProvider.GetUtcNow())
             return false;
 
         deployment.Status = request.Succeeded
@@ -401,7 +426,8 @@ public sealed class CyberGameDepotService(
         var deployment = await database.GameDeployments.SingleOrDefaultAsync(
             x => x.Id == deploymentId && x.DeviceId == deviceId,
             cancellationToken);
-        if (deployment is null || deployment.Status != CyberGameDeploymentStatus.Downloading)
+        if (deployment is null || deployment.Status != CyberGameDeploymentStatus.Downloading ||
+            deployment.LeaseExpiresAtUtc is null || deployment.LeaseExpiresAtUtc <= timeProvider.GetUtcNow())
             return false;
 
         deployment.Status = CyberGameDeploymentStatus.Queued;
@@ -497,7 +523,8 @@ public sealed class CyberGameDepotService(
             throw new InvalidDataException("A game package contains an unsafe file path.");
 
         var parts = normalized.Split('/');
-        if (parts.Any(part => part.Length == 0 || part is "." or ".." ||
+        if (parts[0].Equals("__gamedesk_metadata__", StringComparison.OrdinalIgnoreCase) ||
+            parts.Any(part => part.Length == 0 || part is "." or ".." ||
                               part.EndsWith(".", StringComparison.Ordinal) ||
                               part.EndsWith(" ", StringComparison.Ordinal) ||
                               part.Any(c => "<>|?*\"".Contains(c))))

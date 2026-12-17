@@ -9,7 +9,8 @@ public sealed record LauncherStateSnapshot(
     string StatusMessage,
     long? RemainingMilliseconds,
     DateTimeOffset UpdatedAtUtc,
-    IReadOnlyList<AgentGameOption> AvailableGames);
+    IReadOnlyList<AgentGameOption> AvailableGames,
+    string? SessionDataDirectory = null);
 
 public sealed class LauncherStateStore
 {
@@ -20,6 +21,7 @@ public sealed class LauncherStateStore
     private long lastSuccessfulSyncTimestamp;
     private DateTimeOffset lastUpdatedAtUtc;
     private bool hasSuccessfulSync;
+    private string? sessionDataDirectory;
 
     public void Update(
         AgentSessionState? latestSession,
@@ -29,6 +31,9 @@ public sealed class LauncherStateStore
         lock (gate)
         {
             session = latestSession;
+            sessionDataDirectory = latestSession is null
+                ? null
+                : SessionWorkspaceCleaner.GetWorkspaceDirectory(latestSession.DeviceId);
             availableGames = latestGames;
             lastUpdatedAtUtc = updatedAtUtc;
             lastSuccessfulSyncTimestamp = Stopwatch.GetTimestamp();
@@ -76,7 +81,8 @@ public sealed class LauncherStateStore
                         ? Math.Max(0, pausedPlan - session.ActiveMilliseconds)
                         : null,
                     UpdatedAtUtc: lastUpdatedAtUtc,
-                    AvailableGames: []);
+                    AvailableGames: [],
+                    SessionDataDirectory: sessionDataDirectory);
             }
 
             var runningMilliseconds = Stopwatch.GetElapsedTime(lastSuccessfulSyncTimestamp).TotalMilliseconds;
@@ -94,7 +100,8 @@ public sealed class LauncherStateStore
                     StatusMessage: "Session time has ended.",
                     RemainingMilliseconds: 0,
                     UpdatedAtUtc: lastUpdatedAtUtc,
-                    AvailableGames: []);
+                    AvailableGames: [],
+                    SessionDataDirectory: sessionDataDirectory);
             }
 
             return new LauncherStateSnapshot(
@@ -104,7 +111,8 @@ public sealed class LauncherStateStore
                 StatusMessage: "Your session is active.",
                 RemainingMilliseconds: remaining,
                 UpdatedAtUtc: lastUpdatedAtUtc,
-                AvailableGames: availableGames);
+                AvailableGames: availableGames,
+                SessionDataDirectory: sessionDataDirectory);
         }
     }
 }

@@ -40,6 +40,8 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.HasIndex(x => x.MachineName);
             entity.HasIndex(x => x.Status);
             entity.HasIndex(x => x.LastSeenAtUtc);
+            entity.Property(x => x.SessionCleanupPending).HasDefaultValue(true);
+            entity.HasIndex(x => x.SessionCleanupPending);
         });
 
         modelBuilder.Entity<CyberSession>(entity =>

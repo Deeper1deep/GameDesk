@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/cyber-foundation
+      - feature/cyber-depot-session-privacy
     paths:
       - "cyber/**"
       - ".github/workflows/cyber-ci.yml"
@@ -232,6 +233,26 @@ jobs:
               $agentStderr = if (Test-Path $agentErr) { Get-Content $agentErr -Raw } else { "" }
               throw "Windows Agent did not enroll and become Online within 30 seconds.`nSTDOUT:`n$agentStdout`nSTDERR:`n$agentStderr"
             }
+
+            # The real Windows Agent must clear its first-run workspace and acknowledge
+            # cleanup before any customer session can be opened on this PC. Manager device
+            # summaries expose only the pending flag, never the Agent's bearer credential.
+            $realAgentDeviceId = $realAgentDevice.id
+            $initialCleanupCompleted = $false
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              $currentDevices = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
+              $realAgentDevice = $currentDevices | Where-Object { $_.id -eq $realAgentDeviceId } | Select-Object -First 1
+              if ($null -ne $realAgentDevice -and -not $realAgentDevice.sessionCleanupPending) {
+                $initialCleanupCompleted = $true
+                break
+              }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $initialCleanupCompleted) {
+              $agentStdout = if (Test-Path $agentOut) { Get-Content $agentOut -Tail 80 } else { "" }
+              $agentStderr = if (Test-Path $agentErr) { Get-Content $agentErr -Tail 80 } else { "" }
+              throw "The real Windows Agent did not complete its initial session-data cleanup.`nSTDOUT:`n$agentStdout`nSTDERR:`n$agentStderr"
+            }
             # Register a game and a device-local installation. It must remain hidden
             # from the Launcher until this exact PC has a running paid session.
             $gameBody = @{
@@ -250,6 +271,18 @@ jobs:
               isEnabled = $true
             } | ConvertTo-Json -Compress
             Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/devices/$($device.deviceId)/games/$($game.gameId)/installation" -Headers $managerHeaders -ContentType "application/json" -Body $installationBody | Out-Null
+
+            # Give the actual Agent a real local game directory and installation record.
+            $agentGameRoot = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Agent-Game"
+            New-Item -ItemType Directory -Force -Path $agentGameRoot | Out-Null
+            Set-Content -LiteralPath (Join-Path $agentGameRoot "game.exe") -Value "old-ci-game-build"
+            $agentInstallationBody = @{
+              executablePath = (Join-Path $agentGameRoot "game.exe")
+              workingDirectory = $agentGameRoot
+              arguments = "-ci"
+              isEnabled = $true
+            } | ConvertTo-Json -Compress
+            Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/devices/$($realAgentDevice.id)/games/$($game.gameId)/installation" -Headers $managerHeaders -ContentType "application/json" -Body $agentInstallationBody | Out-Null
 
             $deviceHeaders = @{ Authorization = "Bearer $($device.deviceCredential)" }
             $heartbeatBody = @{
@@ -308,6 +341,71 @@ jobs:
               roundingMode = "Up"
             } | ConvertTo-Json -Compress
             Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/settings/pricing" -Headers $managerHeaders -ContentType "application/json" -Body $pricingBody | Out-Null
+
+            # A configured PC still cannot accept a customer until first-run cleanup is acknowledged.
+            $cleanupGateBody = @{
+              deviceId = $device.deviceId
+              customerName = "Must be blocked until cleanup"
+              plannedDurationMilliseconds = 60000
+              idempotencyKey = [guid]::NewGuid().ToString()
+            } | ConvertTo-Json -Compress
+            $cleanupGateWorked = $false
+            try {
+              Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/start" -Headers $managerHeaders -ContentType "application/json" -Body $cleanupGateBody | Out-Null
+            }
+            catch {
+              if ($_.Exception.Response.StatusCode.value__ -eq 409) { $cleanupGateWorked = $true } else { throw }
+            }
+            if (-not $cleanupGateWorked) {
+              throw "A new customer session was accepted before the previous session-data workspace was cleaned."
+            }
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/agent/session-cleanup/complete" -Headers $deviceHeaders | Out-Null
+
+            # Exercise the real Agent's package download, file hashing, and local installation path.
+            $packageDirectory = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Release"
+            New-Item -ItemType Directory -Force -Path $packageDirectory | Out-Null
+            Set-Content -LiteralPath (Join-Path $packageDirectory "game.exe") -Value "new-ci-game-build"
+            $packageZip = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Release.zip"
+            if (Test-Path $packageZip) { Remove-Item $packageZip -Force }
+            Compress-Archive -Path (Join-Path $packageDirectory "*") -DestinationPath $packageZip -CompressionLevel Optimal
+
+            $release = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/games/$($game.gameId)/releases" -Headers $managerHeaders -Form @{
+              version = "1.0.0-ci"
+              channel = "test"
+              package = (Get-Item -LiteralPath $packageZip)
+            }
+            if ($release.fileCount -ne 1 -or $release.packageSizeBytes -le 0 -or
+                $release.packageSha256 -notmatch "^[A-F0-9]{64}$") {
+              throw "Game Depot did not publish a valid package manifest."
+            }
+
+            $deployBody = @{ deviceIds = @() } | ConvertTo-Json -Compress
+            $queuedDeployments = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/games/$($game.gameId)/releases/$($release.releaseId)/deploy" -Headers $managerHeaders -ContentType "application/json" -Body $deployBody
+            if (@($queuedDeployments).Count -ne 2) {
+              throw "Game Depot did not queue the release for both configured PCs."
+            }
+
+            $agentDeploymentCompleted = $false
+            for ($attempt = 0; $attempt -lt 120; $attempt++) {
+              $currentDeployments = Invoke-RestMethod -Uri "$baseUrl/api/v1/games/$($game.gameId)/deployments" -Headers $managerHeaders
+              $realDeployment = $currentDeployments | Where-Object { $_.deviceId -eq $realAgentDevice.id } | Select-Object -First 1
+              if ($null -ne $realDeployment -and $realDeployment.status -eq "Completed") {
+                $agentDeploymentCompleted = $true
+                break
+              }
+              if ($null -ne $realDeployment -and $realDeployment.status -eq "Failed") {
+                throw "The real Agent failed to install the Game Depot release: $($realDeployment.resultMessage)"
+              }
+              Start-Sleep -Seconds 1
+            }
+            if (-not $agentDeploymentCompleted) {
+              $agentStdout = if (Test-Path $agentOut) { Get-Content $agentOut -Tail 100 } else { "" }
+              $agentStderr = if (Test-Path $agentErr) { Get-Content $agentErr -Tail 100 } else { "" }
+              throw "The real Agent did not complete Game Depot installation within 120 seconds.`nSTDOUT:`n$agentStdout`nSTDERR:`n$agentStderr"
+            }
+            if ((Get-Content -LiteralPath (Join-Path $agentGameRoot "game.exe") -Raw).Trim() -ne "new-ci-game-build") {
+              throw "The actual Windows Agent did not replace the local game file with the verified release."
+            }
 
             $startKey = [guid]::NewGuid().ToString()
             $startBody = @{
@@ -380,6 +478,14 @@ jobs:
             if ($ended.status -ne "Completed" -or $ended.estimatedPlayChargeMinor -lt 100) {
               throw "Session end or minimum-charge calculation failed."
             }
+            if ($null -ne $ended.customerName) {
+              throw "Customer name was retained after the session ended."
+            }
+            $endedRecord = Invoke-RestMethod -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)" -Headers $managerHeaders
+            if ($null -ne $endedRecord.customerName) {
+              throw "The persisted session record retained the customer's name after checkout."
+            }
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/agent/session-cleanup/complete" -Headers $deviceHeaders | Out-Null
             $gamesAfterEnd = Invoke-RestMethod -Uri "$baseUrl/api/v1/agent/games" -Headers $deviceHeaders
             if ($gamesAfterEnd.Count -ne 0) {
               throw "The Launcher still received games after the session ended."
@@ -420,6 +526,10 @@ jobs:
                 $expiredSession.estimatedPlayChargeMinor -lt 100) {
               throw "Automatic expiry did not cap active time and finalize the expected charge."
             }
+            if ($null -ne $expiredSession.customerName) {
+              throw "Automatic prepaid expiry retained the customer's name."
+            }
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/agent/session-cleanup/complete" -Headers $deviceHeaders | Out-Null
 
             $afterExpiry = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
             $availableAfterExpiry = $afterExpiry | Where-Object { $_.id -eq $device.deviceId } | Select-Object -First 1
@@ -502,6 +612,14 @@ jobs:
               throw "The 50 simulated devices plus one real Windows Agent test failed. Total=$(@($allDevices).Count), online=$onlineCount."
             }
 
+            # Simulated PCs have no running Agent process in this load test. Acknowledge
+            # their initial cleanup explicitly so the test exercises the session engine, not
+            # a permanently offline cleanup worker.
+            foreach ($simulated in $simulatedDevices) {
+              $simHeaders = @{ Authorization = "Bearer $($simulated.Credential)" }
+              Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/agent/session-cleanup/complete" -Headers $simHeaders | Out-Null
+            }
+
             # Start a separate paid session on every simulated PC, then verify that
             # the authoritative open-session view contains all 50 unique devices.
             $stressSessions = @()
@@ -523,9 +641,12 @@ jobs:
             # Every Agent credential must only resolve its own assigned session.
             foreach ($simulated in $simulatedDevices) {
               $simHeaders = @{ Authorization = "Bearer $($simulated.Credential)" }
-              $ownSession = Invoke-RestMethod -Uri "$baseUrl/api/v1/agent/session-state" -Headers $simHeaders
-              if ($ownSession.deviceId -ne $simulated.DeviceId -or $ownSession.status -ne "Running") {
-                throw "A simulated Agent received an invalid or cross-device session state."
+              $ownSnapshot = Invoke-RestMethod -Uri "$baseUrl/api/v1/agent/session-state" -Headers $simHeaders
+              if ($null -eq $ownSnapshot.session -or
+                  $ownSnapshot.session.deviceId -ne $simulated.DeviceId -or
+                  $ownSnapshot.session.status -ne "Running" -or
+                  $ownSnapshot.cleanupRequired) {
+                throw "A simulated Agent received an invalid, cross-device, or cleanup-pending session state."
               }
             }
 

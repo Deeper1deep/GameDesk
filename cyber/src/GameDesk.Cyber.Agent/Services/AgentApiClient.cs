@@ -1,4 +1,5 @@
 using System.Net;
+using System.IO;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -33,6 +34,8 @@ public sealed record AgentCommandCompletion(
     string ResultCode,
     string? ResultMessage);
 
+public sealed record AgentSessionSnapshot(AgentSessionState? Session, bool CleanupRequired);
+
 public sealed record AgentSessionState(
     Guid SessionId,
     Guid DeviceId,
@@ -52,6 +55,25 @@ public sealed record AgentGameOption(
     string Description,
     string Category);
 
+public sealed record AgentGameFileManifestEntry(string RelativePath, long Length, string Sha256);
+
+public sealed class GameDeploymentDownloadInterruptedException(string message, Exception innerException)
+    : Exception(message, innerException)
+{
+}
+
+public sealed record AgentGameDeployment(
+    Guid DeploymentId,
+    Guid GameId,
+    string GameName,
+    string Version,
+    string PackageSha256,
+    long PackageSizeBytes,
+    int AttemptCount,
+    string InstallRootPath,
+    string ExecutablePath,
+    IReadOnlyList<AgentGameFileManifestEntry> Files);
+
 public sealed record AgentGameLaunchGrant(
     Guid GameId,
     Guid SessionId,
@@ -69,14 +91,32 @@ public sealed record DeviceHeartbeatRequest(
     string AgentVersion,
     string LauncherVersion);
 
-public sealed class AgentApiClient(HttpClient http)
+public sealed class AgentApiClient(HttpClient http) : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private readonly HttpClient downloadHttp = new();
+    private readonly object configurationGate = new();
 
     public void ConfigureServer(Uri serverUri)
     {
-        http.BaseAddress = serverUri;
-        http.Timeout = TimeSpan.FromSeconds(10);
+        lock (configurationGate)
+        {
+            if (http.BaseAddress is not null)
+            {
+                if (http.BaseAddress != serverUri)
+                    throw new InvalidOperationException("The GameDesk Cyber Agent API client was configured for another server.");
+                return;
+            }
+
+            http.BaseAddress = serverUri;
+            http.Timeout = TimeSpan.FromSeconds(30);
+
+            if (downloadHttp.BaseAddress is not null && downloadHttp.BaseAddress != serverUri)
+                throw new InvalidOperationException("The GameDesk Cyber download client was configured for another server.");
+
+            downloadHttp.BaseAddress = serverUri;
+            downloadHttp.Timeout = TimeSpan.FromHours(6);
+        }
     }
 
     public async Task<DeviceEnrollmentResult> EnrollAsync(
@@ -92,7 +132,7 @@ public sealed class AgentApiClient(HttpClient http)
             ?? throw new InvalidOperationException("The server returned an empty enrollment response.");
     }
 
-    public async Task<AgentSessionState?> GetSessionStateAsync(
+    public async Task<AgentSessionSnapshot> GetSessionSnapshotAsync(
         AgentIdentity identity,
         CancellationToken cancellationToken)
     {
@@ -102,8 +142,9 @@ public sealed class AgentApiClient(HttpClient http)
 
         using var response = await http.SendAsync(message, cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
-        return await response.Content.ReadFromJsonAsync<AgentSessionState>(
-            JsonOptions, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<AgentSessionSnapshot>(
+            JsonOptions, cancellationToken)
+            ?? new AgentSessionSnapshot(null, false);
     }
 
     public async Task<IReadOnlyList<AgentGameOption>> GetAvailableGamesAsync(
@@ -166,6 +207,159 @@ public sealed class AgentApiClient(HttpClient http)
         {
             Content = JsonContent.Create(completion, options: JsonOptions)
         };
+        message.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
+
+        using var response = await http.SendAsync(message, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    public async Task<AgentGameDeployment?> GetNextGameDeploymentAsync(
+        AgentIdentity identity,
+        CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Get, "api/v1/agent/deployments/next");
+        message.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
+
+        using var response = await http.SendAsync(message, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NoContent)
+            return null;
+
+        await EnsureSuccessAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<AgentGameDeployment>(
+            JsonOptions, cancellationToken);
+    }
+
+    public async Task DownloadGameDeploymentPackageAsync(
+        AgentIdentity identity,
+        Guid deploymentId,
+        string destinationPath,
+        long expectedSize,
+        CancellationToken cancellationToken)
+    {
+        var offset = File.Exists(destinationPath) ? new FileInfo(destinationPath).Length : 0;
+        if (offset == expectedSize && expectedSize > 0)
+            return;
+
+        if (offset > expectedSize)
+        {
+            File.Delete(destinationPath);
+            offset = 0;
+        }
+
+        using var message = new HttpRequestMessage(
+            HttpMethod.Get, $"api/v1/agent/deployments/{deploymentId:D}/package");
+        message.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
+        if (offset > 0)
+            message.Headers.Range = new RangeHeaderValue(offset, null);
+
+        HttpResponseMessage received;
+        try
+        {
+            received = await downloadHttp.SendAsync(
+                message, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        }
+        catch (Exception exception) when (
+            (exception is HttpRequestException or IOException or TaskCanceledException) &&
+            !cancellationToken.IsCancellationRequested)
+        {
+            throw new GameDeploymentDownloadInterruptedException(
+                "The Game Depot connection was interrupted before the package finished downloading.",
+                exception);
+        }
+
+        using var response = received;
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        var append = response.StatusCode == HttpStatusCode.PartialContent;
+        if (append && response.Content.Headers.ContentRange?.From != offset)
+            throw new InvalidDataException("The resumed Game Depot download returned an unexpected byte range.");
+
+        if (!append)
+            offset = 0;
+
+        Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
+        await using (var output = new FileStream(
+            destinationPath,
+            append ? FileMode.Append : FileMode.Create,
+            FileAccess.Write,
+            FileShare.None,
+            128 * 1024,
+            FileOptions.Asynchronous | FileOptions.SequentialScan))
+        {
+            try
+            {
+                await response.Content.CopyToAsync(output, cancellationToken);
+                await output.FlushAsync(cancellationToken);
+            }
+            catch (Exception exception) when (
+                (exception is HttpRequestException or IOException or TaskCanceledException) &&
+                !cancellationToken.IsCancellationRequested)
+            {
+                throw new GameDeploymentDownloadInterruptedException(
+                    "The Game Depot download was interrupted. Its partial file was kept for retry.",
+                    exception);
+            }
+        }
+
+        var actualSize = new FileInfo(destinationPath).Length;
+        if (actualSize > expectedSize)
+            throw new InvalidDataException("The downloaded Game Depot package is larger than expected.");
+        if (actualSize != expectedSize)
+            throw new GameDeploymentDownloadInterruptedException(
+                "The Game Depot package download is incomplete. Its partial file can be resumed.",
+                new IOException($"Expected {expectedSize} bytes but received {actualSize} bytes."));
+    }
+
+    public async Task CompleteGameDeploymentAsync(
+        AgentIdentity identity,
+        Guid deploymentId,
+        bool succeeded,
+        string? resultMessage,
+        CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(
+            HttpMethod.Post, $"api/v1/agent/deployments/{deploymentId:D}/complete")
+        {
+            Content = JsonContent.Create(
+                new { succeeded, resultMessage },
+                options: JsonOptions)
+        };
+        message.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
+
+        using var response = await http.SendAsync(message, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    public async Task DeferGameDeploymentAsync(
+        AgentIdentity identity,
+        Guid deploymentId,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(
+            HttpMethod.Post, $"api/v1/agent/deployments/{deploymentId:D}/defer")
+        {
+            Content = JsonContent.Create(
+                new { succeeded = false, resultMessage = reason },
+                options: JsonOptions)
+        };
+        message.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
+
+        using var response = await http.SendAsync(message, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
+    public async Task CompleteSessionCleanupAsync(
+        AgentIdentity identity,
+        CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(
+            HttpMethod.Post, "api/v1/agent/session-cleanup/complete");
         message.Headers.Authorization =
             new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
 
