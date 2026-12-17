@@ -71,7 +71,9 @@ public sealed class LauncherStateStore
                     StatusMessage: "No active session. Please speak to the cashier.",
                     RemainingMilliseconds: null,
                     UpdatedAtUtc: lastUpdatedAtUtc,
-                    AvailableGames: []);
+                    AvailableGames: [],
+                    SessionId: null,
+                    GameRunning: gameRunning);
             }
 
             if (!string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase))
@@ -107,7 +109,9 @@ public sealed class LauncherStateStore
                     RemainingMilliseconds: 0,
                     UpdatedAtUtc: lastUpdatedAtUtc,
                     AvailableGames: [],
-                    SessionDataDirectory: sessionDataDirectory);
+                    SessionDataDirectory: sessionDataDirectory,
+                    SessionId: session.SessionId,
+                    GameRunning: gameRunning);
             }
 
             return new LauncherStateSnapshot(
@@ -118,7 +122,9 @@ public sealed class LauncherStateStore
                 RemainingMilliseconds: remaining,
                 UpdatedAtUtc: lastUpdatedAtUtc,
                 AvailableGames: availableGames,
-                SessionDataDirectory: sessionDataDirectory);
+                SessionDataDirectory: sessionDataDirectory,
+                SessionId: session.SessionId,
+                GameRunning: gameRunning);
         }
     }
 }
