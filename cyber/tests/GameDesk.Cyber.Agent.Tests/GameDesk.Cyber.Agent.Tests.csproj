@@ -19,6 +19,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The GUI probe has its own project and generated obj files. Keep those
+         source files out of this test assembly's default recursive Compile glob. -->
+    <Compile Remove="Probe/**/*.cs" />
     <ProjectReference Include="../../src/GameDesk.Cyber.Agent/GameDesk.Cyber.Agent.csproj" />
   </ItemGroup>
 </Project>
