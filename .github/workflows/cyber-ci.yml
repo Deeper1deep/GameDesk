@@ -704,6 +704,63 @@ jobs:
               throw "The persisted real-Agent session record retained customer-identifying data."
             }
 
+            # Verify local customer workspace deletion after automatic prepaid expiry,
+            # using the real Agent rather than the simulated-device cleanup acknowledgement.
+            $realAgentTimedSessionBody = @{
+              deviceId = $realAgentDevice.id
+              customerName = "CI Real Agent Expiry Customer"
+              plannedDurationMilliseconds = 8000
+              idempotencyKey = [guid]::NewGuid().ToString()
+            } | ConvertTo-Json -Compress
+            $realAgentTimedSession = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/start" -Headers $managerHeaders -ContentType "application/json" -Body $realAgentTimedSessionBody
+
+            $expiryCanary = Join-Path $realAgentWorkspace "nested\customer-expiry-canary.txt"
+            try {
+              New-Item -ItemType Directory -Path (Split-Path -Parent $expiryCanary) -Force | Out-Null
+              [System.IO.File]::WriteAllText($expiryCanary, "customer-data-after-prepaid-expiry")
+            }
+            catch {
+              throw "Could not create the prepaid-expiry privacy canary in the managed workspace: $($_.Exception.GetType().Name)"
+            }
+
+            $realAgentExpiryCleanupCompleted = $false
+            for ($attempt = 0; $attempt -lt 75; $attempt++) {
+              $expiredRecord = Invoke-RestMethod -Uri "$baseUrl/api/v1/sessions/$($realAgentTimedSession.sessionId)" -Headers $managerHeaders
+              $currentDevices = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
+              $expiryDevice = $currentDevices | Where-Object { $_.id -eq $realAgentDevice.id } | Select-Object -First 1
+
+              if ($expiredRecord.status -eq "Completed") {
+                if ($expiredRecord.activeMilliseconds -ne 8000 -or
+                    $expiredRecord.estimatedPlayChargeMinor -lt 100 -or
+                    $null -ne $expiredRecord.customerName) {
+                  throw "Automatic expiry did not cap billing and clear the real Agent customer's identifying data."
+                }
+
+                if ($null -ne $expiryDevice -and
+                    -not $expiryDevice.sessionCleanupPending -and
+                    (Test-Path -LiteralPath $realAgentWorkspace) -and
+                    -not (Test-Path -LiteralPath $expiryCanary)) {
+                  $remainingExpiryEntries = @(Get-ChildItem -LiteralPath $realAgentWorkspace -Force)
+                  if ($remainingExpiryEntries.Count -eq 0) {
+                    $realAgentExpiryCleanupCompleted = $true
+                    break
+                  }
+                }
+              }
+
+              Start-Sleep -Seconds 1
+            }
+            if (-not $realAgentExpiryCleanupCompleted) {
+              throw "Automatic prepaid expiry did not cause the real Agent to delete the customer workspace and acknowledge cleanup."
+            }
+
+            $realAgentExpiredRecord = Invoke-RestMethod -Uri "$baseUrl/api/v1/sessions/$($realAgentTimedSession.sessionId)" -Headers $managerHeaders
+            if ($realAgentExpiredRecord.status -ne "Completed" -or
+                $realAgentExpiredRecord.activeMilliseconds -ne 8000 -or
+                $null -ne $realAgentExpiredRecord.customerName) {
+              throw "The persisted real-Agent prepaid session did not retain only non-identifying billing history."
+            }
+
             # Verify the authenticated server-to-Agent command delivery and receipt path.
             $commandBody = @{
               commandType = "RequestHealth"
