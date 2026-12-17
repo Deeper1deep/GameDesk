@@ -41,6 +41,10 @@ jobs:
         shell: pwsh
         run: ./cyber/package/Test-LanTls.ps1
 
+      - name: Verify Windows Server Service installation
+        shell: pwsh
+        run: ./cyber/package/Test-ServerServiceInstall.ps1
+
       - name: Restore Windows Manager
         working-directory: cyber
         run: dotnet restore src/GameDesk.Cyber.Manager/GameDesk.Cyber.Manager.csproj
