@@ -59,12 +59,9 @@ try {
 
     Invoke-CyberRobocopy -Source $gameDepotFull -Destination (Join-Path $stagingPath "GameDepot")
 
-    $inventory = @(
-        (Get-CyberBackupInventory -RootPath (Join-Path $stagingPath "Database"))
-        (Get-CyberBackupInventory -RootPath (Join-Path $stagingPath "GameDepot"))
-    )
+    $inventory = @(Get-CyberBackupInventory -RootPath $stagingPath)
 
-    if (-not ($inventory | Where-Object { $_.path -eq $databaseName })) {
+    if (-not ($inventory | Where-Object { $_.path -eq ("Database/" + $databaseName) })) {
         throw "The SQLite database was not copied into the backup."
     }
 
@@ -77,15 +74,8 @@ try {
         sourceGameDepotPath = $gameDepotFull
         files = @(
             foreach ($entry in $inventory) {
-                $prefix = if ($entry.path -in @($databaseName, ($databaseName + "-wal"), ($databaseName + "-shm"), ($databaseName + "-journal"))) {
-                    "Database/"
-                }
-                else {
-                    "GameDepot/"
-                }
-
                 [pscustomobject][ordered]@{
-                    path = $prefix + $entry.path
+                    path = [string]$entry.path
                     length = [long]$entry.length
                     sha256 = [string]$entry.sha256
                 }
