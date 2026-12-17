@@ -29,6 +29,8 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     private const int TokenSessionId = 12;
     private const uint CreateSuspended = 0x00000004;
     private const uint CreateUnicodeEnvironment = 0x00000400;
+    private const uint CreateNoWindow = 0x08000000;
+    private const uint InfiniteWait = 0xFFFFFFFF;
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
     private const int JobObjectExtendedLimitInformationClass = 9;
     private const uint ProfileNoUi = 1;
@@ -187,6 +189,10 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                     $"Windows could not delete disposable customer profile SID {profile.Sid} (Win32 {error}); safe CIM cleanup failed: {fallbackError}");
             }
         }
+
+        // The temporary account no longer needs access to the customer's desktop.
+        // Revoke both window-station and desktop ACEs before deleting its SID.
+        SetInteractiveDesktopAccess(profile.InteractiveSessionId, profile.Sid, allow: false);
 
         if (Directory.Exists(profile.ProfilePath))
             throw new IOException("Windows still has files in the disposable customer profile after profile deletion.");
@@ -348,10 +354,17 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             if (!Directory.Exists(profilePath))
                 throw new IOException("Windows did not create the expected disposable customer profile directory.");
 
+            var accountSid = GetAccountSid(primaryToken);
+
+            // Services run in Session 0. A GUI process started for another user's
+            // interactive session needs an explicit ACE on that session's WinSta0
+            // and Default desktop, even when its token and environment are correct.
+            SetInteractiveDesktopAccess(interactiveSessionId, accountSid, allow: true);
+
             CloseHandle(logonToken);
             logonToken = IntPtr.Zero;
-            return new CustomerProfile(sessionId, userName, GetAccountSid(primaryToken),
-                primaryToken, profileHandle, profilePath);
+            return new CustomerProfile(sessionId, userName, accountSid,
+                interactiveSessionId, primaryToken, profileHandle, profilePath);
         }
         catch
         {
@@ -732,6 +745,300 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         }
     }
 
+    private static void SetInteractiveDesktopAccess(uint sessionId, string accountSid, bool allow)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Interactive Windows desktop ACLs are available only on Windows.");
+        if (sessionId == 0 || sessionId == uint.MaxValue)
+            throw new InvalidOperationException("A valid interactive desktop session is required to change customer desktop access.");
+        if (!System.Text.RegularExpressions.Regex.IsMatch(accountSid, @"^S-1-5-21-(\d+-){2}\d+-\d+$"))
+            throw new ArgumentException("The disposable customer SID is not a local account SID.", nameof(accountSid));
+
+        var resultPath = Path.Combine(
+            Path.GetTempPath(),
+            "GameDesk-DesktopAcl-" + Guid.NewGuid().ToString("N") + ".log");
+        var safeResultPath = resultPath.Replace("'", "''", StringComparison.Ordinal);
+        var script = $"""
+            $ErrorActionPreference = 'Stop'
+            $sid = '{{accountSid}}'
+            $resultPath = '{{safeResultPath}}'
+            $allow = {{(allow ? "$true" : "$false")}}
+            try {
+                Add-Type -TypeDefinition @'
+            using System;
+            using System.ComponentModel;
+            using System.Runtime.InteropServices;
+            using System.Security.AccessControl;
+            using System.Security.Principal;
+
+            public static class GameDeskInteractiveDesktopAcl
+            {
+                private const uint DaclSecurityInformation = 0x00000004;
+                private const uint WindowStationAllAccess = 0x000F037F;
+                private const uint DesktopAllAccess = 0x000F01FF;
+                private const int ErrorInsufficientBuffer = 122;
+
+                [DllImport("user32.dll", EntryPoint = "OpenWindowStationW", CharSet = CharSet.Unicode, SetLastError = true)]
+                private static extern IntPtr OpenWindowStation(string name, bool inherit, uint desiredAccess);
+
+                [DllImport("user32.dll", SetLastError = true)]
+                [return: MarshalAs(UnmanagedType.Bool)]
+                private static extern bool SetProcessWindowStation(IntPtr windowStation);
+
+                [DllImport("user32.dll", EntryPoint = "OpenDesktopW", CharSet = CharSet.Unicode, SetLastError = true)]
+                private static extern IntPtr OpenDesktop(string name, uint flags, bool inherit, uint desiredAccess);
+
+                [DllImport("user32.dll", SetLastError = true)]
+                [return: MarshalAs(UnmanagedType.Bool)]
+                private static extern bool CloseWindowStation(IntPtr windowStation);
+
+                [DllImport("user32.dll", SetLastError = true)]
+                [return: MarshalAs(UnmanagedType.Bool)]
+                private static extern bool CloseDesktop(IntPtr desktop);
+
+                [DllImport("user32.dll", SetLastError = true)]
+                [return: MarshalAs(UnmanagedType.Bool)]
+                private static extern bool GetUserObjectSecurity(
+                    IntPtr handle, ref uint requestedInformation, IntPtr securityDescriptor,
+                    uint length, out uint needed);
+
+                [DllImport("user32.dll", SetLastError = true)]
+                [return: MarshalAs(UnmanagedType.Bool)]
+                private static extern bool SetUserObjectSecurity(
+                    IntPtr handle, ref uint securityInformation, IntPtr securityDescriptor);
+
+                [DllImport("kernel32.dll", EntryPoint = "LocalFree")]
+                private static extern IntPtr LocalFree(IntPtr memory);
+
+                public static void Apply(string sidText, bool allow)
+                {
+                    var sid = new SecurityIdentifier(sidText);
+                    var station = OpenWindowStation("WinSta0", false, WindowStationAllAccess);
+                    if (station == IntPtr.Zero)
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenWindowStation(WinSta0) failed.");
+
+                    try
+                    {
+                        if (!SetProcessWindowStation(station))
+                            throw new Win32Exception(Marshal.GetLastWin32Error(), "SetProcessWindowStation(WinSta0) failed.");
+
+                        var desktop = OpenDesktop("Default", 0, false, DesktopAllAccess);
+                        if (desktop == IntPtr.Zero)
+                            throw new Win32Exception(Marshal.GetLastWin32Error(), "OpenDesktop(Default) failed.");
+
+                        try
+                        {
+                            if (allow)
+                            {
+                                UpdateDacl(station, sid, (int)WindowStationAllAccess, true);
+                                try
+                                {
+                                    UpdateDacl(desktop, sid, (int)DesktopAllAccess, true);
+                                }
+                                catch
+                                {
+                                    try { UpdateDacl(station, sid, (int)WindowStationAllAccess, false); }
+                                    catch { }
+                                    throw;
+                                }
+                            }
+                            else
+                            {
+                                UpdateDacl(desktop, sid, (int)DesktopAllAccess, false);
+                                UpdateDacl(station, sid, (int)WindowStationAllAccess, false);
+                            }
+                        }
+                        finally
+                        {
+                            CloseDesktop(desktop);
+                        }
+                    }
+                    finally
+                    {
+                        CloseWindowStation(station);
+                    }
+                }
+
+                private static void UpdateDacl(IntPtr handle, SecurityIdentifier sid, int mask, bool add)
+                {
+                    uint requested = DaclSecurityInformation;
+                    uint needed = 0;
+                    GetUserObjectSecurity(handle, ref requested, IntPtr.Zero, 0, out needed);
+                    var firstError = Marshal.GetLastWin32Error();
+                    if (needed == 0 && firstError != ErrorInsufficientBuffer)
+                        throw new Win32Exception(firstError, "GetUserObjectSecurity could not size the desktop security descriptor.");
+
+                    var descriptorBuffer = Marshal.AllocHGlobal(checked((int)needed));
+                    try
+                    {
+                        if (!GetUserObjectSecurity(handle, ref requested, descriptorBuffer, needed, out needed))
+                            throw new Win32Exception(Marshal.GetLastWin32Error(), "GetUserObjectSecurity could not read the desktop DACL.");
+
+                        var bytes = new byte[needed];
+                        Marshal.Copy(descriptorBuffer, bytes, 0, checked((int)needed));
+                        var current = new RawSecurityDescriptor(bytes, 0);
+                        var acl = current.DiscretionaryAcl ?? new RawAcl(GenericAcl.AclRevision, 0);
+
+                        for (var index = acl.Count - 1; index >= 0; index--)
+                        {
+                            if (acl[index] is CommonAce ace &&
+                                ace.AceQualifier == AceQualifier.AccessAllowed &&
+                                ace.AccessMask == mask &&
+                                ace.SecurityIdentifier.Equals(sid))
+                            {
+                                acl.RemoveAce(index);
+                            }
+                        }
+
+                        if (add)
+                        {
+                            acl.InsertAce(0, new CommonAce(
+                                AceFlags.None, AceQualifier.AccessAllowed, mask, sid,
+                                isCallback: false, opaque: null));
+                        }
+
+                        var updated = new RawSecurityDescriptor(
+                            current.ControlFlags | ControlFlags.DiscretionaryAclPresent,
+                            current.Owner,
+                            current.Group,
+                            current.SystemAcl,
+                            acl);
+                        var updatedBytes = new byte[updated.BinaryLength];
+                        updated.GetBinaryForm(updatedBytes, 0);
+                        var updatedBuffer = Marshal.AllocHGlobal(updatedBytes.Length);
+                        try
+                        {
+                            Marshal.Copy(updatedBytes, 0, updatedBuffer, updatedBytes.Length);
+                            if (!SetUserObjectSecurity(handle, ref requested, updatedBuffer))
+                                throw new Win32Exception(Marshal.GetLastWin32Error(), "SetUserObjectSecurity could not update the desktop DACL.");
+                        }
+                        finally
+                        {
+                            Marshal.FreeHGlobal(updatedBuffer);
+                        }
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(descriptorBuffer);
+                    }
+                }
+            }
+            '@
+
+                [GameDeskInteractiveDesktopAcl]::Apply($sid, $allow)
+                [IO.File]::WriteAllText($resultPath, 'OK')
+            }
+            catch {
+                [IO.File]::WriteAllText($resultPath, $_.ToString() + [Environment]::NewLine + $_.ScriptStackTrace)
+                exit 1
+            }
+            """;
+
+        var powershell = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+        if (!File.Exists(powershell))
+            throw new FileNotFoundException("Windows PowerShell is required to update the interactive desktop ACL.", powershell);
+
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        IntPtr serviceToken = IntPtr.Zero;
+        IntPtr systemToken = IntPtr.Zero;
+        IntPtr environment = IntPtr.Zero;
+        IntPtr desktopName = IntPtr.Zero;
+        ProcessInformation processInfo = default;
+
+        try
+        {
+            if (!OpenProcessToken(GetCurrentProcess(), TokenAllAccess, out serviceToken))
+                throw NativeFailure("Windows could not open the LocalSystem service token for the desktop ACL helper.");
+            if (!DuplicateTokenEx(serviceToken, TokenAllAccess, IntPtr.Zero, SecurityImpersonation,
+                    TokenPrimary, out systemToken))
+                throw NativeFailure("Windows could not duplicate the LocalSystem token for the desktop ACL helper.");
+            if (!SetTokenInformation(systemToken, TokenSessionId, ref sessionId, sizeof(uint)))
+                throw NativeFailure("Windows could not assign the desktop ACL helper to the customer's interactive session.");
+            if (!CreateEnvironmentBlock(out environment, systemToken, false))
+                throw NativeFailure("Windows could not create the LocalSystem environment for the desktop ACL helper.");
+
+            var startupInfo = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };
+            desktopName = Marshal.StringToHGlobalUni(@"winsta0\default");
+            startupInfo.Desktop = desktopName;
+
+            var commandLine = new StringBuilder(
+                QuoteWindowsArgument(powershell) +
+                " -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " +
+                encoded);
+            if (!CreateProcessAsUser(systemToken, powershell, commandLine,
+                    IntPtr.Zero, IntPtr.Zero, false,
+                    CreateUnicodeEnvironment | CreateNoWindow,
+                    environment, Path.GetDirectoryName(powershell)!, ref startupInfo, out processInfo))
+                throw NativeFailure("Windows could not start the LocalSystem helper in the customer's interactive desktop session.");
+
+            var waitResult = WaitForSingleObject(processInfo.Process, 30_000);
+            if (waitResult != 0)
+            {
+                TerminateProcess(processInfo.Process, 1);
+                WaitForSingleObject(processInfo.Process, 5_000);
+                throw new TimeoutException("The LocalSystem desktop ACL helper timed out.");
+            }
+
+            if (!GetExitCodeProcess(processInfo.Process, out var exitCode))
+                throw NativeFailure("Windows could not read the desktop ACL helper exit code.");
+
+            var detail = File.Exists(resultPath) ? File.ReadAllText(resultPath) : "No helper diagnostic file was produced.";
+            if (exitCode != 0 || !string.Equals(detail.Trim(), "OK", StringComparison.Ordinal))
+                throw new InvalidOperationException(
+                    $"Windows could not {(allow ? "grant" : "revoke")} the disposable customer access to WinSta0\\Default (helper exit {exitCode}): {detail}");
+        }
+        finally
+        {
+            if (processInfo.Thread != IntPtr.Zero)
+                CloseHandle(processInfo.Thread);
+            if (processInfo.Process != IntPtr.Zero)
+                CloseHandle(processInfo.Process);
+            if (desktopName != IntPtr.Zero)
+                Marshal.FreeHGlobal(desktopName);
+            if (environment != IntPtr.Zero)
+                DestroyEnvironmentBlock(environment);
+            if (systemToken != IntPtr.Zero)
+                CloseHandle(systemToken);
+            if (serviceToken != IntPtr.Zero)
+                CloseHandle(serviceToken);
+            try { File.Delete(resultPath); } catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static string QuoteWindowsArgument(string value)
+    {
+        if (value.Length > 0 && !value.Any(char.IsWhiteSpace) && !value.Contains('"'))
+            return value;
+
+        var result = new StringBuilder(value.Length + 2);
+        result.Append('"');
+        var backslashes = 0;
+        foreach (var character in value)
+        {
+            if (character == '\\')
+            {
+                backslashes++;
+                continue;
+            }
+            if (character == '"')
+            {
+                result.Append('\\', backslashes * 2 + 1);
+                result.Append('"');
+                backslashes = 0;
+                continue;
+            }
+            result.Append('\\', backslashes);
+            backslashes = 0;
+            result.Append(character);
+        }
+        result.Append('\\', backslashes * 2);
+        result.Append('"');
+        return result.ToString();
+    }
+
     private static bool TryDeleteProfileThroughCim(string sid, string profilePath, out string failure)
     {
         var safeSid = sid.Replace("'", "''", StringComparison.Ordinal);
@@ -801,6 +1108,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         Guid sessionId,
         string userName,
         string sid,
+        uint interactiveSessionId,
         IntPtr token,
         IntPtr profileHandle,
         string profilePath)
@@ -808,6 +1116,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         public Guid SessionId { get; } = sessionId;
         public string UserName { get; } = userName;
         public string Sid { get; } = sid;
+        public uint InteractiveSessionId { get; } = interactiveSessionId;
         public IntPtr Token { get; } = token;
         public IntPtr ProfileHandle { get; set; } = profileHandle;
         public string ProfilePath { get; } = profilePath;
@@ -925,6 +1234,13 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     private static extern bool LogonUser(string userName, string domain, IntPtr password,
         int logonType, int logonProvider, out IntPtr token);
 
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
     [DllImport("advapi32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DuplicateTokenEx(IntPtr existingToken, uint desiredAccess,
@@ -1003,6 +1319,10 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
