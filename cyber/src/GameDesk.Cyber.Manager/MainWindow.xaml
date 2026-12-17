@@ -359,6 +359,120 @@
                         </StackPanel>
                     </Grid>
                 </TabItem>
+                <TabItem Header="Cashier">
+                    <Grid Margin="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Border Grid.Row="0" Padding="12" Margin="0,0,0,10"
+                                Background="{StaticResource SurfaceRaisedBrush}" CornerRadius="10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="2*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                                    <TextBlock Text="SHIFT STATUS" FontWeight="Bold" FontSize="11"
+                                               Foreground="{StaticResource SecondaryBrush}"/>
+                                    <TextBlock x:Name="CashierShiftStatusText" Text="Checking shift..."
+                                               FontSize="18" FontWeight="Bold" Margin="0,5,0,3"/>
+                                    <TextBlock x:Name="CashierShiftSummaryText" Text="Cash totals will appear here."
+                                               Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                                    <TextBlock Text="OPEN SHIFT • FLOAT (EGP)" Foreground="{StaticResource MutedBrush}"
+                                               FontSize="10" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="OpeningFloatBox" Text="0" Margin="0,0,0,7"/>
+                                    <Button x:Name="OpenShiftButton" Content="Open shift"
+                                            Click="OpenShiftButton_Click"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="CLOSE SHIFT • COUNTED CASH (EGP)" Foreground="{StaticResource MutedBrush}"
+                                               FontSize="10" Margin="0,0,0,5"/>
+                                    <TextBox x:Name="CountedCashBox" Text="0" Margin="0,0,0,7"/>
+                                    <Button x:Name="CloseShiftButton" Content="Close shift"
+                                            Click="CloseShiftButton_Click" Background="#8F3038"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <Grid Grid.Row="1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.6*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <DataGrid x:Name="UnpaidSessionsGrid" Grid.Column="0" AutoGenerateColumns="False"
+                                      IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single"
+                                      SelectionChanged="UnpaidSessionsGrid_SelectionChanged"
+                                      Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"
+                                      BorderThickness="0" RowHeaderWidth="0" RowHeight="40"
+                                      AlternatingRowBackground="#172438" RowBackground="#131D2D">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="DEVICE" Binding="{Binding DeviceName}" Width="*"/>
+                                    <DataGridTextColumn Header="ENDED" Binding="{Binding EndedText}" Width="1.2*"/>
+                                    <DataGridTextColumn Header="PLAY TIME" Binding="{Binding ActiveText}" Width="*"/>
+                                    <DataGridTextColumn Header="DUE (EGP)" Binding="{Binding AmountText}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <Border Grid.Column="1" Margin="12,0,0,0" Padding="14"
+                                    Background="{StaticResource SurfaceRaisedBrush}" CornerRadius="10">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                    <StackPanel>
+                                        <TextBlock Text="CHECKOUT" FontWeight="Bold" FontSize="12"
+                                                   Foreground="{StaticResource SecondaryBrush}"/>
+                                        <TextBlock x:Name="CheckoutSelectionText" Text="Select an unpaid session."
+                                                   Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                                                   Margin="0,7,0,10"/>
+                                        <TextBlock Text="Payment method" Foreground="{StaticResource MutedBrush}"/>
+                                        <ComboBox x:Name="PaymentMethodBox" SelectedIndex="0" Margin="0,4,0,8">
+                                            <ComboBoxItem Content="Cash"/>
+                                            <ComboBoxItem Content="Card"/>
+                                            <ComboBoxItem Content="Wallet"/>
+                                            <ComboBoxItem Content="Transfer"/>
+                                        </ComboBox>
+                                        <TextBlock Text="Received amount (EGP)" Foreground="{StaticResource MutedBrush}"/>
+                                        <TextBox x:Name="ReceivedAmountBox" Text="0" Margin="0,4,0,8"/>
+                                        <Button x:Name="CheckoutButton" Content="Collect payment &amp; create invoice"
+                                                Click="CheckoutButton_Click"/>
+                                        <TextBlock x:Name="ReceiptStatusText" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource SecondaryBrush}" Margin="0,8,0,12"/>
+                                        <Separator Margin="0,5,0,10"/>
+                                        <TextBlock Text="ADD SHIFT EXPENSE" FontWeight="Bold" FontSize="12"
+                                                   Foreground="{StaticResource SecondaryBrush}"/>
+                                        <TextBox x:Name="ExpenseDescriptionBox" ToolTip="Expense description"
+                                                 Margin="0,7,0,6"/>
+                                        <ComboBox x:Name="ExpenseMethodBox" SelectedIndex="0" Margin="0,0,0,6">
+                                            <ComboBoxItem Content="Cash"/>
+                                            <ComboBoxItem Content="Card"/>
+                                            <ComboBoxItem Content="Wallet"/>
+                                            <ComboBoxItem Content="Transfer"/>
+                                        </ComboBox>
+                                        <TextBox x:Name="ExpenseAmountBox" Text="0" Margin="0,0,0,7"/>
+                                        <Button Content="Record expense" Click="AddExpenseButton_Click"
+                                                Background="{StaticResource SurfaceRaisedBrush}"/>
+                                        <TextBlock x:Name="ExpenseStatusText" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource MutedBrush}" Margin="0,7,0,0"/>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </Border>
+                        </Grid>
+                        <Border Grid.Row="2" Padding="10" Margin="0,10,0,0"
+                                Background="{StaticResource SurfaceRaisedBrush}" CornerRadius="10">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="DAILY REPORT" FontWeight="Bold" FontSize="11"
+                                               Foreground="{StaticResource SecondaryBrush}" Margin="0,0,12,0"/>
+                                    <DatePicker x:Name="DailyReportDatePicker" Width="130"/>
+                                    <Button Content="Load report" Click="LoadDailyReportButton_Click" Margin="8,0,0,0"/>
+                                </StackPanel>
+                                <TextBlock x:Name="DailyReportText" Text="Select a date to view paid sales and expenses."
+                                           TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,7,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </TabItem>
             </TabControl>
 
             <DockPanel Grid.Row="3" Margin="0,16,0,0">

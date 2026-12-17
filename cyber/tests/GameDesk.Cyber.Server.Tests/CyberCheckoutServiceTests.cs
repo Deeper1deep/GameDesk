@@ -93,7 +93,7 @@ public sealed class CyberCheckoutServiceTests
         Assert.Equal(session.Id, savedInvoice.SessionId);
 
         var report = await service.GetDailyReportAsync(
-            DateOnly.FromDateTime(DateTime.UtcNow), CancellationToken.None);
+            DateOnly.FromDateTime(DateTime.Now), CancellationToken.None);
         Assert.Equal(850, report.TotalSalesMinor);
         Assert.Equal(850, report.CashSalesMinor);
         Assert.Equal(200, report.TotalExpensesMinor);

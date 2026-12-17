@@ -68,6 +68,31 @@ public sealed record CyberSessionSummary(
     long HourlyRateMinor,
     long? PlannedDurationMilliseconds);
 
+public sealed record CyberInvoice(
+    Guid PaymentId, string InvoiceNumber, Guid SessionId, string DeviceName,
+    DateTimeOffset SessionStartedAtUtc, DateTimeOffset SessionEndedAtUtc,
+    long ActiveMilliseconds, long AmountMinor, string PaymentMethod,
+    long ReceivedMinor, long ChangeMinor, string CashierDisplayName, DateTimeOffset PaidAtUtc);
+
+public sealed record CyberShift(
+    Guid? ShiftId, bool IsOpen, string? OpenedBy, DateTimeOffset? OpenedAtUtc,
+    long OpeningFloatMinor, long CashPaymentsMinor, long CashExpensesMinor,
+    long ExpectedCashMinor, DateTimeOffset? ClosedAtUtc,
+    long? CountedCashMinor, long? CashDifferenceMinor);
+
+public sealed record CyberExpense(
+    Guid ExpenseId, string Description, string PaymentMethod, long AmountMinor, DateTimeOffset CreatedAtUtc);
+
+public sealed record CyberCompletedSession(
+    Guid SessionId, Guid DeviceId, string DeviceName, DateTimeOffset StartedAtUtc,
+    DateTimeOffset? EndedAtUtc, long ActiveMilliseconds, long AmountDueMinor,
+    bool IsPaid, string? InvoiceNumber);
+
+public sealed record CyberDailyReport(
+    DateOnly Date, long TotalSalesMinor, long CashSalesMinor, long CardSalesMinor,
+    long WalletSalesMinor, long TransferSalesMinor, long TotalExpensesMinor,
+    long CashExpensesMinor, long NetRevenueMinor, int PaidSessionsCount);
+
 public sealed record CyberGameCatalogItem(
     Guid GameId,
     string Name,
@@ -351,6 +376,45 @@ public sealed class CyberApiClient : IDisposable
     public Task<IReadOnlyList<CyberSessionSummary>> GetOpenSessionsAsync(
         CancellationToken cancellationToken = default) =>
         GetAuthorizedListAsync<CyberSessionSummary>("api/v1/sessions/open", cancellationToken);
+
+    public Task<IReadOnlyList<CyberCompletedSession>> GetCompletedSessionsAsync(
+        CancellationToken cancellationToken = default) =>
+        GetAuthorizedListAsync<CyberCompletedSession>("api/v1/sessions/completed", cancellationToken);
+
+    public Task<CyberShift> GetCurrentShiftAsync(CancellationToken cancellationToken = default) =>
+        GetAuthorizedAsync<CyberShift>("api/v1/shifts/current", cancellationToken);
+
+    public Task<CyberShift> OpenShiftAsync(long openingFloatMinor, CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<CyberShift>(
+            "api/v1/shifts/open", new { openingFloatMinor }, cancellationToken);
+
+    public Task<CyberShift> CloseShiftAsync(long countedCashMinor, CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<CyberShift>(
+            "api/v1/shifts/close", new { countedCashMinor }, cancellationToken);
+
+    public Task<CyberInvoice> CheckoutSessionAsync(
+        Guid sessionId, string paymentMethod, long receivedMinor, Guid idempotencyKey,
+        CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<CyberInvoice>(
+            $"api/v1/sessions/{sessionId:D}/checkout",
+            new { paymentMethod, receivedMinor, idempotencyKey },
+            cancellationToken);
+
+    public Task<CyberInvoice> GetInvoiceAsync(
+        string invoiceNumber, CancellationToken cancellationToken = default) =>
+        GetAuthorizedAsync<CyberInvoice>(
+            $"api/v1/invoices/{Uri.EscapeDataString(invoiceNumber)}", cancellationToken);
+
+    public Task<CyberExpense> AddExpenseAsync(
+        string description, string paymentMethod, long amountMinor,
+        CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<CyberExpense>(
+            "api/v1/expenses", new { description, paymentMethod, amountMinor }, cancellationToken);
+
+    public Task<CyberDailyReport> GetDailyReportAsync(
+        DateOnly date, CancellationToken cancellationToken = default) =>
+        GetAuthorizedAsync<CyberDailyReport>(
+            $"api/v1/reports/day?date={date:yyyy-MM-dd}", cancellationToken);
 
     public Task<CyberSessionSummary> StartSessionAsync(
         Guid deviceId,

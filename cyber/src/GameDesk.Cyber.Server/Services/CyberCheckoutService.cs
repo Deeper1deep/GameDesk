@@ -66,7 +66,7 @@ public sealed record CyberCompletedSessionView(
     string? InvoiceNumber);
 
 public sealed record CyberDailyReportView(
-    DateOnly DateUtc,
+    DateOnly Date,
     long TotalSalesMinor,
     long CashSalesMinor,
     long CardSalesMinor,
@@ -150,7 +150,7 @@ public sealed class CyberCheckoutService(
             ShiftId = shift.Id,
             CashierUserId = cashier.Id,
             IdempotencyKey = idempotencyKey,
-            InvoiceNumber = $"GDC-{now:yyyyMMdd}-{Guid.NewGuid():N}"[..22].ToUpperInvariant(),
+            InvoiceNumber = $"GDC-{now:yyyyMMdd}-{Guid.NewGuid():N}".Substring(0, 22).ToUpperInvariant(),
             PaymentMethod = method,
             AmountMinor = amount,
             ReceivedMinor = receivedMinor,
@@ -341,8 +341,10 @@ public sealed class CyberCheckoutService(
         DateOnly dateUtc,
         CancellationToken cancellationToken)
     {
-        var fromUtc = new DateTimeOffset(dateUtc.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
-        var toUtc = fromUtc.AddDays(1);
+        var localStart = DateTime.SpecifyKind(date.ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+        var localEnd = DateTime.SpecifyKind(date.AddDays(1).ToDateTime(TimeOnly.MinValue), DateTimeKind.Unspecified);
+        var fromUtc = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localStart, TimeZoneInfo.Local));
+        var toUtc = new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localEnd, TimeZoneInfo.Local));
         var payments = database.Payments.AsNoTracking()
             .Where(x => x.PaidAtUtc >= fromUtc && x.PaidAtUtc < toUtc);
         var expenses = database.Expenses.AsNoTracking()
@@ -363,7 +365,7 @@ public sealed class CyberCheckoutService(
         var count = await payments.CountAsync(cancellationToken);
 
         return new CyberDailyReportView(
-            dateUtc, total, cash, card, wallet, transfer,
+            date, total, cash, card, wallet, transfer,
             totalExpenses, cashExpenses, total - totalExpenses, count);
     }
 

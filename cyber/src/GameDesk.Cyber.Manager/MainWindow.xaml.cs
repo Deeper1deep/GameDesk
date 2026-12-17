@@ -14,6 +14,7 @@ public partial class MainWindow : Window
     private readonly ManagerSessionStore _sessionStore = new();
     private readonly ObservableCollection<DeviceRow> _devices = [];
     private readonly ObservableCollection<SessionRow> _sessions = [];
+    private readonly ObservableCollection<UnpaidSessionRow> _unpaidSessions = [];
     private readonly ObservableCollection<GameRow> _games = [];
     private readonly ObservableCollection<CyberGameReleaseView> _gameReleases = [];
     private readonly ObservableCollection<CyberGameDeploymentView> _gameDeployments = [];
@@ -27,6 +28,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         DevicesGrid.ItemsSource = _devices;
         SessionsGrid.ItemsSource = _sessions;
+        UnpaidSessionsGrid.ItemsSource = _unpaidSessions;
+        DailyReportDatePicker.SelectedDate = DateTime.Today;
         GameCatalogGrid.ItemsSource = _games;
         GameTargetDeviceBox.ItemsSource = _devices;
         GameReleasesListBox.ItemsSource = _gameReleases;
@@ -168,6 +171,7 @@ public partial class MainWindow : Window
         {
             await RefreshDevicesAsync();
             await RefreshSessionsAsync();
+            await RefreshCashierAsync();
             await RefreshGamesAsync();
             ServerStatusText.Text = $"Connected • {_session?.ServerUrl}";
         }
@@ -206,6 +210,7 @@ public partial class MainWindow : Window
         await RefreshDevicesAsync();
         await RefreshSessionsAsync();
         await RefreshPricingAsync();
+        await RefreshCashierAsync();
         await RefreshGamesAsync();
         await RefreshGameDepotAsync();
     }
@@ -239,6 +244,38 @@ public partial class MainWindow : Window
         _sessions.Clear();
         foreach (var session in sessions)
             _sessions.Add(new SessionRow(session));
+    }
+
+    private async Task RefreshCashierAsync()
+    {
+        if (_api is null) return;
+
+        var shift = await _api.GetCurrentShiftAsync();
+        CashierShiftStatusText.Text = shift.IsOpen
+            ? $"OPEN • {shift.OpenedAtUtc?.ToLocalTime():g}"
+            : "NO OPEN SHIFT";
+        CashierShiftSummaryText.Text = shift.IsOpen
+            ? $"Opened by {shift.OpenedBy}. Expected drawer: {FromMinorUnits(shift.ExpectedCashMinor)} EGP " +
+              $"(cash sales {FromMinorUnits(shift.CashPaymentsMinor)} − cash expenses {FromMinorUnits(shift.CashExpensesMinor)} + float {FromMinorUnits(shift.OpeningFloatMinor)})."
+            : "Open a shift before receiving payments or recording expenses.";
+        OpenShiftButton.IsEnabled = !shift.IsOpen;
+        CloseShiftButton.IsEnabled = shift.IsOpen;
+        CheckoutButton.IsEnabled = shift.IsOpen;
+
+        var selectedSessionId = (UnpaidSessionsGrid.SelectedItem as UnpaidSessionRow)?.SessionId;
+        var completed = await _api.GetCompletedSessionsAsync();
+        _unpaidSessions.Clear();
+        foreach (var session in completed.Where(x => !x.IsPaid))
+            _unpaidSessions.Add(new UnpaidSessionRow(session));
+
+        UnpaidSessionsGrid.SelectedItem = selectedSessionId is { } selected
+            ? _unpaidSessions.FirstOrDefault(x => x.SessionId == selected)
+            : null;
+        if (UnpaidSessionsGrid.SelectedItem is null && _unpaidSessions.Count > 0)
+            UnpaidSessionsGrid.SelectedIndex = 0;
+
+        if (_unpaidSessions.Count == 0)
+            CheckoutSelectionText.Text = "No completed unpaid sessions.";
     }
 
     private async Task RefreshGamesAsync()
@@ -573,6 +610,185 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void OpenShiftButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (!decimal.TryParse(OpeningFloatBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var openingFloat) ||
+            openingFloat < 0)
+        {
+            ExpenseStatusText.Text = "Enter a valid opening float.";
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            await _api.OpenShiftAsync(ToMinorUnits(openingFloat));
+            await RefreshCashierAsync();
+            DashboardMessageText.Text = "Cashier shift opened.";
+        }
+        catch (Exception exception)
+        {
+            DashboardMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async void CloseShiftButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (!decimal.TryParse(CountedCashBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var countedCash) ||
+            countedCash < 0)
+        {
+            DashboardMessageText.Text = "Enter the actual cash counted in the drawer.";
+            return;
+        }
+
+        if (MessageBox.Show(
+                "Close the current shift using the cash amount you counted? This cannot be undone.",
+                "Close cashier shift",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+
+        SetBusy(true);
+        try
+        {
+            var closed = await _api.CloseShiftAsync(ToMinorUnits(countedCash));
+            var difference = closed.CashDifferenceMinor.GetValueOrDefault();
+            DashboardMessageText.Text =
+                $"Shift closed. Drawer difference: {FromMinorUnits(difference)} EGP.";
+            await RefreshCashierAsync();
+        }
+        catch (Exception exception)
+        {
+            DashboardMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private void UnpaidSessionsGrid_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (UnpaidSessionsGrid.SelectedItem is not UnpaidSessionRow selected)
+            return;
+
+        CheckoutSelectionText.Text =
+            $"{selected.DeviceName} • {selected.ActiveText} played • {selected.AmountText} EGP due.";
+        ReceivedAmountBox.Text = selected.AmountValue.ToString("0.00", CultureInfo.CurrentCulture);
+    }
+
+    private async void CheckoutButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (UnpaidSessionsGrid.SelectedItem is not UnpaidSessionRow selected)
+        {
+            ReceiptStatusText.Text = "Select a completed unpaid session first.";
+            return;
+        }
+
+        if (!decimal.TryParse(ReceivedAmountBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var received) ||
+            received < 0)
+        {
+            ReceiptStatusText.Text = "Enter a valid received amount.";
+            return;
+        }
+
+        var method = (PaymentMethodBox.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content?.ToString() ?? "Cash";
+        if (MessageBox.Show(
+                $"Collect {FromMinorUnits(selected.AmountMinor)} EGP for {selected.DeviceName} by {method}?",
+                "Confirm checkout",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
+        SetBusy(true);
+        try
+        {
+            var invoice = await _api.CheckoutSessionAsync(
+                selected.SessionId, method, ToMinorUnits(received), Guid.NewGuid());
+            ReceiptStatusText.Text =
+                $"Invoice {invoice.InvoiceNumber}\nPaid: {FromMinorUnits(invoice.AmountMinor)} EGP • " +
+                $"Received: {FromMinorUnits(invoice.ReceivedMinor)} EGP • Change: {FromMinorUnits(invoice.ChangeMinor)} EGP";
+            await RefreshCashierAsync();
+        }
+        catch (Exception exception)
+        {
+            ReceiptStatusText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async void AddExpenseButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (!decimal.TryParse(ExpenseAmountBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var amount) ||
+            amount <= 0)
+        {
+            ExpenseStatusText.Text = "Enter an expense amount greater than zero.";
+            return;
+        }
+
+        var description = ExpenseDescriptionBox.Text.Trim();
+        var method = (ExpenseMethodBox.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content?.ToString() ?? "Cash";
+        SetBusy(true);
+        try
+        {
+            var expense = await _api.AddExpenseAsync(description, method, ToMinorUnits(amount));
+            ExpenseStatusText.Text = $"Recorded {expense.Description}: {FromMinorUnits(expense.AmountMinor)} EGP.";
+            ExpenseDescriptionBox.Clear();
+            ExpenseAmountBox.Text = "0";
+            await RefreshCashierAsync();
+        }
+        catch (Exception exception)
+        {
+            ExpenseStatusText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async void LoadDailyReportButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (DailyReportDatePicker.SelectedDate is not { } selectedDate)
+        {
+            DailyReportText.Text = "Choose a report date.";
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            var report = await _api.GetDailyReportAsync(DateOnly.FromDateTime(selectedDate));
+            DailyReportText.Text =
+                $"Sales: {FromMinorUnits(report.TotalSalesMinor)} EGP " +
+                $"(Cash {FromMinorUnits(report.CashSalesMinor)}, Card {FromMinorUnits(report.CardSalesMinor)}, " +
+                $"Wallet {FromMinorUnits(report.WalletSalesMinor)}, Transfer {FromMinorUnits(report.TransferSalesMinor)}) • " +
+                $"Expenses: {FromMinorUnits(report.TotalExpensesMinor)} EGP • " +
+                $"Net: {FromMinorUnits(report.NetRevenueMinor)} EGP • " +
+                $"Paid sessions: {report.PaidSessionsCount:N0}.";
+        }
+        catch (Exception exception)
+        {
+            DailyReportText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     private async void StartSessionButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
@@ -900,6 +1116,7 @@ public partial class MainWindow : Window
             _api = null;
             _devices.Clear();
             _sessions.Clear();
+            _unpaidSessions.Clear();
             _games.Clear();
             _refreshTimer.Stop();
             PairingCodeText.Text = string.Empty;
@@ -1006,6 +1223,29 @@ public sealed class GameRow
     public int SortOrder { get; }
     public bool IsEnabled { get; }
     public int InstalledDeviceCount { get; }
+}
+
+public sealed class UnpaidSessionRow
+{
+    public UnpaidSessionRow(CyberCompletedSession session)
+    {
+        SessionId = session.SessionId;
+        DeviceName = session.DeviceName;
+        EndedText = session.EndedAtUtc?.ToLocalTime().ToString("g") ?? "—";
+        var active = TimeSpan.FromMilliseconds(Math.Max(0, session.ActiveMilliseconds));
+        ActiveText = $"{(long)active.TotalHours:00}:{active.Minutes:00}";
+        AmountMinor = session.AmountDueMinor;
+        AmountValue = AmountMinor / 100m;
+        AmountText = AmountValue.ToString("N2", CultureInfo.CurrentCulture);
+    }
+
+    public Guid SessionId { get; }
+    public string DeviceName { get; }
+    public string EndedText { get; }
+    public string ActiveText { get; }
+    public long AmountMinor { get; }
+    public decimal AmountValue { get; }
+    public string AmountText { get; }
 }
 
 public sealed class SessionRow
