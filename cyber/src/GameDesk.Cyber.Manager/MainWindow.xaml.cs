@@ -922,6 +922,197 @@ public partial class MainWindow : Window
         }
     }
 
+    private async Task RefreshManagedUsersAsync()
+    {
+        if (_api is null) return;
+
+        var selectedId = (ManagedUsersGrid.SelectedItem as CyberManagedUser)?.Id;
+        var users = await _api.GetManagedUsersAsync();
+        _managedUsers.Clear();
+        foreach (var user in users)
+            _managedUsers.Add(user);
+
+        ManagedUsersGrid.SelectedItem = selectedId is { } id
+            ? _managedUsers.FirstOrDefault(x => x.Id == id)
+            : null;
+    }
+
+    private async Task RefreshAuditAsync()
+    {
+        if (_api is null) return;
+
+        var entries = await _api.GetAuditEntriesAsync(100);
+        _auditRows.Clear();
+        foreach (var entry in entries)
+            _auditRows.Add(new CyberAuditRow(entry));
+    }
+
+    private void ManagedUsersGrid_SelectionChanged(
+        object sender,
+        System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (ManagedUsersGrid.SelectedItem is not CyberManagedUser user)
+            return;
+
+        ManagedUserNameBox.Text = user.UserName;
+        ManagedUserNameBox.IsEnabled = false;
+        ManagedUserDisplayNameBox.Text = user.DisplayName;
+        ManagedUserRoleBox.SelectedItem = ManagedUserRoleBox.Items
+            .OfType<ComboBoxItem>()
+            .FirstOrDefault(item => string.Equals(
+                item.Content?.ToString(), user.Role, StringComparison.OrdinalIgnoreCase));
+        ManagedUserEnabledBox.IsChecked = user.IsEnabled;
+        ManagedUserPasswordBox.Clear();
+        ManagedUserStatusText.Text = $"Editing {user.DisplayName} ({user.Role}).";
+    }
+
+    private void NewManagedUserButton_Click(object sender, RoutedEventArgs e)
+    {
+        ManagedUsersGrid.SelectedItem = null;
+        ManagedUserNameBox.IsEnabled = true;
+        ManagedUserNameBox.Clear();
+        ManagedUserDisplayNameBox.Clear();
+        ManagedUserRoleBox.SelectedIndex = 0;
+        ManagedUserEnabledBox.IsChecked = true;
+        ManagedUserPasswordBox.Clear();
+        ManagedUserStatusText.Text = "Enter the new account details.";
+    }
+
+    private string SelectedManagedRole() =>
+        (ManagedUserRoleBox.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Cashier";
+
+    private async void CreateManagedUserButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+
+        var userName = ManagedUserNameBox.Text.Trim();
+        var displayName = ManagedUserDisplayNameBox.Text.Trim();
+        var password = ManagedUserPasswordBox.Password;
+        var role = SelectedManagedRole();
+        if (userName.Length is < 3 or > 40 ||
+            displayName.Length is < 2 or > 120 ||
+            password.Length is < 12 or > 256)
+        {
+            ManagedUserStatusText.Text =
+                "Enter a username (3–40 characters), display name (2–120), and password (at least 12 characters).";
+            return;
+        }
+
+        if (MessageBox.Show(
+                $"Create {role} account '{userName}'?",
+                "Create shop user",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question) != MessageBoxResult.Yes)
+            return;
+
+        SetBusy(true);
+        try
+        {
+            var created = await _api.CreateManagedUserAsync(userName, displayName, password, role);
+            ManagedUserPasswordBox.Clear();
+            ManagedUserStatusText.Text = $"Created {created.DisplayName} ({created.Role}).";
+            await RefreshManagedUsersAsync();
+            await RefreshAuditAsync();
+            ManagedUsersGrid.SelectedItem = _managedUsers.FirstOrDefault(x => x.Id == created.Id);
+        }
+        catch (Exception exception)
+        {
+            ManagedUserPasswordBox.Clear();
+            ManagedUserStatusText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async void SaveManagedUserButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (ManagedUsersGrid.SelectedItem is not CyberManagedUser selected)
+        {
+            ManagedUserStatusText.Text = "Select an existing account first.";
+            return;
+        }
+
+        var displayName = ManagedUserDisplayNameBox.Text.Trim();
+        if (displayName.Length is < 2 or > 120)
+        {
+            ManagedUserStatusText.Text = "Display name must contain 2–120 characters.";
+            return;
+        }
+
+        var role = SelectedManagedRole();
+        var enabled = ManagedUserEnabledBox.IsChecked == true;
+        if (MessageBox.Show(
+                $"Save changes to '{selected.UserName}'? Existing sign-ins are revoked when the role or enabled state changes.",
+                "Update shop user",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+
+        SetBusy(true);
+        try
+        {
+            var saved = await _api.UpdateManagedUserAsync(
+                selected.Id, displayName, role, enabled);
+            ManagedUserStatusText.Text = $"Saved {saved.DisplayName}.";
+            await RefreshManagedUsersAsync();
+            await RefreshAuditAsync();
+            ManagedUsersGrid.SelectedItem = _managedUsers.FirstOrDefault(x => x.Id == saved.Id);
+        }
+        catch (Exception exception)
+        {
+            ManagedUserStatusText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private async void ResetManagedUserPasswordButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (ManagedUsersGrid.SelectedItem is not CyberManagedUser selected)
+        {
+            ManagedUserStatusText.Text = "Select an account before resetting its password.";
+            return;
+        }
+
+        var newPassword = ManagedUserPasswordBox.Password;
+        if (newPassword.Length is < 12 or > 256)
+        {
+            ManagedUserStatusText.Text = "Password must contain at least 12 characters.";
+            return;
+        }
+
+        if (MessageBox.Show(
+                $"Reset the password for '{selected.UserName}'? All of that user's existing sign-ins will be revoked.",
+                "Reset shop user password",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+
+        SetBusy(true);
+        try
+        {
+            await _api.ResetManagedUserPasswordAsync(selected.Id, newPassword);
+            ManagedUserPasswordBox.Clear();
+            ManagedUserStatusText.Text = $"Password reset for {selected.UserName}.";
+            await RefreshAuditAsync();
+        }
+        catch (Exception exception)
+        {
+            ManagedUserPasswordBox.Clear();
+            ManagedUserStatusText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     private async void StartSessionButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
