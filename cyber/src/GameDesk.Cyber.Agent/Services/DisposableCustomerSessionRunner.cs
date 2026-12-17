@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
 namespace GameDesk.Cyber.Agent.Services;
@@ -39,6 +40,10 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     private const uint Infinite = 0xFFFFFFFF;
     private const int NerrUserExists = 2224;
     private const int ErrorMemberInAlias = 1378;
+    private const int ErrorMoreData = 234;
+    private const uint UserFilterNormalAccount = 0x0002;
+    private const string DisposableAccountComment = "Temporary GameDesk Cyber customer session account";
+    private const string ProfileListRegistryPath = @"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList";
 
     private readonly SemaphoreSlim gate = new(1, 1);
     private CustomerProfile? customerProfile;
@@ -82,6 +87,130 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             gate.Wait();
             try { return lastGameExitCode; }
             finally { gate.Release(); }
+        }
+    }
+
+    /// <summary>
+    /// Removes abandoned GameDesk-owned temporary accounts left behind by an
+    /// Agent crash or forced service stop. A profile is removed only when its
+    /// account marker, SID registration, exact expected path, and unloaded
+    /// Win32_UserProfile state all agree.
+    /// </summary>
+    public async Task<int> RecoverAbandonedCustomerProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        if (!OperatingSystem.IsWindows())
+            return 0;
+
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (customerProfile is not null || activeGame is not null)
+                return 0;
+
+            var profilesDirectory = GetProfilesDirectory();
+            var candidates = EnumerateDisposableCustomerAccounts();
+            var recovered = 0;
+
+            foreach (var candidate in candidates)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var sid = TryGetAccountSidByName(candidate.Name);
+                if (string.IsNullOrWhiteSpace(sid) ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(sid, @"^S-1-5-21-(\\d+-){2}\\d+-\\d+$"))
+                {
+                    logger.LogWarning(
+                        "Skipped abandoned GameDesk customer account {AccountName}: its local account SID could not be verified.",
+                        candidate.Name);
+                    continue;
+                }
+
+                var expectedProfilePath = Path.GetFullPath(Path.Combine(profilesDirectory, candidate.Name));
+                if (TryGetRegisteredProfilePath(sid, out var registeredProfilePath))
+                {
+                    if (string.IsNullOrWhiteSpace(registeredProfilePath) ||
+                        !PathsEqual(registeredProfilePath, expectedProfilePath))
+                    {
+                        logger.LogWarning(
+                            "Skipped abandoned GameDesk customer account {AccountName}: its registered profile path did not match the exact GameDesk profile path.",
+                            candidate.Name);
+                        continue;
+                    }
+                }
+                else if (Directory.Exists(expectedProfilePath))
+                {
+                    // Never recursively remove an unregistered directory. It may
+                    // have been replaced or repurposed after the account vanished.
+                    logger.LogWarning(
+                        "Skipped abandoned GameDesk customer account {AccountName}: an unregistered profile directory still exists.",
+                        candidate.Name);
+                    continue;
+                }
+
+                if (Directory.Exists(expectedProfilePath))
+                {
+                    try
+                    {
+                        if ((File.GetAttributes(expectedProfilePath) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            logger.LogWarning(
+                                "Skipped abandoned GameDesk customer account {AccountName}: the profile path is a reparse point.",
+                                candidate.Name);
+                            continue;
+                        }
+                    }
+                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                    {
+                        logger.LogWarning(
+                            exception,
+                            "Skipped abandoned GameDesk customer account {AccountName}: its profile path could not be safely inspected.",
+                            candidate.Name);
+                        continue;
+                    }
+                }
+
+                // This helper refuses a profile that is Loaded, Special, has a
+                // positive RefCount, or whose SID/path differs from the exact
+                // candidate. It never deletes arbitrary profile directories.
+                if (!TryDeleteProfileThroughCim(sid, expectedProfilePath, out var profileFailure))
+                {
+                    logger.LogWarning(
+                        "Skipped abandoned GameDesk customer account {AccountName}: profile cleanup was refused: {Reason}",
+                        candidate.Name,
+                        profileFailure);
+                    continue;
+                }
+
+                if (Directory.Exists(expectedProfilePath) ||
+                    TryGetRegisteredProfilePath(sid, out _))
+                {
+                    logger.LogWarning(
+                        "Skipped abandoned GameDesk customer account {AccountName}: Windows still reports profile data after cleanup.",
+                        candidate.Name);
+                    continue;
+                }
+
+                var deleteResult = NetUserDel(null, candidate.Name);
+                if (deleteResult != 0 && deleteResult != 2221)
+                {
+                    logger.LogWarning(
+                        "Could not remove abandoned GameDesk customer account {AccountName} (NetUserDel {Result}).",
+                        candidate.Name,
+                        deleteResult);
+                    continue;
+                }
+
+                recovered++;
+                logger.LogInformation(
+                    "Recovered abandoned GameDesk customer account {AccountName} and its unloaded profile.",
+                    candidate.Name);
+            }
+
+            return recovered;
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 
@@ -417,7 +546,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             var password = CreateStrongPassword();
             var namePointer = Marshal.StringToHGlobalUni(userName);
             var passwordPointer = AllocatePassword(password);
-            var commentPointer = Marshal.StringToHGlobalUni("Temporary GameDesk Cyber customer session account");
+            var commentPointer = Marshal.StringToHGlobalUni(DisposableAccountComment);
             var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<UserInfo1>());
             var accountCreated = false;
             try
@@ -1125,6 +1254,109 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         }
     }
 
+    private static IReadOnlyList<(string Name, string Comment)> EnumerateDisposableCustomerAccounts()
+    {
+        var matches = new List<(string Name, string Comment)>();
+        uint resumeHandle = 0;
+
+        do
+        {
+            var status = NetUserEnum(
+                null,
+                level: 1,
+                UserFilterNormalAccount,
+                out var buffer,
+                preferredMaximumLength: uint.MaxValue,
+                out var entriesRead,
+                out _,
+                ref resumeHandle);
+
+            if (status != 0 && status != ErrorMoreData)
+                throw new Win32Exception(status, "Windows could not enumerate local accounts for GameDesk crash recovery.");
+
+            try
+            {
+                var entrySize = Marshal.SizeOf<UserInfo1>();
+                for (var index = 0; index < entriesRead; index++)
+                {
+                    var entryPointer = IntPtr.Add(buffer, checked((int)index * entrySize));
+                    var account = Marshal.PtrToStructure<UserInfo1>(entryPointer);
+                    var name = Marshal.PtrToStringUni(account.Name);
+                    var comment = Marshal.PtrToStringUni(account.Comment) ?? string.Empty;
+
+                    if (IsDisposableCustomerAccountName(name) &&
+                        string.Equals(comment, DisposableAccountComment, StringComparison.Ordinal))
+                        matches.Add((name!, comment));
+                }
+            }
+            finally
+            {
+                if (buffer != IntPtr.Zero)
+                    NetApiBufferFree(buffer);
+            }
+
+            if (status == 0)
+                break;
+        }
+        while (true);
+
+        return matches;
+    }
+
+    private static bool IsDisposableCustomerAccountName(string? name) =>
+        name is { Length: 16 } &&
+        name.StartsWith("GDC_", StringComparison.Ordinal) &&
+        name.AsSpan(4).ToString().All(Uri.IsHexDigit);
+
+    private static string GetProfilesDirectory()
+    {
+        using var profileList = Registry.LocalMachine.OpenSubKey(ProfileListRegistryPath, writable: false);
+        var configuredPath = profileList?.GetValue(
+            "ProfilesDirectory",
+            null,
+            RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+
+        if (string.IsNullOrWhiteSpace(configuredPath))
+        {
+            var systemDrive = Environment.GetEnvironmentVariable("SystemDrive");
+            if (string.IsNullOrWhiteSpace(systemDrive))
+                throw new InvalidOperationException("Windows did not expose a trusted local user-profile directory.");
+            configuredPath = Path.Combine(systemDrive, "Users");
+        }
+
+        var profilesDirectory = Path.GetFullPath(Environment.ExpandEnvironmentVariables(configuredPath));
+        if (!Path.IsPathFullyQualified(profilesDirectory) || !Directory.Exists(profilesDirectory))
+            throw new InvalidOperationException("The configured Windows user-profile directory could not be verified.");
+        return profilesDirectory;
+    }
+
+    private static bool TryGetRegisteredProfilePath(string sid, out string? profilePath)
+    {
+        using var profileKey = Registry.LocalMachine.OpenSubKey(
+            ProfileListRegistryPath + "\\\\" + sid,
+            writable: false);
+        if (profileKey is null)
+        {
+            profilePath = null;
+            return false;
+        }
+
+        var configuredPath = profileKey.GetValue(
+            "ProfileImagePath",
+            null,
+            RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+        profilePath = string.IsNullOrWhiteSpace(configuredPath)
+            ? null
+            : Path.GetFullPath(Environment.ExpandEnvironmentVariables(configuredPath));
+        return true;
+    }
+
+    private static bool PathsEqual(string left, string right) =>
+        string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)),
+            StringComparison.OrdinalIgnoreCase);
+
     private static bool TryDeleteProfileThroughCim(string sid, string profilePath, out string failure)
     {
         var safeSid = sid.Replace("'", "''", StringComparison.Ordinal);
@@ -1330,6 +1562,20 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
 
     [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
     private static extern int NetUserDel(string? serverName, string userName);
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserEnum(
+        string? serverName,
+        uint level,
+        uint filter,
+        out IntPtr buffer,
+        uint preferredMaximumLength,
+        out uint entriesRead,
+        out uint totalEntries,
+        ref uint resumeHandle);
+
+    [DllImport("netapi32.dll")]
+    private static extern int NetApiBufferFree(IntPtr buffer);
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
