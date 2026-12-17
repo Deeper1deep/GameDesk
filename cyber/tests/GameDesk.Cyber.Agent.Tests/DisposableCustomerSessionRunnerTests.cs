@@ -200,10 +200,12 @@ public sealed class DisposableCustomerSessionRunnerTests
             NullLogger<DisposableCustomerSessionRunner>.Instance);
         LoadedTestProfile? loadedProfile = null;
         string? markedAccountSid = null;
+        string? markedProfilePath = null;
 
         try
         {
             loadedProfile = LoadTestProfile(markedAccount);
+            markedProfilePath = loadedProfile.ProfilePath;
             Array.Clear(markedAccount.Password);
             markedAccountSid = GetAccountSidForTest(markedAccount.Name);
 
@@ -246,9 +248,9 @@ public sealed class DisposableCustomerSessionRunnerTests
                 NetUserDel(null, unrelatedAccount.Name);
 
             if (AccountExists(markedAccount.Name) &&
-                (loadedProfile is null || !Directory.Exists(loadedProfile.ProfilePath)) &&
+                (markedProfilePath is null || !Directory.Exists(markedProfilePath)) &&
                 (markedAccountSid is null || Registry.LocalMachine.OpenSubKey(
-                    @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\\" + markedAccountSid) is null))
+                    @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + markedAccountSid) is null))
                 NetUserDel(null, markedAccount.Name);
         }
     }
