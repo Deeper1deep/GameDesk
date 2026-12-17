@@ -41,7 +41,7 @@ jobs:
         shell: pwsh
         run: ./cyber/package/Test-LanTls.ps1
 
-      - name: Verify Windows Server Service installation
+      - name: Verify Windows Server Service installation, HTTPS trust, and firewall scope
         shell: pwsh
         run: ./cyber/package/Test-ServerServiceInstall.ps1
 
