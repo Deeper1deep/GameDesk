@@ -319,8 +319,12 @@ public partial class MainWindow : Window
         };
         var verifiedBox = new CheckBox
         {
-            Content = "I manually verified that the temporary Windows customer profile has been deleted from this PC.",
-            TextWrapping = TextWrapping.Wrap,
+            Content = new TextBlock
+            {
+                Text = "I manually verified that the temporary Windows customer profile has been deleted from this PC.",
+                TextWrapping = TextWrapping.Wrap,
+                MaxWidth = 460
+            },
             Margin = new Thickness(0, 10, 0, 10)
         };
         var confirmButton = new Button

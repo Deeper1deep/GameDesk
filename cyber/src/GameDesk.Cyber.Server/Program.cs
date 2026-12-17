@@ -855,7 +855,7 @@ app.MapPost("/api/v1/devices/{deviceId:guid}/session-cleanup/override", async (
 
     await database.SaveChangesAsync(cancellationToken);
     await transaction.CommitAsync(cancellationToken);
-    return Results.Ok(new { device.Id, device.SessionCleanupPending, device.SessionCleanupOverrideAtUtc });
+    return Results.Ok(new { deviceId = device.Id, sessionCleanupPending = device.SessionCleanupPending, overrideAtUtc = device.SessionCleanupOverrideAtUtc });
 }).RequireAuthorization("ShopManagers");
 
 app.MapGet("/api/v1/agent/session-state", async (
