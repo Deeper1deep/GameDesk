@@ -44,6 +44,7 @@ try {
     foreach ($backupScript in @("CyberBackup.Common.ps1", "Backup-Cyber.ps1", "Test-CyberBackup.ps1", "Restore-Cyber.ps1")) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $backupScript) -Destination (Join-Path $packageRoot $backupScript)
     }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Get-CyberDiagnostics.ps1") -Destination (Join-Path $packageRoot "Get-CyberDiagnostics.ps1")
     . (Join-Path $packageRoot "CyberBackup.Common.ps1")
     $serverExe = Join-Path $serverSource "GameDesk.Cyber.Server.exe"
     if (-not (Test-Path $serverExe)) { throw "Self-contained Server executable was not produced." }
@@ -155,7 +156,28 @@ try {
     $rollbackBackups = @(Get-ChildItem -LiteralPath $rollbackRoot -Directory -ErrorAction SilentlyContinue)
     if ($rollbackBackups.Count -eq 0) { throw "Restore did not retain its automatic pre-restore rollback backup." }
 
-    Write-Host "Windows Server Service, HTTPS, backup, integrity, restore, and rollback smoke tests passed." -ForegroundColor Green
+    # Diagnostics must not disclose any secret added to the service registry environment.
+    $originalServiceEnvironment = @((Get-ItemProperty -Path $serviceRegistryPath -Name Environment).Environment)
+    $secretCanary = "GD_SECRET_DIAGNOSTIC_CANARY_" + [Guid]::NewGuid().ToString("N")
+    try {
+        $environmentWithCanary = @($originalServiceEnvironment) + @("GameDesk__Cyber__BootstrapSecret=$secretCanary")
+        Set-ItemProperty -Path $serviceRegistryPath -Name Environment -Value $environmentWithCanary
+        $diagnosticsPath = Join-Path $root "diagnostics.json"
+        & (Join-Path $packageRoot "Get-CyberDiagnostics.ps1") -ServiceName $serverName -OutputPath $diagnosticsPath | Out-Null
+        $diagnosticsJson = Get-Content -LiteralPath $diagnosticsPath -Raw
+        if ($diagnosticsJson.Contains($secretCanary)) {
+            throw "The diagnostic report leaked the injected bootstrap-secret canary."
+        }
+        if (-not $diagnosticsJson.Contains('"healthReady": true')) {
+            throw "The diagnostic report did not include the successful Server health check."
+        }
+    }
+    finally {
+        Set-ItemProperty -Path $serviceRegistryPath -Name Environment -Value $originalServiceEnvironment
+        Remove-Item -LiteralPath (Join-Path $root "diagnostics.json") -Force -ErrorAction SilentlyContinue
+    }
+
+    Write-Host "Windows Server Service, HTTPS, backup, integrity, restore, rollback, and redacted diagnostics smoke tests passed." -ForegroundColor Green
 }
 finally {
     if ($serviceCreated -or (Get-Service -Name $serverName -ErrorAction SilentlyContinue)) {
