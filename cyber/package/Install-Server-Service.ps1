@@ -95,12 +95,12 @@ $thumbprint = ($certificate.Thumbprint -replace '\s', '').ToUpperInvariant()
 # provides per-service file isolation without granting LocalSystem privileges.
 $existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 if ($null -eq $existing) {
-    Invoke-Sc create $serviceName 'binPath=' ('"' + $serverExe + '"') 'DisplayName=' '"GameDesk Cyber Server"' 'start=' 'delayed-auto' 'obj=' ('"' + $serviceAccount + '"')
+    Invoke-Sc create $serviceName 'binPath=' ('"' + $serverExe + '"') 'DisplayName=' '"GameDesk Cyber Server"' 'start=' 'delayed-auto' 'obj=' ('"' + $serviceAccount + '"') 'password=' '""'
 }
 else {
     Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
     $existing.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(30))
-    Invoke-Sc config $serviceName 'binPath=' ('"' + $serverExe + '"') 'DisplayName=' '"GameDesk Cyber Server"' 'start=' 'delayed-auto' 'obj=' ('"' + $serviceAccount + '"')
+    Invoke-Sc config $serviceName 'binPath=' ('"' + $serverExe + '"') 'DisplayName=' '"GameDesk Cyber Server"' 'start=' 'delayed-auto' 'obj=' ('"' + $serviceAccount + '"') 'password=' '""'
 }
 
 # Enable the unique service SID and use it for all Cyber data/private-key ACLs.
