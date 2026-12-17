@@ -101,7 +101,7 @@ else {
     Invoke-Sc config $serviceName ('binPath= "' + $serverExe + '"') 'start= delayed-auto'
 }
 
-Invoke-Sc config $serviceName "obj= $serviceSid" "password= "
+Invoke-Sc config $serviceName ('obj= "' + $serviceSid + '"') 'password= ""'
 Invoke-Sc sidtype $serviceName unrestricted
 Invoke-Sc description $serviceName "GameDesk Cyber local shop management API and session authority."
 Invoke-Sc failure $serviceName "reset= 86400" "actions= restart/5000/restart/30000/restart/60000"
