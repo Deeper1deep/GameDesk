@@ -70,13 +70,28 @@ try {
 
     $probeScript = @'
 $ErrorActionPreference = "Stop"
-$roamingRoot = [Environment]::GetFolderPath([System.Environment+SpecialFolder]::ApplicationData)
-$localRoot = [Environment]::GetFolderPath([System.Environment+SpecialFolder]::LocalApplicationData)
-$profileRoot = [Environment]::GetFolderPath([System.Environment+SpecialFolder]::UserProfile)
-if ([string]::IsNullOrWhiteSpace($roamingRoot) -or [string]::IsNullOrWhiteSpace($localRoot) -or [string]::IsNullOrWhiteSpace($profileRoot)) {
-    throw "Windows did not resolve the temporary user's profile folders."
+$currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$profileKeyPath = "SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$currentSid"
+$profileKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($profileKeyPath, $false)
+if ($null -eq $profileKey) {
+    throw "Windows has no profile registration for the current process SID $currentSid."
 }
+try {
+    $profileValue = [string]$profileKey.GetValue("ProfileImagePath", "")
+}
+finally {
+    $profileKey.Dispose()
+}
+if ([string]::IsNullOrWhiteSpace($profileValue)) {
+    throw "Windows profile registry entry has no ProfileImagePath for SID $currentSid."
+}
+$profileRoot = [IO.Path]::GetFullPath([Environment]::ExpandEnvironmentVariables($profileValue))
+$roamingRoot = Join-Path $profileRoot "AppData\Roaming"
+$localRoot = Join-Path $profileRoot "AppData\Local"
 $tempRoot = Join-Path $localRoot "Temp"
+$env:APPDATA = $roamingRoot
+$env:LOCALAPPDATA = $localRoot
+$env:USERPROFILE = $profileRoot
 $env:TEMP = $tempRoot
 $env:TMP = $tempRoot
 $roaming = Join-Path $roamingRoot "GameDeskPrivacyProbe"
@@ -86,7 +101,6 @@ foreach ($directory in @($roaming, $local, $temp)) {
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $directory "customer-data.marker"), [guid]::NewGuid().ToString())
 }
-$currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 [IO.File]::WriteAllText((Join-Path $local "current-user.sid"), $currentSid)
 New-Item -Path "HKCU:\Software\GameDeskPrivacyProbe" -Force | Out-Null
 New-ItemProperty -Path "HKCU:\Software\GameDeskPrivacyProbe" -Name "CustomerMarker" -Value ([guid]::NewGuid().ToString()) -PropertyType String -Force | Out-Null
