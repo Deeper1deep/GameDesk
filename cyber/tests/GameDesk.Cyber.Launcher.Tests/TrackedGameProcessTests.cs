@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using GameDesk.Cyber.Launcher.Services;
 using Xunit;
@@ -9,66 +10,52 @@ public sealed class TrackedGameProcessTests
     [Fact]
     public async Task TerminatingTheJobStopsTheGameAndItsChildProcesses()
     {
-        var commandProcessor = Path.Combine(Environment.SystemDirectory, "cmd.exe");
-        var initialPingIds = GetProcessIds("ping");
+        var windowsDirectory = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var powershell = Path.Combine(
+            windowsDirectory, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+        var ping = Path.Combine(Environment.SystemDirectory, "ping.exe");
+        var pidFile = Path.Combine(Path.GetTempPath(), $"gamedesk-cyber-child-{Guid.NewGuid():N}.txt");
 
-        // Keep cmd.exe alive long enough to join the job before it starts a
-        // child ping.exe. The child then runs independently until the job closes.
+        var command = $"Start-Sleep -Seconds 2; $child = Start-Process -FilePath '{ping}' -ArgumentList '-t 127.0.0.1' -PassThru; Set-Content -LiteralPath '{pidFile}' -Value $child.Id; Wait-Process -Id $child.Id";
         var startInfo = new ProcessStartInfo
         {
-            FileName = commandProcessor,
+            FileName = powershell,
             UseShellExecute = false,
             CreateNoWindow = true
         };
-        startInfo.ArgumentList.Add("/c");
-        startInfo.ArgumentList.Add(
-            "ping 127.0.0.1 -n 4 > nul & start \"\" /b ping 127.0.0.1 -t");
+        startInfo.ArgumentList.Add("-NoProfile");
+        startInfo.ArgumentList.Add("-NonInteractive");
+        startInfo.ArgumentList.Add("-Command");
+        startInfo.ArgumentList.Add(command);
 
-        using var tracked = TrackedGameProcess.Start(startInfo);
-
-        var childPid = await WaitForNewProcessAsync("ping", initialPingIds, TimeSpan.FromSeconds(12));
-        Assert.NotEqual(0, childPid);
-
-        tracked.Terminate();
-
-        await tracked.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
-        await WaitForProcessExitAsync(childPid, TimeSpan.FromSeconds(8));
-        Assert.False(IsProcessRunning(childPid));
-    }
-
-    private static HashSet<int> GetProcessIds(string processName)
-    {
-        var ids = new HashSet<int>();
-        foreach (var process in Process.GetProcessesByName(processName))
+        try
         {
-            using (process)
-                ids.Add(process.Id);
+            using var tracked = TrackedGameProcess.Start(startInfo);
+            var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(15);
+            while (!File.Exists(pidFile) && DateTimeOffset.UtcNow < deadline)
+                await Task.Delay(100);
+
+            Assert.True(File.Exists(pidFile), "The child game process did not start.");
+            var childPid = int.Parse((await File.ReadAllTextAsync(pidFile)).Trim());
+            Assert.True(IsProcessRunning(childPid), "The child process should be running before the job is closed.");
+
+            tracked.Terminate();
+
+            await tracked.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+            await WaitForProcessExitAsync(childPid, TimeSpan.FromSeconds(8));
+            Assert.False(IsProcessRunning(childPid));
         }
-
-        return ids;
-    }
-
-    private static async Task<int> WaitForNewProcessAsync(
-        string processName,
-        IReadOnlySet<int> initialIds,
-        TimeSpan timeout)
-    {
-        var deadline = DateTimeOffset.UtcNow + timeout;
-        while (DateTimeOffset.UtcNow < deadline)
+        finally
         {
-            foreach (var process in Process.GetProcessesByName(processName))
+            try
             {
-                using (process)
-                {
-                    if (!initialIds.Contains(process.Id))
-                        return process.Id;
-                }
+                File.Delete(pidFile);
             }
-
-            await Task.Delay(100);
+            catch (IOException)
+            {
+                // A temporary test marker must not mask the actual test result.
+            }
         }
-
-        throw new TimeoutException($"A new {processName} child process was not observed.");
     }
 
     private static async Task WaitForProcessExitAsync(int processId, TimeSpan timeout)
@@ -93,6 +80,14 @@ public sealed class TrackedGameProcessTests
             return !process.HasExited;
         }
         catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        catch (Win32Exception)
         {
             return false;
         }
