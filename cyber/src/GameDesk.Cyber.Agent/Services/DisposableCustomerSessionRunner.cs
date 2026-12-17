@@ -39,6 +39,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     private readonly SemaphoreSlim gate = new(1, 1);
     private CustomerProfile? customerProfile;
     private ActiveGame? activeGame;
+    private int? lastGameExitCode;
 
     public bool HasCustomerProfile
     {
@@ -62,6 +63,20 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 try { return !activeGame.Process.HasExited; }
                 catch (InvalidOperationException) { return false; }
             }
+            finally { gate.Release(); }
+        }
+    }
+
+    /// <summary>
+    /// Exit code of the most recently completed game process, useful for
+    /// diagnostics when a game fails before the customer UI can be shown.
+    /// </summary>
+    public int? LastGameExitCode
+    {
+        get
+        {
+            gate.Wait();
+            try { return lastGameExitCode; }
             finally { gate.Release(); }
         }
     }
@@ -92,6 +107,8 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             {
                 if (!activeGame.Process.HasExited)
                     throw new InvalidOperationException("A game is already running for this customer session.");
+                try { lastGameExitCode = activeGame.Process.ExitCode; }
+                catch (InvalidOperationException) { }
                 CloseActiveGame(activeGame);
                 activeGame = null;
             }
@@ -103,6 +120,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             if (customerProfile.SessionId != grant.SessionId)
                 throw new InvalidOperationException("The disposable Windows profile does not belong to the authorized session.");
 
+            lastGameExitCode = null;
             activeGame = StartContainedGame(customerProfile, grant);
             _ = MonitorGameExitAsync(activeGame);
             logger.LogInformation(
@@ -205,6 +223,14 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         }
         finally
         {
+            try
+            {
+                if (game.Process.HasExited)
+                    lastGameExitCode = game.Process.ExitCode;
+            }
+            catch (InvalidOperationException)
+            {
+            }
             game.Process.Dispose();
         }
     }
@@ -219,14 +245,27 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         {
         }
 
+        int? exitCode = null;
+        try
+        {
+            if (watched.Process.HasExited)
+                exitCode = watched.Process.ExitCode;
+        }
+        catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException)
+        {
+        }
+
         await gate.WaitAsync();
         try
         {
             if (ReferenceEquals(activeGame, watched))
             {
+                lastGameExitCode = exitCode;
                 CloseActiveGame(watched);
                 activeGame = null;
-                logger.LogInformation("The customer game exited; its disposable profile remains available until the paid session ends.");
+                logger.LogInformation(
+                    "The customer game process exited with code {ExitCode}; its disposable profile remains available until the paid session ends.",
+                    exitCode);
             }
         }
         finally
