@@ -147,6 +147,7 @@ Cyber source is isolated under `cyber/` on a feature branch. The Android project
 - Arbitrary shell or process commands are not supported.
 
 ### PC Agent and Launcher state channel
+- Every approved game launch is placed inside a Windows Job Object configured with `KILL_ON_JOB_CLOSE`. Session expiry, loss of launch authorization, Launcher shutdown, or Launcher failure closes the job and terminates the game's remaining process tree. If Windows cannot assign the process to the job, the launch is aborted and the process is stopped.
 - The Agent maintains separate heartbeat, command-polling, and session-state loops.
 - The Agent polls session state for its own paired device only.
 - The local Launcher state cache fails closed if no successful server refresh has been received for 12 seconds.
