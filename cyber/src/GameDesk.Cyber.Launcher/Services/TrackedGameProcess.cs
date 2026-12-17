@@ -12,7 +12,7 @@ namespace GameDesk.Cyber.Launcher.Services;
 public sealed class TrackedGameProcess : IDisposable
 {
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
-    private const int JobObjectExtendedLimitInformation = 9;
+    private const int JobObjectExtendedLimitInformationClass = 9;
     private SafeJobHandle? _jobHandle;
 
     private TrackedGameProcess(Process process, SafeJobHandle jobHandle)
@@ -49,7 +49,7 @@ public sealed class TrackedGameProcess : IDisposable
 
             if (!SetInformationJobObject(
                     job,
-                    JobObjectExtendedLimitInformation,
+                    JobObjectExtendedLimitInformationClass,
                     ref limits,
                     checked((uint)Marshal.SizeOf<JobObjectExtendedLimitInformation>())))
             {
