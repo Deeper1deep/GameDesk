@@ -184,7 +184,7 @@ public sealed class DisposableCustomerSessionRunnerTests
     }
 
     [Fact]
-    public async Task RecoveryDeletesOnlyMarkedOrphanedGameDeskProfilesAndAccounts()
+    public async Task RecoveryLeavesLoadedProfilesAloneThenDeletesOnlyMarkedOrphans()
     {
         Assert.True(OperatingSystem.IsWindows(), "This recovery test requires Windows.");
         using var currentIdentity = WindowsIdentity.GetCurrent();
@@ -198,24 +198,36 @@ public sealed class DisposableCustomerSessionRunnerTests
         var unrelatedAccount = CreateLocalTestUser("Not a GameDesk account");
         var runner = new DisposableCustomerSessionRunner(
             NullLogger<DisposableCustomerSessionRunner>.Instance);
-        string? abandonedProfilePath = null;
+        LoadedTestProfile? loadedProfile = null;
         string? markedAccountSid = null;
 
         try
         {
-            abandonedProfilePath = LoadAndUnloadTestProfile(markedAccount);
+            loadedProfile = LoadTestProfile(markedAccount);
+            Array.Clear(markedAccount.Password);
             markedAccountSid = GetAccountSidForTest(markedAccount.Name);
+
             using (var registration = Registry.LocalMachine.OpenSubKey(
-                       @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\\" + markedAccountSid))
+                       @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + markedAccountSid))
                 Assert.NotNull(registration);
 
-            var recovered = await runner.RecoverAbandonedCustomerProfilesAsync();
+            // A live/loaded customer profile must never be removed by recovery.
+            var liveRecoveryCount = await runner.RecoverAbandonedCustomerProfilesAsync();
+            Assert.Equal(0, liveRecoveryCount);
+            Assert.True(Directory.Exists(loadedProfile.ProfilePath));
+            Assert.True(AccountExists(markedAccount.Name));
 
+            // Once the profile is safely unloaded, the same marked orphan is eligible.
+            var abandonedProfilePath = loadedProfile.ProfilePath;
+            loadedProfile.Unload();
+            loadedProfile = null;
+
+            var recovered = await runner.RecoverAbandonedCustomerProfilesAsync();
             Assert.Equal(1, recovered);
             Assert.False(Directory.Exists(abandonedProfilePath),
                 "Recovery must remove the exact unloaded GameDesk customer profile.");
             using (var registration = Registry.LocalMachine.OpenSubKey(
-                       @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\\" + markedAccountSid))
+                       @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + markedAccountSid))
                 Assert.Null(registration);
             Assert.False(AccountExists(markedAccount.Name),
                 "The marked orphaned GameDesk account must be removed.");
@@ -224,6 +236,8 @@ public sealed class DisposableCustomerSessionRunnerTests
         }
         finally
         {
+            try { loadedProfile?.Dispose(); }
+            catch { /* Preserve the original assertion or native failure. */ }
             await runner.DisposeAsync();
             Array.Clear(markedAccount.Password);
             Array.Clear(unrelatedAccount.Password);
@@ -232,7 +246,7 @@ public sealed class DisposableCustomerSessionRunnerTests
                 NetUserDel(null, unrelatedAccount.Name);
 
             if (AccountExists(markedAccount.Name) &&
-                (abandonedProfilePath is null || !Directory.Exists(abandonedProfilePath)) &&
+                (loadedProfile is null || !Directory.Exists(loadedProfile.ProfilePath)) &&
                 (markedAccountSid is null || Registry.LocalMachine.OpenSubKey(
                     @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\\" + markedAccountSid) is null))
                 NetUserDel(null, markedAccount.Name);
@@ -283,7 +297,7 @@ public sealed class DisposableCustomerSessionRunnerTests
         }
     }
 
-    private static string LoadAndUnloadTestProfile(TestLocalUser account)
+    private static LoadedTestProfile LoadTestProfile(TestLocalUser account)
     {
         IntPtr token = IntPtr.Zero;
         IntPtr profileHandle = IntPtr.Zero;
@@ -323,10 +337,9 @@ public sealed class DisposableCustomerSessionRunnerTests
                 throw new System.ComponentModel.Win32Exception(
                     Marshal.GetLastWin32Error(), "Could not read the isolated test profile directory.");
 
-            var result = Path.GetFullPath(profileDirectory.ToString());
-            if (!UnloadUserProfile(token, profileHandle))
-                throw new System.ComponentModel.Win32Exception(
-                    Marshal.GetLastWin32Error(), "Could not unload the isolated test profile.");
+            var result = new LoadedTestProfile(
+                Path.GetFullPath(profileDirectory.ToString()), token, profileHandle);
+            token = IntPtr.Zero;
             profileHandle = IntPtr.Zero;
             return result;
         }
@@ -340,6 +353,36 @@ public sealed class DisposableCustomerSessionRunnerTests
             if (token != IntPtr.Zero)
                 CloseHandle(token);
         }
+    }
+
+    private sealed class LoadedTestProfile(
+        string profilePath,
+        IntPtr token,
+        IntPtr profileHandle) : IDisposable
+    {
+        private IntPtr tokenHandle = token;
+        private IntPtr loadedProfileHandle = profileHandle;
+
+        public string ProfilePath { get; } = profilePath;
+
+        public void Unload()
+        {
+            if (loadedProfileHandle != IntPtr.Zero)
+            {
+                if (!UnloadUserProfile(tokenHandle, loadedProfileHandle))
+                    throw new System.ComponentModel.Win32Exception(
+                        Marshal.GetLastWin32Error(), "Could not unload the isolated test profile.");
+                loadedProfileHandle = IntPtr.Zero;
+            }
+
+            if (tokenHandle != IntPtr.Zero)
+            {
+                CloseHandle(tokenHandle);
+                tokenHandle = IntPtr.Zero;
+            }
+        }
+
+        public void Dispose() => Unload();
     }
 
     private static string GetAccountSidForTest(string accountName)
