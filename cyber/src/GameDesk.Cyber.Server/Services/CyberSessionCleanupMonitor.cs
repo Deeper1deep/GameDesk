@@ -1,3 +1,4 @@
+using GameDesk.Cyber.Server.Domain;
 using GameDesk.Cyber.Server.Persistence;
 using Microsoft.EntityFrameworkCore;
 
