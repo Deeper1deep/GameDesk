@@ -96,7 +96,7 @@ public sealed class LauncherPipeServer(
         };
 
         using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        requestTimeout.CancelAfter(TimeSpan.FromSeconds(5));
+        requestTimeout.CancelAfter(TimeSpan.FromSeconds(45));
         var line = await reader.ReadLineAsync(requestTimeout.Token);
         if (string.IsNullOrWhiteSpace(line) || line.Length > 4096)
         {
