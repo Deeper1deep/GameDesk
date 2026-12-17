@@ -539,28 +539,50 @@ jobs:
               throw "The 50-device load test left open sessions after all end requests succeeded."
             }
 
-            # Exhaust the sensitive-login allowance and verify HTTP 429 exposes Retry-After.
+            # Use HttpClient directly so the assertion inspects raw response headers
+            # rather than PowerShell error-wrapper headers.
             $invalidLoginBody = @{
               userName = "ci-owner"
               password = "intentionally-wrong-ci-password"
             } | ConvertTo-Json -Compress
             $rateLimitObserved = $false
-            for ($attempt = 0; $attempt -lt 8; $attempt++) {
-              try {
-                Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/auth/login" -ContentType "application/json" -Body $invalidLoginBody | Out-Null
-              }
-              catch {
-                $statusCode = $_.Exception.Response.StatusCode.value__
-                if ($statusCode -eq 429) {
-                  $retryAfter = $_.Exception.Response.Headers["Retry-After"]
-                  if ([string]::IsNullOrWhiteSpace([string]$retryAfter)) {
-                    throw "Rate-limit response did not include a Retry-After header."
+            $rateLimitClient = [System.Net.Http.HttpClient]::new()
+            try {
+              for ($attempt = 0; $attempt -lt 8; $attempt++) {
+                $content = [System.Net.Http.StringContent]::new($invalidLoginBody, [System.Text.Encoding]::UTF8, "application/json")
+                try {
+                  $response = $rateLimitClient.PostAsync("$baseUrl/api/v1/auth/login", $content).GetAwaiter().GetResult()
+                  try {
+                    $statusCode = [int]$response.StatusCode
+                    if ($statusCode -eq 429) {
+                      $retryAfterValues = $null
+                      if (-not $response.Headers.TryGetValues("Retry-After", [ref]$retryAfterValues)) {
+                        $allHeaders = $response.Headers.ToString()
+                        throw "Rate-limit response did not include Retry-After. Headers: $allHeaders"
+                      }
+                      $retryAfter = @($retryAfterValues) -join ","
+                      if ([string]::IsNullOrWhiteSpace($retryAfter)) {
+                        throw "Retry-After header was empty."
+                      }
+                      Write-Host "Rate-limit header verified: Retry-After=$retryAfter"
+                      $rateLimitObserved = $true
+                      break
+                    }
+                    if ($statusCode -ne 401) {
+                      throw "Unexpected login status while testing rate limiting: HTTP $statusCode"
+                    }
                   }
-                  $rateLimitObserved = $true
-                  break
+                  finally {
+                    $response.Dispose()
+                  }
                 }
-                if ($statusCode -ne 401) { throw }
+                finally {
+                  $content.Dispose()
+                }
               }
+            }
+            finally {
+              $rateLimitClient.Dispose()
             }
             if (-not $rateLimitObserved) {
               throw "Sensitive API did not return HTTP 429 within the expected attempt window."
