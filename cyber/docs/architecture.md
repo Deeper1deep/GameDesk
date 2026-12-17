@@ -75,15 +75,29 @@ A session stores a durable start/segment record, accumulated active duration, im
 
 ## Network and security boundary
 
-The initial server binds to loopback only. LAN binding is disabled until all of the following exist:
+The safe default remains loopback-only on `127.0.0.1:5180`. A controlled LAN
+pilot mode is now available, but it is deliberately explicit and fail-closed:
 
-1. TLS with provisioned/pinned server identity.
-2. Explicit device enrollment and revocation.
-3. User authentication and role-based authorization.
-4. Per-device credentials protected with Windows DPAPI/Credential Manager.
-5. Authenticated commands with unique IDs, expiry, idempotency, and acknowledgements.
-6. Audit logging for administrative and financial actions.
-7. Firewall documentation and an installer-time LAN configuration flow.
+- `GameDesk__Cyber__Network__Mode=Lan` enables LAN hosting.
+- The server requires a currently valid Server Authentication certificate with an
+  accessible private key in `LocalMachine\\My`, selected by thumbprint.
+- LAN mode binds HTTPS only on the configured port. It does not create a parallel
+  HTTP listener; remote plain HTTP is never accepted.
+- `AllowedHosts` must include the DNS name used by Manager and Agent.
+- The Server installer creates/reuses a non-exportable local certificate, runs the
+  service under a dedicated virtual service identity, grants access to the Cyber
+  data directory/private key, and adds a Domain/Private firewall rule scoped to
+  `LocalSubnet`.
+- Manager and Agent PCs must import the public certificate into
+  `LocalMachine\\Root` after checking its thumbprint out of band. Agent installation
+  requires an HTTPS URL and the normal one-time pairing flow.
+
+This is a controlled self-signed-certificate pilot path, not yet a production PKI
+solution. Certificate authority enrollment/rotation, signed MSI packaging, upgrade
+and rollback orchestration, and physical LAN rollout validation remain outstanding.
+The Windows Service hosts have automatic start and recovery-action installer
+configuration. The existing Agent service runs as LocalSystem for device-level
+operations; its exact command allowlist remains the security boundary.
 
 No arbitrary remote shell, keyboard capture, password capture, stealth monitoring, or unauthenticated device-control endpoint is allowed.
 
@@ -126,5 +140,5 @@ Cyber source is isolated under `cyber/` on a feature branch. The Android project
 - The Launcher game library is a placeholder; game catalog CRUD, per-device assignment, and approved game launching are not implemented yet.
 - Full Windows kiosk enforcement / Assigned Access setup and administrator recovery workflow are not implemented yet. Full-screen UI alone is not a security boundary.
 - The Server, Manager, Agent, and Launcher have CI build coverage; the Launcher has not yet been interactively validated on a physical Windows client.
-- A 50-device load test, signed installers, production TLS provisioning, operational backup/restore rehearsal, and Android connected-mode regression tests remain required.
+- A 50-device physical LAN test, signed MSI/upgrade package, certificate authority integration and rotation, operational backup/restore rehearsal, and Android connected-mode regression tests remain required.
 - The existing Android app and its production update channel must remain unchanged until its separate integration phase passes regression checks.
