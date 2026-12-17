@@ -178,6 +178,10 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             profile.ProfileHandle = IntPtr.Zero;
         }
 
+        // The temporary account no longer needs access to the customer's desktop.
+        // Revoke both window-station and desktop ACEs before deleting its SID.
+        SetInteractiveDesktopAccess(profile.InteractiveSessionId, profile.Sid, allow: false);
+
         if (!DeleteProfile(profile.Sid, profile.ProfilePath, null))
         {
             var error = Marshal.GetLastWin32Error();
@@ -189,10 +193,6 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                     $"Windows could not delete disposable customer profile SID {profile.Sid} (Win32 {error}); safe CIM cleanup failed: {fallbackError}");
             }
         }
-
-        // The temporary account no longer needs access to the customer's desktop.
-        // Revoke both window-station and desktop ACEs before deleting its SID.
-        SetInteractiveDesktopAccess(profile.InteractiveSessionId, profile.Sid, allow: false);
 
         if (Directory.Exists(profile.ProfilePath))
             throw new IOException("Windows still has files in the disposable customer profile after profile deletion.");
@@ -760,9 +760,9 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         var safeResultPath = resultPath.Replace("'", "''", StringComparison.Ordinal);
         var script = $"""
             $ErrorActionPreference = 'Stop'
-            $sid = '{{accountSid}}'
-            $resultPath = '{{safeResultPath}}'
-            $allow = {{(allow ? "$true" : "$false")}}
+            $sid = '{accountSid}'
+            $resultPath = '{safeResultPath}'
+            $allow = {(allow ? "$true" : "$false")}
             try {
                 Add-Type -TypeDefinition @'
             using System;
@@ -795,6 +795,17 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 [DllImport("user32.dll", SetLastError = true)]
                 [return: MarshalAs(UnmanagedType.Bool)]
                 private static extern bool CloseDesktop(IntPtr desktop);
+
+                [DllImport("advapi32.dll", SetLastError = true)]
+                private static extern uint GetSecurityInfo(
+                    IntPtr handle, int objectType, uint securityInformation,
+                    IntPtr owner, IntPtr group, out IntPtr dacl,
+                    IntPtr sacl, out IntPtr securityDescriptor);
+
+                [DllImport("advapi32.dll", SetLastError = true)]
+                private static extern uint SetSecurityInfo(
+                    IntPtr handle, int objectType, uint securityInformation,
+                    IntPtr owner, IntPtr group, IntPtr dacl, IntPtr sacl);
 
                 [DllImport("user32.dll", SetLastError = true)]
                 [return: MarshalAs(UnmanagedType.Bool)]
@@ -830,22 +841,22 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                         {
                             if (allow)
                             {
-                                UpdateDacl(station, sid, (int)WindowStationAllAccess, true);
+                                UpdateWindowStationDacl(station, sid, (int)WindowStationAllAccess, true);
                                 try
                                 {
-                                    UpdateDacl(desktop, sid, (int)DesktopAllAccess, true);
+                                    UpdateDesktopDacl(desktop, sid, (int)DesktopAllAccess, true);
                                 }
                                 catch
                                 {
-                                    try { UpdateDacl(station, sid, (int)WindowStationAllAccess, false); }
+                                    try { UpdateWindowStationDacl(station, sid, (int)WindowStationAllAccess, false); }
                                     catch { }
                                     throw;
                                 }
                             }
                             else
                             {
-                                UpdateDacl(desktop, sid, (int)DesktopAllAccess, false);
-                                UpdateDacl(station, sid, (int)WindowStationAllAccess, false);
+                                UpdateDesktopDacl(desktop, sid, (int)DesktopAllAccess, false);
+                                UpdateWindowStationDacl(station, sid, (int)WindowStationAllAccess, false);
                             }
                         }
                         finally
@@ -859,44 +870,108 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                     }
                 }
 
-                private static void UpdateDacl(IntPtr handle, SecurityIdentifier sid, int mask, bool add)
+                private static RawAcl MutateAcl(RawAcl acl, SecurityIdentifier sid, int mask, bool add)
+                {
+                    for (var index = acl.Count - 1; index >= 0; index--)
+                    {
+                        if (acl[index] is CommonAce ace &&
+                            ace.AceQualifier == AceQualifier.AccessAllowed &&
+                            ace.AccessMask == mask &&
+                            ace.SecurityIdentifier.Equals(sid))
+                            acl.RemoveAce(index);
+                    }
+
+                    if (add)
+                    {
+                        var insertionIndex = 0;
+                        while (insertionIndex < acl.Count &&
+                               acl[insertionIndex] is QualifiedAce existing &&
+                               existing.AceQualifier == AceQualifier.AccessDenied &&
+                               (existing.AceFlags & AceFlags.Inherited) == 0)
+                            insertionIndex++;
+
+                        acl.InsertAce(insertionIndex, new CommonAce(
+                            AceFlags.None, AceQualifier.AccessAllowed, mask, sid,
+                            isCallback: false, opaque: null));
+                    }
+
+                    return acl;
+                }
+
+                // Window stations are securable objects of type SE_WINDOW_OBJECT.
+                // Use GetSecurityInfo/SetSecurityInfo for their DACL.
+                private static void UpdateWindowStationDacl(IntPtr handle, SecurityIdentifier sid, int mask, bool add)
+                {
+                    const int SeWindowObject = 7;
+                    uint status = GetSecurityInfo(
+                        handle, SeWindowObject, DaclSecurityInformation,
+                        IntPtr.Zero, IntPtr.Zero, out var currentDacl,
+                        IntPtr.Zero, out var securityDescriptor);
+                    if (status != 0)
+                        throw new Win32Exception((int)status, "GetSecurityInfo could not read the WinSta0 DACL.");
+
+                    try
+                    {
+                        // A NULL DACL already grants unrestricted access. Preserve it.
+                        if (currentDacl == IntPtr.Zero)
+                            return;
+
+                        var aclLength = unchecked((ushort)Marshal.ReadInt16(currentDacl, 2));
+                        if (aclLength < 8)
+                            throw new InvalidOperationException("Windows returned an invalid window-station ACL.");
+
+                        var bytes = new byte[aclLength];
+                        Marshal.Copy(currentDacl, bytes, 0, aclLength);
+                        var acl = MutateAcl(new RawAcl(bytes, 0), sid, mask, add);
+                        var updatedBytes = new byte[acl.BinaryLength];
+                        acl.GetBinaryForm(updatedBytes, 0);
+                        var updatedBuffer = Marshal.AllocHGlobal(updatedBytes.Length);
+                        try
+                        {
+                            Marshal.Copy(updatedBytes, 0, updatedBuffer, updatedBytes.Length);
+                            status = SetSecurityInfo(
+                                handle, SeWindowObject, DaclSecurityInformation,
+                                IntPtr.Zero, IntPtr.Zero, updatedBuffer, IntPtr.Zero);
+                            if (status != 0)
+                                throw new Win32Exception((int)status, "SetSecurityInfo could not update the WinSta0 DACL.");
+                        }
+                        finally
+                        {
+                            Marshal.FreeHGlobal(updatedBuffer);
+                        }
+                    }
+                    finally
+                    {
+                        if (securityDescriptor != IntPtr.Zero)
+                            LocalFree(securityDescriptor);
+                    }
+                }
+
+                // Desktops use GetUserObjectSecurity/SetUserObjectSecurity and self-relative descriptors.
+                private static void UpdateDesktopDacl(IntPtr handle, SecurityIdentifier sid, int mask, bool add)
                 {
                     uint requested = DaclSecurityInformation;
                     uint needed = 0;
                     GetUserObjectSecurity(handle, ref requested, IntPtr.Zero, 0, out needed);
                     var firstError = Marshal.GetLastWin32Error();
                     if (needed == 0 && firstError != ErrorInsufficientBuffer)
-                        throw new Win32Exception(firstError, "GetUserObjectSecurity could not size the desktop security descriptor.");
+                        throw new Win32Exception(firstError, "GetUserObjectSecurity could not size the Default desktop security descriptor.");
 
                     var descriptorBuffer = Marshal.AllocHGlobal(checked((int)needed));
                     try
                     {
                         if (!GetUserObjectSecurity(handle, ref requested, descriptorBuffer, needed, out needed))
-                            throw new Win32Exception(Marshal.GetLastWin32Error(), "GetUserObjectSecurity could not read the desktop DACL.");
+                            throw new Win32Exception(Marshal.GetLastWin32Error(), "GetUserObjectSecurity could not read the Default desktop DACL.");
 
                         var bytes = new byte[needed];
                         Marshal.Copy(descriptorBuffer, bytes, 0, checked((int)needed));
                         var current = new RawSecurityDescriptor(bytes, 0);
-                        var acl = current.DiscretionaryAcl ?? new RawAcl(GenericAcl.AclRevision, 0);
 
-                        for (var index = acl.Count - 1; index >= 0; index--)
-                        {
-                            if (acl[index] is CommonAce ace &&
-                                ace.AceQualifier == AceQualifier.AccessAllowed &&
-                                ace.AccessMask == mask &&
-                                ace.SecurityIdentifier.Equals(sid))
-                            {
-                                acl.RemoveAce(index);
-                            }
-                        }
+                        // A NULL DACL already grants unrestricted access. Preserve it.
+                        if (current.DiscretionaryAcl is null)
+                            return;
 
-                        if (add)
-                        {
-                            acl.InsertAce(0, new CommonAce(
-                                AceFlags.None, AceQualifier.AccessAllowed, mask, sid,
-                                isCallback: false, opaque: null));
-                        }
-
+                        var acl = MutateAcl(current.DiscretionaryAcl, sid, mask, add);
                         var updated = new RawSecurityDescriptor(
                             current.ControlFlags | ControlFlags.DiscretionaryAclPresent,
                             current.Owner,
@@ -910,7 +985,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                         {
                             Marshal.Copy(updatedBytes, 0, updatedBuffer, updatedBytes.Length);
                             if (!SetUserObjectSecurity(handle, ref requested, updatedBuffer))
-                                throw new Win32Exception(Marshal.GetLastWin32Error(), "SetUserObjectSecurity could not update the desktop DACL.");
+                                throw new Win32Exception(Marshal.GetLastWin32Error(), "SetUserObjectSecurity could not update the Default desktop DACL.");
                         }
                         finally
                         {
@@ -1006,37 +1081,6 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             try { File.Delete(resultPath); } catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
-    }
-
-    private static string QuoteWindowsArgument(string value)
-    {
-        if (value.Length > 0 && !value.Any(char.IsWhiteSpace) && !value.Contains('"'))
-            return value;
-
-        var result = new StringBuilder(value.Length + 2);
-        result.Append('"');
-        var backslashes = 0;
-        foreach (var character in value)
-        {
-            if (character == '\\')
-            {
-                backslashes++;
-                continue;
-            }
-            if (character == '"')
-            {
-                result.Append('\\', backslashes * 2 + 1);
-                result.Append('"');
-                backslashes = 0;
-                continue;
-            }
-            result.Append('\\', backslashes);
-            backslashes = 0;
-            result.Append(character);
-        }
-        result.Append('\\', backslashes * 2);
-        result.Append('"');
-        return result.ToString();
     }
 
     private static bool TryDeleteProfileThroughCim(string sid, string profilePath, out string failure)
