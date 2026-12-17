@@ -1,6 +1,4 @@
 using System.Collections.ObjectModel;
-using System.Diagnostics;
-using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -13,8 +11,7 @@ public partial class MainWindow : Window
     private readonly LauncherPipeClient _pipeClient = new();
     private readonly ObservableCollection<LauncherGameOption> _games = [];
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    private TrackedGameProcess? _trackedGameProcess;
-    private string? _sessionDataDirectory;
+    private bool _gameRunning;
     private bool _refreshing;
     private bool _isClosing;
 
@@ -24,15 +21,14 @@ public partial class MainWindow : Window
         AvailableGamesList.ItemsSource = _games;
         AvailableGamesList.SelectionChanged += (_, _) =>
             LaunchGameButton.IsEnabled = _games.Count > 0 && AvailableGamesList.SelectedItem is LauncherGameOption &&
-                                         _trackedGameProcess is null;
+                                         !_gameRunning;
         Loaded += MainWindow_Loaded;
         Closed += (_, _) =>
         {
             _isClosing = true;
             _refreshTimer.Stop();
-            // The Job Object uses KILL_ON_JOB_CLOSE, so closing the Launcher
-            // also terminates the game and every descendant process.
-            _trackedGameProcess?.Terminate();
+            if (_gameRunning)
+                _ = StopGameAfterCloseAsync();
         };
         _refreshTimer.Tick += RefreshTimer_Tick;
     }
@@ -82,7 +78,21 @@ public partial class MainWindow : Window
 
     private void UpdateInterface(LauncherStateSnapshot state)
     {
-        _sessionDataDirectory = state.SessionDataDirectory;
+        var gameWasRunning = _gameRunning;
+        _gameRunning = state.GameRunning;
+        if (_gameRunning)
+        {
+            if (IsVisible)
+                Hide();
+            return;
+        }
+
+        if (gameWasRunning && !_isClosing && !IsVisible)
+        {
+            Show();
+            Activate();
+        }
+
         LocalClockText.Text = DateTime.Now.ToString("HH:mm:ss");
         UpdateAvailableGames(state.AvailableGames);
         LaunchGameButton.IsEnabled = state.CanLaunchGames &&
@@ -180,56 +190,16 @@ public partial class MainWindow : Window
 
     private async void LaunchGameButton_Click(object sender, RoutedEventArgs e)
     {
-        if (AvailableGamesList.SelectedItem is not LauncherGameOption game ||
-            _trackedGameProcess is not null)
+        if (AvailableGamesList.SelectedItem is not LauncherGameOption game || _gameRunning)
             return;
 
         LaunchGameButton.IsEnabled = false;
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            var grant = await _pipeClient.RequestGameLaunchAsync(game.GameId, timeout.Token);
-
-            if (grant.GameId != game.GameId ||
-                !Path.IsPathFullyQualified(grant.ExecutablePath) ||
-                !string.Equals(Path.GetExtension(grant.ExecutablePath), ".exe", StringComparison.OrdinalIgnoreCase) ||
-                !File.Exists(grant.ExecutablePath) ||
-                !Path.IsPathFullyQualified(grant.WorkingDirectory) ||
-                !Directory.Exists(grant.WorkingDirectory))
-                throw new InvalidOperationException("The approved game installation is not available on this PC.");
-
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = grant.ExecutablePath,
-                WorkingDirectory = grant.WorkingDirectory,
-                Arguments = grant.Arguments,
-                UseShellExecute = false,
-                CreateNoWindow = false
-            };
-
-            if (string.IsNullOrWhiteSpace(_sessionDataDirectory))
-                throw new InvalidOperationException("The secure customer session workspace is not available; the game cannot be launched.");
-
-            var sessionRoot = Path.GetFullPath(_sessionDataDirectory);
-            var temporaryDirectory = Path.Combine(sessionRoot, "Temp");
-            var cacheDirectory = Path.Combine(sessionRoot, "Cache");
-            Directory.CreateDirectory(temporaryDirectory);
-            Directory.CreateDirectory(cacheDirectory);
-
-            // Keep application-owned data inside the per-session workspace where supported.
-            // Do not override USERPROFILE or Windows known folders globally: doing so can
-            // break Steam/DRM account state and other machine-level app integrations.
-            startInfo.Environment["GAMEDESK_SESSION_DATA"] = sessionRoot;
-            startInfo.Environment["TEMP"] = temporaryDirectory;
-            startInfo.Environment["TMP"] = temporaryDirectory;
-            startInfo.Environment["XDG_CACHE_HOME"] = cacheDirectory;
-
-            // Do not launch a game unless Windows can place it inside a Job
-            // Object configured to kill its entire process tree on close.
-            var tracked = TrackedGameProcess.Start(startInfo);
-            _trackedGameProcess = tracked;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            await _pipeClient.RequestGameLaunchAsync(game.GameId, timeout.Token);
+            _gameRunning = true;
             Hide();
-            _ = ObserveGameProcessAsync(tracked);
         }
         catch (Exception exception)
         {
@@ -239,47 +209,17 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task ObserveGameProcessAsync(TrackedGameProcess tracked)
+    private async Task StopGameAfterCloseAsync()
     {
         try
         {
-            await tracked.Process.WaitForExitAsync();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await _pipeClient.StopGameAsync(timeout.Token);
         }
-        catch (InvalidOperationException)
+        catch
         {
-            // The process may have exited between the launch and wait calls.
+            // The Agent also enforces the paid-session boundary and owns the Job Object.
         }
-        finally
-        {
-            if (ReferenceEquals(_trackedGameProcess, tracked))
-                _trackedGameProcess = null;
-
-            // Closing the job also terminates any helper/child process that the
-            // game left running after its main executable exited.
-            tracked.Dispose();
-
-            if (!_isClosing)
-            {
-                await RefreshStateAsync();
-                if (!IsVisible)
-                    Show();
-                Activate();
-            }
-        }
-    }
-
-    private void StopTrackedGame()
-    {
-        var tracked = _trackedGameProcess;
-        if (tracked is null)
-            return;
-
-        // Closing the Job Object handle enforces termination even when the
-        // game's main process has spawned child processes.
-        tracked.Terminate();
-
-        if (!_isClosing && !IsVisible)
-            Show();
     }
 
     private static string FormatDuration(long milliseconds)
