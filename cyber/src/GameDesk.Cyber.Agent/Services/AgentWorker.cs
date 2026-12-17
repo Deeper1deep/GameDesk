@@ -157,9 +157,14 @@ public sealed class AgentWorker(
         bool? previousSessionActive = null;
         var cleanupPending = false;
         var lastOrphanRecoveryUtc = DateTimeOffset.UtcNow;
+        var consecutiveStateFailures = 0;
+        DateTimeOffset? firstStateFailureUtc = null;
+        var offlineGameStopped = false;
+        var offlineCleanupCompleted = false;
 
         while (!cancellationToken.IsCancellationRequested)
         {
+            var nextPollDelay = TimeSpan.FromSeconds(3);
             try
             {
                 var sessionSnapshot = await api.GetSessionSnapshotAsync(identity, cancellationToken);
@@ -171,6 +176,12 @@ public sealed class AgentWorker(
                             string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase)
                     ? await api.GetAvailableGamesAsync(identity, cancellationToken)
                     : [];
+
+                // A complete state + game-list refresh ends the outage window.
+                consecutiveStateFailures = 0;
+                firstStateFailureUtc = null;
+                offlineGameStopped = false;
+                offlineCleanupCompleted = false;
                 var sessionRunning = session is not null &&
                     string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase);
                 var sessionActive = session is not null &&
@@ -238,47 +249,76 @@ public sealed class AgentWorker(
             }
             catch (Exception exception)
             {
-                logger.LogWarning(exception, "Could not refresh the local GameDesk Launcher session state.");
-                // Fail closed during a server outage: stop the process tree and
-                // remove customer-local data rather than retaining a profile whose
-                // paid-session status can no longer be validated. If the server
-                // later confirms the session is still active, a fresh profile can
-                // be created for the next launch.
-                var customerSessionEnded = false;
-                try
+                consecutiveStateFailures++;
+                var now = DateTimeOffset.UtcNow;
+                firstStateFailureUtc ??= now;
+                var failureDuration = now - firstStateFailureUtc.Value;
+                var statusCode = (exception as HttpRequestException)?.StatusCode;
+                var action = SessionStateFailurePolicy.Decide(
+                    consecutiveStateFailures, failureDuration, statusCode);
+                var nextDelay = SessionStateFailurePolicy.GetRetryDelay(consecutiveStateFailures, action);
+
+                switch (action)
                 {
-                    await customerSessionRunner.EndCurrentSessionAsync(CancellationToken.None);
-                    customerSessionEnded = true;
-                }
-                catch (Exception cleanupException)
-                {
-                    logger.LogError(
-                        cleanupException,
-                        "The disposable customer process/profile could not be fully cleaned after session-state validation failed.");
-                    await ReportCleanupFailureAsync(identity, cleanupException);
+                    case SessionStateFailureAction.Wait:
+                        logger.LogWarning(
+                            exception,
+                            "Session state refresh failed ({FailureCount} consecutive failures, {FailureSeconds:0}s). The Agent is preserving the customer profile during the short grace period.",
+                            consecutiveStateFailures,
+                            failureDuration.TotalSeconds);
+                        break;
+
+                    case SessionStateFailureAction.StopGameAndKeepProfile:
+                        logger.LogWarning(
+                            exception,
+                            "The server has been unavailable for {FailureSeconds:0}s. The Agent will stop the game but preserve the temporary profile for a limited reconnect window.",
+                            failureDuration.TotalSeconds);
+                        if (!offlineGameStopped)
+                        {
+                            try
+                            {
+                                await customerSessionRunner.StopGameAsync(CancellationToken.None);
+                                offlineGameStopped = true;
+                            }
+                            catch (Exception stopException)
+                            {
+                                logger.LogError(stopException, "The game process could not be stopped during a server outage.");
+                            }
+                        }
+                        break;
+
+                    case SessionStateFailureAction.EndLocalSession:
+                    case SessionStateFailureAction.CredentialRevoked:
+                        logger.LogError(
+                            exception,
+                            action == SessionStateFailureAction.CredentialRevoked
+                                ? "The server rejected the device credential. The Agent is immediately ending the customer session locally."
+                                : "The server has been unavailable for five minutes. The Agent is ending the local customer session and removing its temporary profile.");
+                        if (!offlineCleanupCompleted)
+                        {
+                            try
+                            {
+                                await customerSessionRunner.EndCurrentSessionAsync(CancellationToken.None);
+                                await sessionWorkspaceCleaner.ClearAsync(identity.DeviceId, CancellationToken.None);
+                                offlineCleanupCompleted = true;
+                            }
+                            catch (Exception cleanupException)
+                            {
+                                logger.LogError(
+                                    cleanupException,
+                                    "The temporary customer profile or workspace could not be completely removed after session-state refresh failures.");
+                                await ReportCleanupFailureAsync(identity, cleanupException);
+                            }
+                        }
+                        break;
                 }
 
-                // Never remove the workspace while a process or loaded profile
-                // may still be using it. Leave it in place for a later safe retry.
-                if (customerSessionEnded)
-                {
-                    try
-                    {
-                        await sessionWorkspaceCleaner.ClearAsync(identity.DeviceId, CancellationToken.None);
-                    }
-                    catch (Exception workspaceException)
-                    {
-                        logger.LogError(
-                            workspaceException,
-                            "The customer session workspace could not be cleared after session-state validation failed.");
-                    }
-                }
+                nextPollDelay = nextDelay;
             }
 
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(3), cancellationToken);
-            }
+                await Task.Delay(nextPollDelay, cancellationToken);
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 break;
