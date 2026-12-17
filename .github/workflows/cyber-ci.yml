@@ -560,13 +560,18 @@ jobs:
               idempotencyKey = $extensionKey
             } | ConvertTo-Json -Compress
             $extended = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)/extend" -Headers $managerHeaders -ContentType "application/json" -Body $extensionBody
-            if ($extended.status -ne "Paused" -or $extended.plannedDurationMilliseconds -ne 5400000) {
-              throw "A paused session did not receive the requested 30-minute extension."
+            if ($extended.status -ne "Paused" -or
+                $extended.plannedDurationMilliseconds -ne 3600000 -or
+                $extended.extraPurchasedMilliseconds -ne 1800000 -or
+                $null -eq $extended.extraTimeRemainingMilliseconds -or
+                $extended.extraTimeRemainingMilliseconds -le 0) {
+              throw "A paused session did not preserve its original plan and add exactly 30 extra minutes."
             }
 
             $extensionReplay = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)/extend" -Headers $managerHeaders -ContentType "application/json" -Body $extensionBody
-            if ($extensionReplay.plannedDurationMilliseconds -ne 5400000) {
-              throw "Replaying an extension request changed the planned duration more than once."
+            if ($extensionReplay.plannedDurationMilliseconds -ne 3600000 -or
+                $extensionReplay.extraPurchasedMilliseconds -ne 1800000) {
+              throw "Replaying an extension request changed purchased extra time more than once."
             }
 
             $mismatchedReplayBody = @{
