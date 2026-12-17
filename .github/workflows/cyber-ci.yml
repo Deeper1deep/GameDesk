@@ -136,12 +136,12 @@ jobs:
         shell: pwsh
         run: |
           $probeDirectory = Join-Path $env:RUNNER_TEMP "GameDeskCyberDisposableProbe"
-          dotnet publish tests/GameDesk.Cyber.Agent.Tests/Probe/GameDesk.Cyber.Agent.Probe.csproj --configuration Release --runtime win-x64 --self-contained false -o $probeDirectory
+          dotnet publish tests/GameDesk.Cyber.Agent.Tests/Probe/GameDesk.Cyber.Agent.Probe.csproj --configuration Release --runtime win-x64 --self-contained true -o $probeDirectory
           if ($LASTEXITCODE -ne 0) { throw "Disposable-session GUI probe publish failed with exit code $LASTEXITCODE." }
           $probeExecutable = Join-Path $probeDirectory "GameDesk.Cyber.Agent.Probe.exe"
           if (-not (Test-Path $probeExecutable)) { throw "The GUI-subsystem disposable-session probe executable was not produced." }
-          & icacls.exe $probeDirectory /grant "*S-1-5-18:(OI)(CI)RX" /T /C | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw "Could not grant LocalSystem read/execute access to the GUI probe." }
+          & icacls.exe $probeDirectory /grant "*S-1-5-11:(OI)(CI)RX" /T /C | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Could not grant authenticated customers read/execute access to the GUI probe." }
 
       - name: Test real disposable customer game process and profile lifecycle
         shell: pwsh
