@@ -309,18 +309,20 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         }
         catch
         {
-            if (profileHandle != IntPtr.Zero)
-                UnloadUserProfile(primaryToken, profileHandle);
+            // Unload exactly once. Never remove the account unless the profile
+            // hive is known to be unloaded and the exact directory is absent.
+            var profileUnloaded = profileHandle == IntPtr.Zero;
+            if (profileHandle != IntPtr.Zero && primaryToken != IntPtr.Zero)
+            {
+                profileUnloaded = UnloadUserProfile(primaryToken, profileHandle);
+                if (profileUnloaded)
+                    profileHandle = IntPtr.Zero;
+            }
+
             if (primaryToken != IntPtr.Zero)
                 CloseHandle(primaryToken);
             if (logonToken != IntPtr.Zero)
                 CloseHandle(logonToken);
-
-            // A partially-created account is removed only after Windows confirms
-            // that its profile was unloaded and its exact profile directory is gone.
-            var profileUnloaded = profileHandle == IntPtr.Zero;
-            if (profileHandle != IntPtr.Zero && primaryToken != IntPtr.Zero)
-                profileUnloaded = UnloadUserProfile(primaryToken, profileHandle);
 
             if (!profileUnloaded)
             {
@@ -628,11 +630,13 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
 
     private static bool TryDeleteProfileThroughCim(string sid, string profilePath, out string failure)
     {
-        const string script = """
+        var safeSid = sid.Replace("'", "''", StringComparison.Ordinal);
+        var safeProfilePath = profilePath.Replace("'", "''", StringComparison.Ordinal);
+        var script = $$"""
             $ErrorActionPreference = 'Stop'
-            $sid = $args[0]
-            $expectedPath = [IO.Path]::GetFullPath($args[1])
-            if ($sid -notmatch '^S-1-5-21-(d+-){2}d+-d+$') { throw 'Invalid local account SID.' }
+            $sid = '{{safeSid}}'
+            $expectedPath = [IO.Path]::GetFullPath('{{safeProfilePath}}')
+            if ($sid -notmatch '^S-1-5-21-(\d+-){2}\d+-\d+$') { throw 'Invalid local account SID.' }
             $profile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'"
             if ($null -eq $profile) { exit 0 }
             if ($profile.SID -ne $sid -or $profile.Special -or $profile.Loaded -or [int]$profile.RefCount -gt 0) {
@@ -687,7 +691,6 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         {
             logger.LogError(exception, "The disposable customer session could not be fully removed during Agent shutdown.");
         }
-        gate.Dispose();
     }
 
     private sealed class CustomerProfile(
