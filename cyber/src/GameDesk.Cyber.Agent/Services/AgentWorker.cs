@@ -11,7 +11,8 @@ public sealed class AgentWorker(
     AgentApiClient api,
     AgentIdentityStore identityStore,
     LauncherStateStore launcherState,
-    SessionWorkspaceCleaner sessionWorkspaceCleaner) : BackgroundService
+    SessionWorkspaceCleaner sessionWorkspaceCleaner,
+    DisposableCustomerSessionRunner customerSessionRunner) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -95,7 +96,7 @@ public sealed class AgentWorker(
         await Task.WhenAll(
             RunHeartbeatLoopAsync(identity, options, stoppingToken),
             RunCommandLoopAsync(identity, options, stoppingToken),
-            RunSessionStateLoopAsync(identity, launcherState, stoppingToken));
+            RunSessionStateLoopAsync(identity, launcherState, customerSessionRunner, stoppingToken));
     }
 
     private async Task RunHeartbeatLoopAsync(
@@ -130,6 +131,7 @@ public sealed class AgentWorker(
     private async Task RunSessionStateLoopAsync(
         AgentIdentity identity,
         LauncherStateStore stateStore,
+        DisposableCustomerSessionRunner customerSessionRunner,
         CancellationToken cancellationToken)
     {
         bool? previousSessionActive = null;
@@ -148,8 +150,10 @@ public sealed class AgentWorker(
                             string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase)
                     ? await api.GetAvailableGamesAsync(identity, cancellationToken)
                     : [];
+                var sessionRunning = session is not null &&
+                    string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase);
                 var sessionActive = session is not null &&
-                    (string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase) ||
+                    (sessionRunning ||
                      string.Equals(session.Status, "Paused", StringComparison.OrdinalIgnoreCase));
 
                 if (previousSessionActive is null && !sessionActive ||
@@ -162,14 +166,23 @@ public sealed class AgentWorker(
 
                 stateStore.Update(session, games, DateTimeOffset.UtcNow);
 
-                if (!sessionActive && cleanupPending)
+                // A paused session may keep its temporary profile so the same customer
+                // can resume, but no game process may remain active while paused.
+                if (!sessionRunning && customerSessionRunner.IsGameRunning)
+                    await customerSessionRunner.StopGameAsync(cancellationToken);
+
+                if (!sessionActive && (cleanupPending || customerSessionRunner.HasCustomerProfile))
                 {
-                    // Let the Launcher observe the authoritative end state and terminate
-                    // the tracked game process before deleting its session workspace.
-                    await Task.Delay(TimeSpan.FromSeconds(2), cancellationToken);
-                    await sessionWorkspaceCleaner.ClearAsync(identity.DeviceId, cancellationToken);
-                    await api.CompleteSessionCleanupAsync(identity, cancellationToken);
-                    cleanupPending = false;
+                    // The Agent owns the game Job Object and profile token, so it can
+                    // terminate the full process tree before unloading and deleting the
+                    // customer's disposable Windows profile.
+                    await customerSessionRunner.EndCurrentSessionAsync(cancellationToken);
+                    if (cleanupPending)
+                    {
+                        await sessionWorkspaceCleaner.ClearAsync(identity.DeviceId, cancellationToken);
+                        await api.CompleteSessionCleanupAsync(identity, cancellationToken);
+                        cleanupPending = false;
+                    }
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -179,6 +192,16 @@ public sealed class AgentWorker(
             catch (Exception exception)
             {
                 logger.LogWarning(exception, "Could not refresh the local GameDesk Launcher session state.");
+                // Fail closed during a server outage: do not leave a customer game
+                // running after the Agent can no longer validate the paid session.
+                try
+                {
+                    await customerSessionRunner.StopGameAsync(CancellationToken.None);
+                }
+                catch (Exception stopException)
+                {
+                    logger.LogError(stopException, "The customer game could not be stopped after session-state validation failed.");
+                }
             }
 
             try
