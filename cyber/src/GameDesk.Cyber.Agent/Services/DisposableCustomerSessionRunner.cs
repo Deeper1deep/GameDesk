@@ -1358,7 +1358,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     private static extern bool GetTokenInformation(IntPtr token, int tokenInformationClass,
         out uint tokenInformation, uint tokenInformationLength, out uint returnLength);
 
-    [DllImport("advapi32.dll", SetLastError = true)]
+    [DllImport("advapi32.dll", EntryPoint = "GetTokenInformation", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetTokenInformationBuffer(
         IntPtr token, int tokenInformationClass, IntPtr tokenInformation,
