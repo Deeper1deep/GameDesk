@@ -19,7 +19,8 @@ public sealed record LauncherStateSnapshot(
     string StatusMessage,
     long? RemainingMilliseconds,
     DateTimeOffset UpdatedAtUtc,
-    IReadOnlyList<LauncherGameOption> AvailableGames);
+    IReadOnlyList<LauncherGameOption> AvailableGames,
+    string? SessionDataDirectory = null);
 
 public sealed record LauncherGameLaunchGrant(
     Guid GameId,
