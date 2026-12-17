@@ -107,6 +107,7 @@ jobs:
         run: |
           $env:GameDesk__Cyber__BootstrapSecret = "ci-only-bootstrap-secret-with-at-least-32-characters"
           $server = $null
+          $agentProcess = $null
           try {
             Push-Location (Join-Path $PWD "src/GameDesk.Cyber.Server")
             $serverOut = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-server.out.log"
@@ -189,6 +190,45 @@ jobs:
               throw "Device enrollment did not return a device credential."
             }
 
+            # Run the actual Windows Agent to verify first-run pairing and DPAPI persistence.
+            $agentPairing = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/devices/pairing-invitations" -Headers $managerHeaders
+            $cyberRoot = (Resolve-Path (Join-Path $PWD "../..")).Path
+            $agentOutput = Join-Path $cyberRoot "src/GameDesk.Cyber.Agent/bin/Release/net10.0-windows"
+            $agentExe = Join-Path $agentOutput "GameDesk.Cyber.Agent.exe"
+            $agentSettingsPath = Join-Path $agentOutput "appsettings.json"
+            if (-not (Test-Path $agentExe) -or -not (Test-Path $agentSettingsPath)) {
+              throw "Built Windows Agent executable or appsettings.json is missing."
+            }
+
+            $agentConfig = Get-Content -Path $agentSettingsPath -Raw | ConvertFrom-Json
+            $agentConfig.GameDeskCyber.ServerUrl = $baseUrl
+            $agentConfig.GameDeskCyber.PairingCode = $agentPairing.code
+            $agentConfig.GameDeskCyber.DisplayName = "CI Agent Integration"
+            [System.IO.File]::WriteAllText(
+              $agentSettingsPath,
+              ($agentConfig | ConvertTo-Json -Depth 12),
+              [System.Text.UTF8Encoding]::new($false))
+
+            $agentOut = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-agent.out.log"
+            $agentErr = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-agent.err.log"
+            $agentProcess = Start-Process -FilePath $agentExe -WorkingDirectory $agentOutput -PassThru -WindowStyle Hidden -RedirectStandardOutput $agentOut -RedirectStandardError $agentErr
+            $realAgentDevice = $null
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              if ($agentProcess.HasExited) {
+                $agentStdout = if (Test-Path $agentOut) { Get-Content $agentOut -Raw } else { "" }
+                $agentStderr = if (Test-Path $agentErr) { Get-Content $agentErr -Raw } else { "" }
+                throw "Windows Agent exited during enrollment.`nSTDOUT:`n$agentStdout`nSTDERR:`n$agentStderr"
+              }
+              $currentDevices = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
+              $realAgentDevice = $currentDevices | Where-Object { $_.displayName -eq "CI Agent Integration" } | Select-Object -First 1
+              if ($null -ne $realAgentDevice -and $realAgentDevice.status -eq "Online") { break }
+              Start-Sleep -Seconds 1
+            }
+            if ($null -eq $realAgentDevice -or $realAgentDevice.status -ne "Online") {
+              $agentStdout = if (Test-Path $agentOut) { Get-Content $agentOut -Raw } else { "" }
+              $agentStderr = if (Test-Path $agentErr) { Get-Content $agentErr -Raw } else { "" }
+              throw "Windows Agent did not enroll and become Online within 30 seconds.`nSTDOUT:`n$agentStdout`nSTDERR:`n$agentStderr"
+            }
             # Register a game and a device-local installation. It must remain hidden
             # from the Launcher until this exact PC has a running paid session.
             $gameBody = @{
@@ -455,8 +495,8 @@ jobs:
 
             $allDevices = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
             $onlineCount = @($allDevices | Where-Object { $_.status -eq "Online" }).Count
-            if (@($allDevices).Count -ne 50 -or $onlineCount -ne 50) {
-              throw "The 50-device enrollment/heartbeat test failed. Total=$(@($allDevices).Count), online=$onlineCount."
+            if (@($allDevices).Count -ne 51 -or $onlineCount -ne 51) {
+              throw "The 50 simulated devices plus one real Windows Agent test failed. Total=$(@($allDevices).Count), online=$onlineCount."
             }
 
             # Start a separate paid session on every simulated PC, then verify that
@@ -526,6 +566,10 @@ jobs:
           }
           finally {
             Remove-Item Env:GameDesk__Cyber__BootstrapSecret -ErrorAction SilentlyContinue
+            if ($null -ne $agentProcess -and -not $agentProcess.HasExited) {
+              Stop-Process -Id $agentProcess.Id -Force -ErrorAction SilentlyContinue
+              $agentProcess.WaitForExit(5000)
+            }
             if ($null -ne $server -and -not $server.HasExited) {
               Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
             }
