@@ -159,8 +159,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         if (!DeleteProfile(profile.Sid, profile.ProfilePath, null))
         {
             var error = Marshal.GetLastWin32Error();
-            if (Directory.Exists(profile.ProfilePath) &&
-                !TryDeleteProfileThroughCim(profile.Sid, profile.ProfilePath, out var fallbackError))
+            if (!TryDeleteProfileThroughCim(profile.Sid, profile.ProfilePath, out var fallbackError))
             {
                 // Keep the local account when profile deletion fails. The account has
                 // a random in-memory-only password and is never reused for another PC.
@@ -288,8 +287,8 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 };
                 if (!LoadUserProfile(primaryToken, ref profileInfo))
                     throw NativeFailure("Windows could not load the disposable customer profile.");
+                profileWasLoaded = true;
                 profileHandle = profileInfo.ProfileHandle;
-                profileWasLoaded = profileHandle != IntPtr.Zero;
                 if (profileHandle == IntPtr.Zero)
                     throw new InvalidOperationException("Windows reported success without returning a customer profile handle.");
             }
@@ -348,7 +347,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         }
     }
 
-    private static (string UserName, string Password) CreateLocalStandardAccount()
+    private static (string UserName, char[] Password) CreateLocalStandardAccount()
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
