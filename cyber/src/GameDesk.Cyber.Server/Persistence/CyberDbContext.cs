@@ -21,6 +21,7 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
     public DbSet<CyberShift> Shifts => Set<CyberShift>();
     public DbSet<CyberPayment> Payments => Set<CyberPayment>();
     public DbSet<CyberExpense> Expenses => Set<CyberExpense>();
+    public DbSet<CyberAuditEntry> AuditEntries => Set<CyberAuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -266,6 +267,21 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.HasOne<CyberUser>().WithMany().HasForeignKey(x => x.RecordedByUserId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => new { x.ShiftId, x.CreatedAtUtcUnixMilliseconds });
+        });
+
+        modelBuilder.Entity<CyberAuditEntry>(entity =>
+        {
+            entity.ToTable("CyberAuditEntries");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.ActorDisplayNameSnapshot).HasMaxLength(120).IsRequired();
+            entity.Property(x => x.Action).HasMaxLength(80).IsRequired();
+            entity.Property(x => x.TargetType).HasMaxLength(80).IsRequired();
+            entity.Property(x => x.TargetId).HasMaxLength(80).IsRequired();
+            entity.Property(x => x.DetailsJson).HasMaxLength(2048).IsRequired();
+            entity.HasOne<CyberUser>().WithMany().HasForeignKey(x => x.ActorUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasIndex(x => x.OccurredAtUtcUnixMilliseconds);
+            entity.HasIndex(x => new { x.ActorUserId, x.OccurredAtUtcUnixMilliseconds });
         });
 
         modelBuilder.Entity<CyberPricingSettings>(entity =>

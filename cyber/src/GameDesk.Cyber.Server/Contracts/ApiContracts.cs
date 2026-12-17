@@ -25,3 +25,7 @@ public sealed record OpenCyberShiftRequest(long OpeningFloatMinor);
 public sealed record CloseCyberShiftRequest(long CountedCashMinor);
 public sealed record CreateCyberExpenseRequest(
     string Description, string PaymentMethod, long AmountMinor);
+
+public sealed record CreateCyberUserRequest(string UserName, string DisplayName, string Password, string Role);
+public sealed record UpdateCyberUserRequest(string DisplayName, string Role, bool IsEnabled);
+public sealed record ResetCyberUserPasswordRequest(string NewPassword);

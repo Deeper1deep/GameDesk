@@ -141,6 +141,19 @@ public sealed class CyberExpense
     public long CreatedAtUtcUnixMilliseconds { get; set; }
 }
 
+public sealed class CyberAuditEntry
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid ActorUserId { get; set; }
+    public string ActorDisplayNameSnapshot { get; set; } = string.Empty;
+    public string Action { get; set; } = string.Empty;
+    public string TargetType { get; set; } = string.Empty;
+    public string TargetId { get; set; } = string.Empty;
+    public string DetailsJson { get; set; } = "{}";
+    public DateTimeOffset OccurredAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public long OccurredAtUtcUnixMilliseconds { get; set; }
+}
+
 public sealed class CyberPricingSettings
 {
     public int Id { get; set; } = 1;

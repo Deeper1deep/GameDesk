@@ -92,6 +92,7 @@ builder.Services.AddScoped<CyberManagerAuthService>();
 builder.Services.AddScoped<CyberDevicePairingService>();
 builder.Services.AddScoped<CyberSessionService>();
 builder.Services.AddScoped<CyberCheckoutService>();
+builder.Services.AddScoped<CyberUserAdministrationService>();
 builder.Services.AddScoped<CyberDeviceCommandService>();
 builder.Services.AddScoped<CyberGameService>();
 builder.Services.AddSingleton(new GameDepotStorage(gameDepotDirectory));
@@ -271,6 +272,81 @@ app.MapPost("/api/v1/auth/logout", async (
     await auth.RevokeTokenAsync(userId, tokenId, cancellationToken);
     return Results.NoContent();
 }).RequireAuthorization();
+
+app.MapGet("/api/v1/users", async (
+    CyberUserAdministrationService users,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await users.GetUsersAsync(cancellationToken)))
+    .RequireAuthorization("ShopManagers");
+
+app.MapPost("/api/v1/users", async (
+    CreateCyberUserRequest request,
+    ClaimsPrincipal user,
+    CyberUserAdministrationService users,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        var created = await users.CreateUserAsync(
+            request.UserName, request.DisplayName, request.Password,
+            request.Role, actorId, cancellationToken);
+        return Results.Created($"/api/v1/users/{created.Id:D}", created);
+    }
+    catch (UserAdministrationException exception)
+    {
+        return MapUserAdministrationError(exception);
+    }
+}).RequireAuthorization("ShopManagers");
+
+app.MapPut("/api/v1/users/{userId:guid}", async (
+    Guid userId,
+    UpdateCyberUserRequest request,
+    ClaimsPrincipal user,
+    CyberUserAdministrationService users,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        return Results.Ok(await users.UpdateUserAsync(
+            userId, request.DisplayName, request.Role, request.IsEnabled,
+            actorId, cancellationToken));
+    }
+    catch (UserAdministrationException exception)
+    {
+        return MapUserAdministrationError(exception);
+    }
+}).RequireAuthorization("ShopManagers");
+
+app.MapPost("/api/v1/users/{userId:guid}/password", async (
+    Guid userId,
+    ResetCyberUserPasswordRequest request,
+    ClaimsPrincipal user,
+    CyberUserAdministrationService users,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        await users.ResetPasswordAsync(userId, request.NewPassword, actorId, cancellationToken);
+        return Results.NoContent();
+    }
+    catch (UserAdministrationException exception)
+    {
+        return MapUserAdministrationError(exception);
+    }
+}).RequireAuthorization("ShopManagers");
+
+app.MapGet("/api/v1/audit", async (
+    int? take,
+    CyberUserAdministrationService users,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await users.GetAuditAsync(take ?? 100, cancellationToken)))
+    .RequireAuthorization("ShopManagers");
 
 app.MapGet("/api/v1/devices", async (
     CyberDbContext database,
@@ -1004,6 +1080,16 @@ static IResult MapCyberCommandError(CyberCommandException exception) =>
         CyberCommandError.NotFound => Results.NotFound(new { error = exception.Message }),
         CyberCommandError.DeviceUnavailable or CyberCommandError.DeviceBusy or CyberCommandError.InvalidState =>
             Results.Conflict(new { error = exception.Message }),
+        _ => Results.BadRequest(new { error = exception.Message })
+    };
+
+static IResult MapUserAdministrationError(UserAdministrationException exception) =>
+    exception.Error switch
+    {
+        UserAdministrationError.UserNotFound => Results.NotFound(new { error = exception.Message }),
+        UserAdministrationError.UserNameAlreadyExists or UserAdministrationError.LastEnabledOwner or
+        UserAdministrationError.SelfRoleChangeNotAllowed => Results.Conflict(new { error = exception.Message }),
+        UserAdministrationError.Forbidden => Results.Forbid(),
         _ => Results.BadRequest(new { error = exception.Message })
     };
 
