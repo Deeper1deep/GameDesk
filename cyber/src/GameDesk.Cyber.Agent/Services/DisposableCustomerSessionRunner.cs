@@ -1045,7 +1045,8 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 {
                     for (var index = acl.Count - 1; index >= 0; index--)
                     {
-                        if (acl[index] is CommonAce ace &&
+                        CommonAce ace = acl[index] as CommonAce;
+                        if (ace != null &&
                             ace.AceQualifier == AceQualifier.AccessAllowed &&
                             ace.AccessMask == mask &&
                             ace.SecurityIdentifier.Equals(sid))
@@ -1055,11 +1056,15 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                     if (add)
                     {
                         var insertionIndex = 0;
-                        while (insertionIndex < acl.Count &&
-                               acl[insertionIndex] is QualifiedAce existing &&
-                               existing.AceQualifier == AceQualifier.AccessDenied &&
-                               (existing.AceFlags & AceFlags.Inherited) == 0)
+                        while (insertionIndex < acl.Count)
+                        {
+                            QualifiedAce existing = acl[insertionIndex] as QualifiedAce;
+                            if (existing == null ||
+                                existing.AceQualifier != AceQualifier.AccessDenied ||
+                                (existing.AceFlags & AceFlags.Inherited) != 0)
+                                break;
                             insertionIndex++;
+                        }
 
                         acl.InsertAce(insertionIndex, new CommonAce(
                             AceFlags.None, AceQualifier.AccessAllowed, mask, sid,
@@ -1074,10 +1079,12 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 private static void UpdateWindowStationDacl(IntPtr handle, SecurityIdentifier sid, int mask, bool add)
                 {
                     const int SeWindowObject = 7;
+                    IntPtr currentDacl;
+                    IntPtr securityDescriptor;
                     uint status = GetSecurityInfo(
                         handle, SeWindowObject, DaclSecurityInformation,
-                        IntPtr.Zero, IntPtr.Zero, out var currentDacl,
-                        IntPtr.Zero, out var securityDescriptor);
+                        IntPtr.Zero, IntPtr.Zero, out currentDacl,
+                        IntPtr.Zero, out securityDescriptor);
                     if (status != 0)
                         throw new Win32Exception((int)status, "GetSecurityInfo could not read the WinSta0 DACL.");
 
@@ -1139,7 +1146,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                         var current = new RawSecurityDescriptor(bytes, 0);
 
                         // A NULL DACL already grants unrestricted access. Preserve it.
-                        if (current.DiscretionaryAcl is null)
+                        if (current.DiscretionaryAcl == null)
                             return;
 
                         var acl = MutateAcl(current.DiscretionaryAcl, sid, mask, add);
