@@ -85,10 +85,10 @@ public sealed class CyberCheckoutServiceTests
 
         await service.AddExpenseAsync(
             "Cleaning supplies", "Cash", 200, cashier.Id, CancellationToken.None);
-        var closed = await service.CloseShiftAsync(1_600, cashier.Id, CancellationToken.None);
+        var closed = await service.CloseShiftAsync(10_600, cashier.Id, CancellationToken.None);
 
         Assert.False(closed.IsOpen);
-        Assert.Equal(1_650, closed.ExpectedCashMinor);
+        Assert.Equal(10_650, closed.ExpectedCashMinor);
         Assert.Equal(-50, closed.CashDifferenceMinor);
 
         var savedInvoice = await service.GetInvoiceAsync(invoice.InvoiceNumber, CancellationToken.None);
