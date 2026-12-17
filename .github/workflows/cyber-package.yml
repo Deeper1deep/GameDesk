@@ -44,7 +44,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $root = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Test"
           New-Item -ItemType Directory -Force -Path $root | Out-Null
-          foreach ($scriptPath in @("package/Configure-Agent-Demo.ps1", "package/Publish-GameRelease.ps1", "package/Install-Server-Service.ps1", "package/Install-Server-Trust.ps1", "package/Install-Agent-Service.ps1", "package/Install-Manager.ps1", "package/Test-LanTls.ps1")) {
+          foreach ($scriptPath in @("package/Configure-Agent-Demo.ps1", "package/Publish-GameRelease.ps1", "package/Install-Server-Service.ps1", "package/Install-Server-Trust.ps1", "package/Install-Agent-Service.ps1", "package/Install-Manager.ps1", "package/Test-LanTls.ps1", "package/Test-ServerServiceInstall.ps1")) {
             $tokens = $null
             $parseErrors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PWD $scriptPath), [ref]$tokens, [ref]$parseErrors) | Out-Null
