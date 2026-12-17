@@ -18,6 +18,7 @@ $serviceCreated = $false
 $firewallCreated = $false
 $dataRoot = Join-Path $env:ProgramData "GameDesk\Cyber"
 $dataRootExisted = Test-Path $dataRoot
+$agentInstallDirectory = $null
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
@@ -194,21 +195,29 @@ try {
         "-o", $agentSource
     )
     & dotnet @agentPublishArgs
-    if ($LASTEXITCODE -ne 0) { throw "Self-contained Agent publish failed with exit code $LASTEXITCODE." }
-
+    if ($LASTEXITCODE -ne 0) {
+        throw "Self-contained Agent publish failed with exit code $LASTEXITCODE."
+    }
     if (-not (Test-Path (Join-Path $agentSource "GameDesk.Cyber.Agent.exe"))) {
         throw "Self-contained Agent executable was not produced."
     }
+
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Install-Agent-Service.ps1") -Destination $agentInstaller
 
-    # This deliberately invalid one-time code keeps the Agent in its documented retry state.
-    # The test is for service hosting, HTTPS configuration, and ACLs—not enrollment success.
+    # This invalid code keeps the Agent in its supported retry state while
+    # the test verifies service hosting, HTTPS settings, and file permissions.
     & $agentInstaller -ServerUrl "https://localhost:$port" -PairingCode "999999" -DisplayName "CI Agent Service" -InstallDirectory $agentInstallDirectory
 
     $agentService = Get-CimInstance Win32_Service -Filter "Name='GameDeskCyberAgent'"
-    if ($null -eq $agentService) { throw "The installer did not create the Agent Windows Service." }
-    if ($agentService.State -ne "Running") { throw "The Agent service is not running after installation." }
-    if ($agentService.StartMode -ne "Auto") { throw "The Agent service is not configured for automatic startup." }
+    if ($null -eq $agentService) {
+        throw "The installer did not create the Agent Windows Service."
+    }
+    if ($agentService.State -ne "Running") {
+        throw "The Agent service is not running after installation."
+    }
+    if ($agentService.StartMode -ne "Auto") {
+        throw "The Agent service is not configured for automatic startup."
+    }
     if ($agentService.StartName -notin @("LocalSystem", "NT AUTHORITY\SYSTEM")) {
         throw "The Agent service is not running as LocalSystem: $($agentService.StartName)"
     }
@@ -225,40 +234,17 @@ try {
     }
 
     $agentSettingsAcl = Get-Acl -LiteralPath $agentSettingsPath
-    $unsafeAgentAccess = @($agentSettingsAcl.Access | Where-Object {
-        $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow -and
-        $_.IdentityReference.Value -match '(?i)(^|\\)(Users|Everyone|Authenticated Users)    if ($serviceCreated -or (Get-Service -Name $serverName -ErrorAction SilentlyContinue)) {
-        Stop-Service -Name $serverName -Force -ErrorAction SilentlyContinue
-        $stoppedService = Get-Service -Name $serverName -ErrorAction SilentlyContinue
-        if ($null -ne $stoppedService) {
-            try { $stoppedService.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(15)) } catch { }
+    $unsafePrincipals = @("BUILTIN\Users", "Everyone", "NT AUTHORITY\Authenticated Users")
+    foreach ($accessRule in $agentSettingsAcl.Access) {
+        if ($accessRule.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow -and
+            $accessRule.IdentityReference.Value -in $unsafePrincipals) {
+            throw "The Agent appsettings file grants access to an untrusted local group: $($accessRule.IdentityReference.Value)"
         }
-        & sc.exe delete $serverName | Out-Null
     }
 
-    if ($firewallCreated -or (Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue)) {
-        Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
-    }
+    Write-Host "Windows Agent Service installation and restricted configuration ACLs passed." -ForegroundColor Green
 
-    if ($null -ne $certificate) {
-        $thumbprint = $certificate.Thumbprint
-        $certificate.Dispose()
-        Remove-Item ("Cert:\LocalMachine\My\" + $thumbprint) -Force -ErrorAction SilentlyContinue
-        Remove-Item ("Cert:\LocalMachine\Root\" + $thumbprint) -Force -ErrorAction SilentlyContinue
-    }
-    if (-not $dataRootExisted) {
-        Remove-Item $dataRoot -Recurse -Force -ErrorAction SilentlyContinue
-    }
-    Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
-}
- -and
-        (($_.FileSystemRights.ToString()) -match 'Read|Modify|FullControl')
-    })
-    if ($unsafeAgentAccess.Count -gt 0) {
-        throw "The Agent appsettings file grants read or write access to an untrusted local group."
-    }
-
-    Write-Host "Windows Server and Agent services, HTTPS, backup, integrity, restore, rollback, and redacted diagnostics smoke tests passed." -ForegroundColor Green
+    Write-Host "Windows Server Service, HTTPS, backup, integrity, restore, rollback, and redacted diagnostics smoke tests passed." -ForegroundColor Green
 }
 finally {
     if (Get-Service -Name "GameDeskCyberAgent" -ErrorAction SilentlyContinue) {
