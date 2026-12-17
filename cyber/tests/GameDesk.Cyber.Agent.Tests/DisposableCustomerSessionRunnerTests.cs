@@ -179,7 +179,7 @@ public sealed class DisposableCustomerSessionRunnerTests
     {
         try
         {
-            using var account = new NTAccount(Environment.MachineName, accountName);
+            var account = new NTAccount(Environment.MachineName, accountName);
             _ = account.Translate(typeof(SecurityIdentifier));
             return true;
         }
