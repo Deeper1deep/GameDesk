@@ -5,6 +5,8 @@ using Microsoft.Win32;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Media;
 using System.Windows.Threading;
 using GameDesk.Cyber.Manager.Services;
 
@@ -20,6 +22,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<CyberGameReleaseView> _gameReleases = [];
     private readonly ObservableCollection<CyberGameDeploymentView> _gameDeployments = [];
     private CyberApiClient? _api;
+    private CyberInvoice? _lastInvoice;
     private PersistedManagerSession? _session;
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool _busy;
@@ -713,6 +716,9 @@ public partial class MainWindow : Window
         {
             var invoice = await _api.CheckoutSessionAsync(
                 selected.SessionId, method, ToMinorUnits(received), Guid.NewGuid());
+            _lastInvoice = invoice;
+            InvoiceNumberBox.Text = invoice.InvoiceNumber;
+            PrintInvoiceButton.IsEnabled = true;
             ReceiptStatusText.Text =
                 $"Invoice {invoice.InvoiceNumber}\nPaid: {FromMinorUnits(invoice.AmountMinor)} EGP • " +
                 $"Received: {FromMinorUnits(invoice.ReceivedMinor)} EGP • Change: {FromMinorUnits(invoice.ChangeMinor)} EGP";
@@ -726,6 +732,100 @@ public partial class MainWindow : Window
         {
             SetBusy(false);
         }
+    }
+
+    private async void LoadInvoiceButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+
+        var invoiceNumber = InvoiceNumberBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(invoiceNumber))
+        {
+            ReceiptStatusText.Text = "Enter an invoice number to retrieve it.";
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            _lastInvoice = await _api.GetInvoiceAsync(invoiceNumber);
+            PrintInvoiceButton.IsEnabled = true;
+            ReceiptStatusText.Text =
+                $"Invoice {_lastInvoice.InvoiceNumber}\nPaid: {FromMinorUnits(_lastInvoice.AmountMinor)} EGP • " +
+                $"Method: {_lastInvoice.PaymentMethod} • Cashier: {_lastInvoice.CashierDisplayName}";
+        }
+        catch (Exception exception)
+        {
+            _lastInvoice = null;
+            PrintInvoiceButton.IsEnabled = false;
+            ReceiptStatusText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private void PrintInvoiceButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_lastInvoice is null)
+        {
+            ReceiptStatusText.Text = "Load or create an invoice before printing.";
+            return;
+        }
+
+        var invoice = _lastInvoice;
+        var dialog = new PrintDialog();
+        if (dialog.ShowDialog() != true)
+            return;
+
+        var duration = TimeSpan.FromMilliseconds(Math.Max(0, invoice.ActiveMilliseconds));
+        var durationText = $"{(long)duration.TotalHours:00}:{duration.Minutes:00}:{duration.Seconds:00}";
+        var document = new FlowDocument
+        {
+            PagePadding = new Thickness(28),
+            ColumnWidth = double.PositiveInfinity,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 12
+        };
+
+        document.Blocks.Add(new Paragraph(new Run("GAMEDESK CYBER"))
+        {
+            TextAlignment = TextAlignment.Center,
+            FontSize = 18,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(0, 0, 0, 4)
+        });
+        document.Blocks.Add(new Paragraph(new Run("SESSION PAYMENT RECEIPT"))
+        {
+            TextAlignment = TextAlignment.Center,
+            FontSize = 11,
+            Margin = new Thickness(0, 0, 0, 16)
+        });
+        document.Blocks.Add(new Paragraph(new Run($"Invoice: {invoice.InvoiceNumber}")));
+        document.Blocks.Add(new Paragraph(new Run($"Date: {invoice.PaidAtUtc.ToLocalTime():g}")));
+        document.Blocks.Add(new Paragraph(new Run($"Device: {invoice.DeviceName}")));
+        document.Blocks.Add(new Paragraph(new Run($"Session: {invoice.SessionStartedAtUtc.ToLocalTime():g} - {invoice.SessionEndedAtUtc.ToLocalTime():g}")));
+        document.Blocks.Add(new Paragraph(new Run($"Play time: {durationText}")));
+        document.Blocks.Add(new Paragraph(new Run($"Payment: {invoice.PaymentMethod}")));
+        document.Blocks.Add(new Paragraph(new Run($"Amount: {FromMinorUnits(invoice.AmountMinor):N2} EGP"))
+        {
+            FontSize = 15,
+            FontWeight = FontWeights.Bold,
+            Margin = new Thickness(0, 12, 0, 4)
+        });
+        document.Blocks.Add(new Paragraph(new Run($"Received: {FromMinorUnits(invoice.ReceivedMinor):N2} EGP")));
+        document.Blocks.Add(new Paragraph(new Run($"Change: {FromMinorUnits(invoice.ChangeMinor):N2} EGP")));
+        document.Blocks.Add(new Paragraph(new Run($"Cashier: {invoice.CashierDisplayName}")));
+        document.Blocks.Add(new Paragraph(new Run("Thank you."))
+        {
+            TextAlignment = TextAlignment.Center,
+            Margin = new Thickness(0, 18, 0, 0)
+        });
+
+        var paginator = ((IDocumentPaginatorSource)document).DocumentPaginator;
+        paginator.PageSize = new Size(dialog.PrintableAreaWidth, dialog.PrintableAreaHeight);
+        dialog.PrintDocument(paginator, $"GameDesk Invoice {invoice.InvoiceNumber}");
     }
 
     private async void AddExpenseButton_Click(object sender, RoutedEventArgs e)

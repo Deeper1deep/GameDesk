@@ -436,6 +436,16 @@
                                         <TextBox x:Name="ReceivedAmountBox" Text="0" Margin="0,4,0,8"/>
                                         <Button x:Name="CheckoutButton" Content="Collect payment &amp; create invoice"
                                                 Click="CheckoutButton_Click"/>
+                                        <TextBox x:Name="InvoiceNumberBox" ToolTip="Invoice number for reprint"
+                                                 Margin="0,8,0,6"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button Content="Load invoice" Click="LoadInvoiceButton_Click"
+                                                    Margin="0,0,6,0"
+                                                    Background="{StaticResource SurfaceRaisedBrush}"/>
+                                            <Button x:Name="PrintInvoiceButton" Content="Print receipt"
+                                                    Click="PrintInvoiceButton_Click"
+                                                    Background="{StaticResource SecondaryBrush}"/>
+                                        </StackPanel>
                                         <TextBlock x:Name="ReceiptStatusText" TextWrapping="Wrap"
                                                    Foreground="{StaticResource SecondaryBrush}" Margin="0,8,0,12"/>
                                         <Separator Margin="0,5,0,10"/>
