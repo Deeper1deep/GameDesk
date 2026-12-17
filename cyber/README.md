@@ -86,6 +86,49 @@ rotation, signed upgrade packages, a repair/uninstall UI, or a physical 50-PC ro
 rehearsal. The Server/Agent must be validated on the actual shop Windows network
 before any live customer or payment data is used.
 
+## Backup, restore, and diagnostics (Windows Server)
+
+The Windows test package includes offline backup and restore scripts for the Server's
+SQLite database and Game Depot.
+
+Run elevated PowerShell 7 on the Server PC:
+
+```powershell
+.\Backup-Cyber.ps1 -DestinationRoot "E:\GameDeskBackups"
+.\Test-CyberBackup.ps1 -BackupPath "E:\GameDeskBackups\GameDeskCyber-<timestamp>-<id>"
+.\Restore-Cyber.ps1 -BackupPath "E:\GameDeskBackups\GameDeskCyber-<timestamp>-<id>" -RollbackRoot "E:\GameDeskBackups\RestoreRollback"
+.\Get-CyberDiagnostics.ps1 -OutputPath "E:\GameDeskBackups\Cyber-Diagnostics.json"
+```
+
+- Backup stops the Server service while copying the SQLite database (including any
+  SQLite sidecar files) and the Game Depot. It restarts the service if it was running.
+- Every backed-up file is recorded in `manifest.json` with byte length and SHA-256.
+  Verification checks the hashes, rejects unsafe paths/reparse points, and rejects
+  both missing and unlisted files.
+- Restore verifies the source before changing live data, creates a separate
+  pre-restore rollback backup, stops the service, restores the database and mirrors
+  the Game Depot, then verifies the restored files and Server health. If restore
+  fails after changes begin, it attempts to put the pre-restore snapshot back.
+- The scripts are manual operations; they do not yet schedule recurring backups.
+  Use a different physical disk or protected network backup target where practical.
+- **Backups are not encrypted by these scripts.** The database can contain sensitive
+  customer and business records. Store the destination on an encrypted volume or
+  other access-controlled storage and limit who can read it.
+- The backup contains the Server database and Game Depot only. It does not include
+  the TLS private key/certificate store, Agent DPAPI identities, client-PC data,
+  customer Windows profiles, or session workspaces. After moving the Server to a
+  different PC, create/reconfigure its TLS certificate and re-trust the public
+  certificate on each Manager/Agent PC.
+- For a custom database path or `GameDepot:RootPath`, pass the matching
+  `-DatabasePath` and `-GameDepotPath` to both Backup and Restore.
+
+`Get-CyberDiagnostics.ps1` writes a JSON support report with Server/Agent service
+status, health, allowlisted non-secret network settings, public certificate metadata,
+firewall scope, disk/database metadata, and event IDs/timestamps. It deliberately
+excludes passwords, tokens, bootstrap secrets, connection strings, process
+environment, private keys, event messages, database contents, customer names, and
+session contents.
+
 ## Current scope
 
 The server now provides process health endpoints, owner bootstrap, password login, revocable manager tokens, role-protected pairing invitations, one-use device enrollment, per-device credentials, and device heartbeats. It still does not expose remote device-control commands or financial-write endpoints.
