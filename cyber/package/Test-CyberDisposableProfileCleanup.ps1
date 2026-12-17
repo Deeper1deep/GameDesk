@@ -65,13 +65,24 @@ try {
 
     $probeScript = @'
 $ErrorActionPreference = "Stop"
-$roaming = Join-Path $env:APPDATA "GameDeskPrivacyProbe"
-$local = Join-Path $env:LOCALAPPDATA "GameDeskPrivacyProbe"
-$temp = Join-Path ([IO.Path]::GetTempPath()) "GameDeskPrivacyProbe"
+$roamingRoot = [Environment]::GetFolderPath([System.Environment+SpecialFolder]::ApplicationData)
+$localRoot = [Environment]::GetFolderPath([System.Environment+SpecialFolder]::LocalApplicationData)
+$profileRoot = [Environment]::GetFolderPath([System.Environment+SpecialFolder]::UserProfile)
+if ([string]::IsNullOrWhiteSpace($roamingRoot) -or [string]::IsNullOrWhiteSpace($localRoot) -or [string]::IsNullOrWhiteSpace($profileRoot)) {
+    throw "Windows did not resolve the temporary user's profile folders."
+}
+$tempRoot = Join-Path $localRoot "Temp"
+$env:TEMP = $tempRoot
+$env:TMP = $tempRoot
+$roaming = Join-Path $roamingRoot "GameDeskPrivacyProbe"
+$local = Join-Path $localRoot "GameDeskPrivacyProbe"
+$temp = Join-Path $tempRoot "GameDeskPrivacyProbe"
 foreach ($directory in @($roaming, $local, $temp)) {
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
     [IO.File]::WriteAllText((Join-Path $directory "customer-data.marker"), [guid]::NewGuid().ToString())
 }
+$currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+[IO.File]::WriteAllText((Join-Path $local "current-user.sid"), $currentSid)
 New-Item -Path "HKCU:\Software\GameDeskPrivacyProbe" -Force | Out-Null
 New-ItemProperty -Path "HKCU:\Software\GameDeskPrivacyProbe" -Name "CustomerMarker" -Value ([guid]::NewGuid().ToString()) -PropertyType String -Force | Out-Null
 '@
@@ -116,12 +127,17 @@ New-ItemProperty -Path "HKCU:\Software\GameDeskPrivacyProbe" -Name "CustomerMark
     $expectedMarkers = @(
         (Join-Path $profilePath "AppData\Roaming\GameDeskPrivacyProbe\customer-data.marker"),
         (Join-Path $profilePath "AppData\Local\GameDeskPrivacyProbe\customer-data.marker"),
-        (Join-Path $profilePath "AppData\Local\Temp\GameDeskPrivacyProbe\customer-data.marker")
+        (Join-Path $profilePath "AppData\Local\Temp\GameDeskPrivacyProbe\customer-data.marker"),
+        (Join-Path $profilePath "AppData\Local\GameDeskPrivacyProbe\current-user.sid")
     )
     foreach ($marker in $expectedMarkers) {
         if (-not (Test-Path -LiteralPath $marker -PathType Leaf)) {
             throw "The temporary user did not create expected per-user data at '$marker'."
         }
+    }
+    $actualSid = [IO.File]::ReadAllText((Join-Path $profilePath "AppData\Local\GameDeskPrivacyProbe\current-user.sid"))
+    if ($actualSid -ne $profileSid) {
+        throw "The process did not run under the disposable account SID."
     }
     if (-not (Test-Path -LiteralPath (Join-Path $profilePath "NTUSER.DAT") -PathType Leaf)) {
         throw "The temporary user profile registry hive was not created."
@@ -193,6 +209,8 @@ finally {
             Write-Warning "Best-effort test account cleanup failed: $($_.Exception.Message)"
         }
     }
+
+    if ($password) { $password.Dispose() }
 
     if (Test-Path -LiteralPath $testDirectory) {
         $resolvedTestDirectory = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $testDirectory).Path)
