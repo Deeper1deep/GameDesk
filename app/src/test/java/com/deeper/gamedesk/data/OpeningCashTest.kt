@@ -7,6 +7,7 @@ import com.deeper.gamedesk.billing.BusinessDay
 import com.deeper.gamedesk.billing.Money
 import com.deeper.gamedesk.data.db.ExpenseCategory
 import com.deeper.gamedesk.data.db.GameDeskDatabase
+import com.deeper.gamedesk.data.repo.AuditAction
 import com.deeper.gamedesk.data.repo.AuditLogger
 import com.deeper.gamedesk.data.repo.DailyClosingRepository
 import com.deeper.gamedesk.data.repo.DayOpeningRepository
@@ -21,6 +22,7 @@ import java.time.ZoneOffset
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -143,5 +145,68 @@ class OpeningCashTest {
         val refused = openings.setOpeningCash(day, Money(-1L))
         assertEquals(FailReason.INVALID_INPUT, (refused as Outcome.Fail).reason)
         assertEquals(60_000L, openings.openingCashMinor(day))
+    }
+
+    @Test
+    fun aClosedDaysOpeningFloatCannotBeChangedSilently(): Unit = runBlocking {
+        val today = dayNow()
+        val day = today.minusDays(1)
+        time.wall = noonOf(day)
+        openings.setOpeningCash(day, Money(50_000L)).value()
+        time.wall = noonOf(today)
+        closings.close(day, zone, Money(48_000L), null).value()
+
+        val refused = openings.setOpeningCash(day, Money(99_000L))
+
+        assertEquals(FailReason.ALREADY_CLOSED, (refused as Outcome.Fail).reason)
+        assertEquals(50_000L, openings.openingCashMinor(day))
+        // The closing snapshot and the opening record still agree.
+        assertEquals(50_000L, closings.forDate(day)!!.openingCashMinor)
+    }
+
+    @Test
+    fun aClosedDayWithNoFloatCannotGainOneEither(): Unit = runBlocking {
+        val today = dayNow()
+        val day = today.minusDays(1)
+        time.wall = noonOf(today)
+        closings.close(day, zone, Money(1_000L), null).value()
+
+        val refused = openings.setOpeningCash(day, Money(5_000L))
+
+        assertEquals(FailReason.ALREADY_CLOSED, (refused as Outcome.Fail).reason)
+        assertEquals(null, openings.get(day))
+    }
+
+    @Test
+    fun reopeningAllowsTheFloatToChangeAndTheNextClosingTakesTheNewSnapshot(): Unit = runBlocking {
+        val today = dayNow()
+        val day = today.minusDays(1)
+        time.wall = noonOf(day)
+        openings.setOpeningCash(day, Money(50_000L)).value()
+        time.wall = noonOf(today)
+        closings.close(day, zone, Money(48_000L), null).value()
+
+        closings.reopen(day, "wrong float").value()
+        openings.setOpeningCash(day, Money(60_000L)).value()
+        val second = closings.close(day, zone, Money(60_000L), null).value()
+
+        assertEquals(60_000L, openings.openingCashMinor(day))
+        assertEquals(60_000L, second.openingCashMinor)
+        assertEquals(60_000L, second.expectedCashMinor)
+        assertEquals(0L, second.differenceMinor)
+    }
+
+    @Test
+    fun floatChangesAreAuditedWithTheFigureTheyReplaced(): Unit = runBlocking {
+        val day = dayNow().minusDays(1)
+        time.wall = noonOf(day)
+        openings.setOpeningCash(day, Money(50_000L)).value()
+        openings.setOpeningCash(day, Money(60_000L)).value()
+
+        val details = db.auditDao().all().filter { it.action == AuditAction.DAY_OPENED }.map { it.detail.orEmpty() }
+
+        assertEquals(2, details.size)
+        assertTrue(details.any { it.contains("opening=50000") && it.contains("previous=none") })
+        assertTrue(details.any { it.contains("opening=60000") && it.contains("previous=50000") })
     }
 }

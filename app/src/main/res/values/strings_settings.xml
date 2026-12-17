@@ -62,6 +62,9 @@
     <string name="audit_discount_applied">تطبيق خصم</string>
     <string name="audit_payment_added">تسجيل دفعة</string>
     <string name="audit_product_added">إضافة منتج</string>
+    <string name="audit_product_edited">تعديل بيانات منتج</string>
+    <string name="audit_product_archived">إخفاء منتج</string>
+    <string name="audit_product_restored">استعادة منتج</string>
     <string name="audit_product_price_changed">تعديل سعر منتج</string>
     <string name="audit_stock_adjusted">تعديل مخزون</string>
     <string name="audit_session_item_voided">إلغاء منتج من جلسة</string>
