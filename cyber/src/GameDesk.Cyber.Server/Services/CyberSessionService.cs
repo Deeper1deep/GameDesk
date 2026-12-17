@@ -41,7 +41,9 @@ public sealed record CyberSessionView(
     long ActiveMilliseconds,
     long EstimatedPlayChargeMinor,
     long HourlyRateMinor,
-    long? PlannedDurationMilliseconds);
+    long? PlannedDurationMilliseconds,
+    long ExtraPurchasedMilliseconds,
+    long? ExtraTimeRemainingMilliseconds);
 
 public sealed class CyberSessionService(
     CyberDbContext database,
@@ -121,51 +123,84 @@ public sealed class CyberSessionService(
         await using var transaction = await database.Database.BeginTransactionAsync(
             IsolationLevel.Serializable, cancellationToken);
 
-        var candidates = await database.Sessions.Include(x => x.Device)
-            .Where(x => x.Status == CyberSessionStatus.Running && x.PlannedDurationMilliseconds != null)
+        var candidates = await database.Sessions
+            .Include(x => x.Device)
+            .Include(x => x.Events)
+            .Where(x =>
+                (x.Status == CyberSessionStatus.Running &&
+                 (x.PlannedDurationMilliseconds != null || x.ExtraPurchasedMilliseconds > 0)) ||
+                x.Status == CyberSessionStatus.Paused)
             .ToListAsync(cancellationToken);
 
+        var nowUtc = timeProvider.GetUtcNow();
         var expiredCount = 0;
         foreach (var session in candidates)
         {
-            var plannedMilliseconds = session.PlannedDurationMilliseconds.GetValueOrDefault();
-            if (plannedMilliseconds <= 0)
-                continue;
-
             var currentState = ToClockState(session);
             var activeMilliseconds = SessionClock.ActiveMilliseconds(currentState, timeSource);
-            if (activeMilliseconds < plannedMilliseconds)
-                continue;
+            long billableMilliseconds;
+            string eventType;
+            string eventKey;
 
-            // Cap billable active time at the purchased duration. The worker may
-            // observe expiration one scan interval late, but that delay is never billed.
-            var completedState = new SessionClockState(
-                SessionStatus.Completed,
-                currentState.StartedAtWallMilliseconds,
-                plannedMilliseconds,
-                null,
-                timeSource.WallMilliseconds);
+            if (session.Status == CyberSessionStatus.Paused)
+            {
+                var lastPauseTransition = session.Events
+                    .Where(x => x.EventType is "Paused" or "Resumed")
+                    .OrderByDescending(x => x.OccurredAtUtc)
+                    .FirstOrDefault();
+                if (lastPauseTransition?.EventType != "Paused" ||
+                    nowUtc - lastPauseTransition.OccurredAtUtc < TimeSpan.FromMinutes(30))
+                    continue;
 
-            ApplyClockState(session, completedState);
-            var finalCharge = CalculateCharge(session, plannedMilliseconds).Minor;
+                // A paused customer who has left must not reserve a PC forever.
+                // Finish from the frozen clock state: paused wall time is never billed.
+                billableMilliseconds = activeMilliseconds;
+                eventType = "AutoClosedAfterPause";
+                eventKey = $"{session.Id:N}:auto-closed-after-pause";
+                var pausedCompletedState = SessionClock.Finish(currentState, timeSource);
+                ApplyClockState(session, pausedCompletedState);
+            }
+            else
+            {
+                var baseLimit = session.PlannedDurationMilliseconds ??
+                                session.ExtensionBaseActiveMilliseconds;
+                if (baseLimit is null || session.ExtraPurchasedMilliseconds <= 0 &&
+                    session.PlannedDurationMilliseconds is null)
+                    continue;
+
+                var effectiveLimit = checked(baseLimit.Value + session.ExtraPurchasedMilliseconds);
+                if (effectiveLimit <= 0 || activeMilliseconds < effectiveLimit)
+                    continue;
+
+                // Cap billing at the effective purchased limit, not the original plan.
+                billableMilliseconds = effectiveLimit;
+                eventType = "Expired";
+                eventKey = $"{session.Id:N}:expired";
+                var completedState = new SessionClockState(
+                    SessionStatus.Completed,
+                    currentState.StartedAtWallMilliseconds,
+                    billableMilliseconds,
+                    null,
+                    timeSource.WallMilliseconds);
+                ApplyClockState(session, completedState);
+            }
+
+            var finalCharge = CalculateCharge(session, billableMilliseconds).Minor;
             session.FinalPlayChargeMinor = finalCharge;
-            // Customer-identifying data is intentionally removed at session completion;
-            // billing totals and the immutable session event trail remain available.
             session.CustomerName = null;
             session.Device.SessionCleanupPending = true;
 
-            // Preserve Offline and Maintenance if the PC is no longer available.
             if (session.Device.Status == CyberDeviceStatus.Busy)
                 session.Device.Status = CyberDeviceStatus.Online;
 
             database.SessionEvents.Add(new CyberSessionEvent
             {
                 SessionId = session.Id,
-                EventType = "Expired",
-                IdempotencyKey = $"{session.Id:N}:expired",
+                EventType = eventType,
+                IdempotencyKey = eventKey,
                 ActorUserId = null,
-                OccurredAtUtc = timeProvider.GetUtcNow(),
-                AccumulatedActiveMilliseconds = plannedMilliseconds,
+                OccurredAtUtc = nowUtc,
+                AccumulatedActiveMilliseconds = billableMilliseconds,
                 ChargeMinor = finalCharge
             });
 
@@ -334,24 +369,30 @@ public sealed class CyberSessionService(
 
         var state = ToClockState(session);
         var activeMilliseconds = SessionClock.ActiveMilliseconds(state, timeSource);
-        if (session.PlannedDurationMilliseconds is { } currentLimit &&
-            activeMilliseconds >= currentLimit)
+        if (session.PlannedDurationMilliseconds is null &&
+            session.ExtraPurchasedMilliseconds == 0 &&
+            session.ExtensionBaseActiveMilliseconds is null)
         {
-            throw new SessionServiceException(
-                SessionServiceError.InvalidState,
-                "The purchased time has already elapsed. Start a new session instead.");
+            // An open-ended session keeps its open-ended base. Additional time is
+            // measured from this captured active-time point rather than converting
+            // PlannedDurationMilliseconds from null to a fixed cap.
+            session.ExtensionBaseActiveMilliseconds = activeMilliseconds;
         }
 
-        var currentLimitOrActive = session.PlannedDurationMilliseconds ?? activeMilliseconds;
-        var newLimit = checked(currentLimitOrActive + additionalDurationMilliseconds);
-        if (newLimit > maximumSessionMilliseconds)
+        var extensionBase = session.PlannedDurationMilliseconds ??
+                            session.ExtensionBaseActiveMilliseconds ??
+                            activeMilliseconds;
+        var totalExtraMilliseconds = checked(
+            session.ExtraPurchasedMilliseconds + additionalDurationMilliseconds);
+        var newEffectiveLimit = checked(extensionBase + totalExtraMilliseconds);
+        if (newEffectiveLimit > maximumSessionMilliseconds)
         {
             throw new SessionServiceException(
                 SessionServiceError.InvalidRequest,
-                "A session cannot be planned for more than seven days in total.");
+                "A session cannot be extended beyond seven days of active time.");
         }
 
-        session.PlannedDurationMilliseconds = newLimit;
+        session.ExtraPurchasedMilliseconds = totalExtraMilliseconds;
         database.SessionEvents.Add(new CyberSessionEvent
         {
             SessionId = session.Id,
@@ -448,10 +489,16 @@ public sealed class CyberSessionService(
         var state = ToClockState(session);
         var active = SessionClock.ActiveMilliseconds(state, timeSource);
         var charge = session.FinalPlayChargeMinor ?? CalculateCharge(session, active).Minor;
+        var extensionBase = session.PlannedDurationMilliseconds ??
+                            session.ExtensionBaseActiveMilliseconds;
+        var extraRemaining = session.ExtraPurchasedMilliseconds <= 0 || extensionBase is null
+            ? (long?)null
+            : Math.Max(0, checked(extensionBase.Value + session.ExtraPurchasedMilliseconds - active));
         return new CyberSessionView(
             session.Id, session.DeviceId, session.Device.DisplayName, session.CustomerName,
             session.Status.ToString(), session.StartedAtUtc, session.EndedAtUtc,
-            active, charge, session.HourlyRateMinor, session.PlannedDurationMilliseconds);
+            active, charge, session.HourlyRateMinor, session.PlannedDurationMilliseconds,
+            session.ExtraPurchasedMilliseconds, extraRemaining);
     }
 
     private static SessionClockState ToClockState(CyberSession session)

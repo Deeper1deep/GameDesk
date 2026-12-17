@@ -1,0 +1,155 @@
+using GameDesk.Cyber.Domain.Sessions;
+using GameDesk.Cyber.Server.Domain;
+using GameDesk.Cyber.Server.Persistence;
+using GameDesk.Cyber.Server.Services;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace GameDesk.Cyber.Server.Tests;
+
+public sealed class CyberSessionLifecycleServiceTests
+{
+    [Fact]
+    public async Task SessionCanBeExtendedAfterOriginalLimitHasElapsed()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var now = DateTimeOffset.UtcNow;
+        var owner = CreateOwner();
+        var device = CreateDevice("session-extend-expired");
+        var session = CreateSession(device, CyberSessionStatus.Paused, now, 60 * 60_000)
+        {
+            PlannedDurationMilliseconds = 60 * 60_000
+        };
+        database.Users.Add(owner);
+        database.Sessions.Add(session);
+        await database.SaveChangesAsync();
+
+        var service = new CyberSessionService(database,
+            new FakeTimeSource(now.ToUnixTimeMilliseconds(), 50_000, 1), TimeProvider.System);
+        var result = await service.ExtendAsync(
+            session.Id, 30 * 60_000, Guid.NewGuid(), owner.Id, CancellationToken.None);
+
+        Assert.Equal(60 * 60_000, session.PlannedDurationMilliseconds);
+        Assert.Equal(30 * 60_000, session.ExtraPurchasedMilliseconds);
+        Assert.Equal(60 * 60_000, result.PlannedDurationMilliseconds);
+        Assert.Equal(30 * 60_000, result.ExtraPurchasedMilliseconds);
+    }
+
+    [Fact]
+    public async Task ExtendingOpenSessionKeepsItsBasePlanOpenEnded()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var now = DateTimeOffset.UtcNow;
+        var owner = CreateOwner();
+        var session = CreateSession(CreateDevice("session-open-extension"),
+            CyberSessionStatus.Paused, now, 10 * 60_000);
+        database.Users.Add(owner);
+        database.Sessions.Add(session);
+        await database.SaveChangesAsync();
+
+        var service = new CyberSessionService(database,
+            new FakeTimeSource(now.ToUnixTimeMilliseconds(), 70_000, 2), TimeProvider.System);
+        var result = await service.ExtendAsync(
+            session.Id, 30 * 60_000, Guid.NewGuid(), owner.Id, CancellationToken.None);
+
+        Assert.Null(session.PlannedDurationMilliseconds);
+        Assert.Equal(10 * 60_000, session.ExtensionBaseActiveMilliseconds);
+        Assert.Equal(30 * 60_000, session.ExtraPurchasedMilliseconds);
+        Assert.Equal(30 * 60_000, result.ExtraTimeRemainingMilliseconds);
+    }
+
+    [Fact]
+    public async Task PausedSessionIsAutoClosedAfterThirtyMinutesWithoutChargingPausedTime()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var now = DateTimeOffset.UtcNow;
+        var device = CreateDevice("session-paused-cleanup");
+        var session = CreateSession(device, CyberSessionStatus.Paused, now, 20 * 60_000);
+        session.CustomerName = "Temporary Customer";
+        database.Sessions.Add(session);
+        await database.SaveChangesAsync();
+        database.SessionEvents.Add(new CyberSessionEvent
+        {
+            SessionId = session.Id,
+            EventType = "Paused",
+            IdempotencyKey = $"{session.Id:N}:paused:test",
+            OccurredAtUtc = now.AddMinutes(-31),
+            AccumulatedActiveMilliseconds = 20 * 60_000
+        });
+        await database.SaveChangesAsync();
+
+        var service = new CyberSessionService(database,
+            new FakeTimeSource(now.ToUnixTimeMilliseconds(), 100_000, 3), TimeProvider.System);
+        var count = await service.ExpireDueSessionsAsync(CancellationToken.None);
+
+        Assert.Equal(1, count);
+        Assert.Equal(CyberSessionStatus.Completed, session.Status);
+        Assert.Equal(20 * 60_000, session.AccumulatedActiveMilliseconds);
+        Assert.Null(session.CustomerName);
+        Assert.NotNull(session.EndedAtUtc);
+        Assert.True(device.SessionCleanupPending);
+        Assert.Equal(CyberDeviceStatus.Online, device.Status);
+        Assert.True(await database.SessionEvents.AnyAsync(x =>
+            x.SessionId == session.Id && x.EventType == "AutoClosedAfterPause"));
+    }
+
+    private static async Task<CyberDbContext> CreateDatabaseAsync()
+    {
+        var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<CyberDbContext>()
+            .UseSqlite(connection)
+            .Options;
+        var database = new CyberDbContext(options);
+        await database.Database.EnsureCreatedAsync();
+        return database;
+    }
+
+    private static CyberUser CreateOwner() => new()
+    {
+        UserName = "owner",
+        NormalizedUserName = "OWNER",
+        DisplayName = "Shop Owner",
+        PasswordVerifier = "test-verifier",
+        Role = CyberUserRole.Owner
+    };
+
+    private static CyberDevice CreateDevice(string code) => new()
+    {
+        DeviceCode = code,
+        DisplayName = code,
+        MachineName = code,
+        OperatingSystem = "Windows",
+        AgentVersion = "1.0.0",
+        LauncherVersion = "1.0.0",
+        Status = CyberDeviceStatus.Busy,
+        SessionCleanupPending = false
+    };
+
+    private static CyberSession CreateSession(
+        CyberDevice device,
+        CyberSessionStatus status,
+        DateTimeOffset now,
+        long activeMilliseconds) => new()
+    {
+        Device = device,
+        Status = status,
+        StartedAtUtc = now.AddMilliseconds(-activeMilliseconds),
+        AccumulatedActiveMilliseconds = activeMilliseconds,
+        HourlyRateMinor = 6000,
+        MinimumChargeMinor = 100,
+        RoundingBucketMilliseconds = 60_000,
+        RoundingMode = "Nearest"
+    };
+
+    private sealed class FakeTimeSource(
+        long wallMilliseconds,
+        long monotonicMilliseconds,
+        long bootId) : ITimeSource
+    {
+        public long WallMilliseconds { get; } = wallMilliseconds;
+        public long MonotonicMilliseconds { get; } = monotonicMilliseconds;
+        public long BootId { get; } = bootId;
+    }
+}

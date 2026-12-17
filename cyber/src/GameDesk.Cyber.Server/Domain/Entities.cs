@@ -85,6 +85,8 @@ public sealed class CyberSession
     public long RoundingBucketMilliseconds { get; set; }
     public string RoundingMode { get; set; } = "Nearest";
     public long? PlannedDurationMilliseconds { get; set; }
+    public long ExtraPurchasedMilliseconds { get; set; }
+    public long? ExtensionBaseActiveMilliseconds { get; set; }
     public long? FinalPlayChargeMinor { get; set; }
     public string? IdempotencyKey { get; set; }
     public long? RunningSinceWallMilliseconds { get; set; }

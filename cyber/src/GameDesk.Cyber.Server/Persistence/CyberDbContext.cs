@@ -55,6 +55,7 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
                 table.HasCheckConstraint("CK_CyberSessions_AccumulatedNonNegative", "AccumulatedActiveMilliseconds >= 0");
                 table.HasCheckConstraint("CK_CyberSessions_RatesNonNegative", "HourlyRateMinor >= 0 AND MinimumChargeMinor >= 0");
                 table.HasCheckConstraint("CK_CyberSessions_RoundingBucketPositive", "RoundingBucketMilliseconds > 0");
+                table.HasCheckConstraint("CK_CyberSessions_ExtraTimeNonNegative", "ExtraPurchasedMilliseconds >= 0 AND (ExtensionBaseActiveMilliseconds IS NULL OR ExtensionBaseActiveMilliseconds >= 0)");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.CustomerName).HasMaxLength(120);
