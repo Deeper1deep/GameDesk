@@ -117,7 +117,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
 
                 var sid = TryGetAccountSidByName(candidate.Name);
                 if (string.IsNullOrWhiteSpace(sid) ||
-                    !System.Text.RegularExpressions.Regex.IsMatch(sid, @"^S-1-5-21-(\\d+-){2}\\d+-\\d+$"))
+                    !System.Text.RegularExpressions.Regex.IsMatch(sid, @"^S-1-5-21-(\d+-){2}\d+-\d+$"))
                 {
                     logger.LogWarning(
                         "Skipped abandoned GameDesk customer account {AccountName}: its local account SID could not be verified.",
