@@ -16,3 +16,5 @@ public sealed record StartCyberSessionRequest(
     Guid DeviceId, string? CustomerName, long? PlannedDurationMilliseconds, Guid IdempotencyKey);
 public sealed record CyberSessionActionRequest(Guid IdempotencyKey);
 public sealed record SetDeviceMaintenanceRequest(bool Enabled);
+
+public sealed record ExtendCyberSessionRequest(int AdditionalMinutes, Guid IdempotencyKey);

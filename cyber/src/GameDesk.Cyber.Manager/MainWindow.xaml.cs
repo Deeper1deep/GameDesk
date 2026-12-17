@@ -624,6 +624,51 @@ public partial class MainWindow : Window
     private async void ResumeSessionButton_Click(object sender, RoutedEventArgs e) =>
         await ApplySelectedSessionActionAsync("resume");
 
+    private async void ExtendSessionButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (SessionsGrid.SelectedItem is not SessionRow selected)
+        {
+            DashboardMessageText.Text = "Select an active session first.";
+            return;
+        }
+        if (selected.Status is not ("Running" or "Paused"))
+        {
+            DashboardMessageText.Text = "Only an active session can be extended.";
+            return;
+        }
+        if (!int.TryParse(ExtendSessionMinutesBox.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) ||
+            minutes is < 1 or > 1440)
+        {
+            DashboardMessageText.Text = "Enter a whole number of minutes from 1 to 1440.";
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            $"Add {minutes} minutes to {selected.DeviceName}? The additional time will be billed at this session's saved hourly rate.",
+            "Extend session",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        SetBusy(true);
+        try
+        {
+            var updated = await _api.ExtendSessionAsync(selected.SessionId, minutes);
+            await RefreshSessionsAsync();
+            var plannedMinutes = updated.PlannedDurationMilliseconds.GetValueOrDefault() / 60_000;
+            DashboardMessageText.Text = $"Added {minutes} minutes. Planned limit is now {plannedMinutes:N0} minutes from session start.";
+        }
+        catch (Exception exception)
+        {
+            DashboardMessageText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
     private async void EndSessionButton_Click(object sender, RoutedEventArgs e)
     {
         if (SessionsGrid.SelectedItem is not SessionRow selected)

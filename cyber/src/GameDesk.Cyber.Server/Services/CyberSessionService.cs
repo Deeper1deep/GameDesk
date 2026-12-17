@@ -285,6 +285,89 @@ public sealed class CyberSessionService(
     public Task<CyberSessionView> EndAsync(Guid sessionId, Guid key, Guid actor, CancellationToken ct) =>
         ApplyActionAsync("Ended", sessionId, key, actor, ct);
 
+    public async Task<CyberSessionView> ExtendAsync(
+        Guid sessionId,
+        long additionalDurationMilliseconds,
+        Guid idempotencyKey,
+        Guid actorUserId,
+        CancellationToken cancellationToken)
+    {
+        const long maximumAdditionalMilliseconds = 24L * 60 * 60 * 1000;
+        const long maximumSessionMilliseconds = 7L * 24 * 60 * 60 * 1000;
+
+        if (sessionId == Guid.Empty || idempotencyKey == Guid.Empty ||
+            additionalDurationMilliseconds is < 60_000 or > maximumAdditionalMilliseconds ||
+            additionalDurationMilliseconds % 60_000 != 0)
+        {
+            throw new SessionServiceException(
+                SessionServiceError.InvalidRequest,
+                "Additional time must be a whole number of minutes between 1 and 1440.");
+        }
+
+        await using var transaction = await database.Database.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+
+        var eventKey = $"{sessionId:N}:extend:{idempotencyKey:N}";
+        var existingEvent = await database.SessionEvents.SingleOrDefaultAsync(
+            x => x.IdempotencyKey == eventKey, cancellationToken);
+        var session = await database.Sessions.Include(x => x.Device)
+            .SingleOrDefaultAsync(x => x.Id == sessionId, cancellationToken);
+
+        if (session is null)
+            throw new SessionServiceException(SessionServiceError.NotFound, "Session was not found.");
+
+        if (existingEvent is not null)
+        {
+            if (existingEvent.AddedDurationMilliseconds != additionalDurationMilliseconds)
+            {
+                throw new SessionServiceException(
+                    SessionServiceError.InvalidRequest,
+                    "This extension request key was already used with a different duration.");
+            }
+
+            await transaction.CommitAsync(cancellationToken);
+            return ToView(session);
+        }
+
+        if (session.Status is not (CyberSessionStatus.Running or CyberSessionStatus.Paused))
+            throw new SessionServiceException(SessionServiceError.InvalidState, "Only an active session can be extended.");
+
+        var state = ToClockState(session);
+        var activeMilliseconds = SessionClock.ActiveMilliseconds(state, timeSource);
+        if (session.PlannedDurationMilliseconds is { } currentLimit &&
+            activeMilliseconds >= currentLimit)
+        {
+            throw new SessionServiceException(
+                SessionServiceError.InvalidState,
+                "The purchased time has already elapsed. Start a new session instead.");
+        }
+
+        var currentLimitOrActive = session.PlannedDurationMilliseconds ?? activeMilliseconds;
+        var newLimit = checked(currentLimitOrActive + additionalDurationMilliseconds);
+        if (newLimit > maximumSessionMilliseconds)
+        {
+            throw new SessionServiceException(
+                SessionServiceError.InvalidRequest,
+                "A session cannot be planned for more than seven days in total.");
+        }
+
+        session.PlannedDurationMilliseconds = newLimit;
+        database.SessionEvents.Add(new CyberSessionEvent
+        {
+            SessionId = session.Id,
+            EventType = "Extended",
+            IdempotencyKey = eventKey,
+            ActorUserId = actorUserId,
+            OccurredAtUtc = timeProvider.GetUtcNow(),
+            AccumulatedActiveMilliseconds = activeMilliseconds,
+            AddedDurationMilliseconds = additionalDurationMilliseconds
+        });
+
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return ToView(session);
+    }
+
     private async Task<CyberSessionView> ApplyActionAsync(
         string action, Guid sessionId, Guid idempotencyKey, Guid actorUserId, CancellationToken cancellationToken)
     {

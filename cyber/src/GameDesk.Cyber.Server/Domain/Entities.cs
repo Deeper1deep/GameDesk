@@ -113,6 +113,7 @@ public sealed class CyberSessionEvent
     public DateTimeOffset OccurredAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public long AccumulatedActiveMilliseconds { get; set; }
     public long? ChargeMinor { get; set; }
+    public long? AddedDurationMilliseconds { get; set; }
 }
 
 public sealed class CyberCommandReceipt

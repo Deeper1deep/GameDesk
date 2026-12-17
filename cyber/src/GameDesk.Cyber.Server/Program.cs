@@ -781,6 +781,31 @@ app.MapPost("/api/v1/sessions/start", async (
     }
 }).RequireAuthorization("ShopStaff");
 
+app.MapPost("/api/v1/sessions/{sessionId:guid}/extend", async (
+    Guid sessionId,
+    ExtendCyberSessionRequest request,
+    ClaimsPrincipal user,
+    CyberSessionService sessions,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        var additionalMilliseconds = checked((long)request.AdditionalMinutes * 60_000L);
+        return Results.Ok(await sessions.ExtendAsync(
+            sessionId, additionalMilliseconds, request.IdempotencyKey, actorId, cancellationToken));
+    }
+    catch (SessionServiceException exception)
+    {
+        return MapSessionError(exception);
+    }
+    catch (OverflowException)
+    {
+        return Results.BadRequest(new { error = "Additional duration is out of range." });
+    }
+}).RequireAuthorization("ShopStaff");
+
 app.MapPost("/api/v1/sessions/{sessionId:guid}/pause", async (
     Guid sessionId,
     CyberSessionActionRequest request,

@@ -204,3 +204,12 @@ Windows profile reset, and applications must explicitly use it for their tempora
 Before the first real 50-PC rollout, validate one PC with the actual Agent service account,
 Launcher account, game install path, package, and file permissions. The current simulation
 does not prove physical 50-PC transfer throughput.
+
+### Session extension
+
+Managers can extend a running or paused session by 1 to 1440 whole minutes.
+The saved hourly rate for that session remains in effect. Extensions are serialized
+against automatic expiry and recorded in the session event ledger with the operator,
+time, active-time checkpoint, and added duration. A repeated request with the same
+idempotency key cannot add time twice; reusing that key with a different amount is
+rejected. A session can have a planned duration of up to seven days in total.

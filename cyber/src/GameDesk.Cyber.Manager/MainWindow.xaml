@@ -349,6 +349,9 @@
                         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
                             <Button Content="Pause" Click="PauseSessionButton_Click" Margin="0,0,8,0"/>
                             <Button Content="Resume" Click="ResumeSessionButton_Click" Margin="0,0,8,0"/>
+                            <TextBlock Text="Add min" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,5,0"/>
+                            <TextBox x:Name="ExtendSessionMinutesBox" Text="15" Width="55" Margin="0,0,8,0"/>
+                            <Button Content="Extend time" Click="ExtendSessionButton_Click" Margin="0,0,8,0"/>
                             <Button Content="End session" Click="EndSessionButton_Click"
                                     Background="#8F3038" Margin="0,0,8,0"/>
                             <Button Content="Refresh sessions" Click="RefreshButton_Click"

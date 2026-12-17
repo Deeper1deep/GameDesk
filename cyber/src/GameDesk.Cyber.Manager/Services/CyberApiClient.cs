@@ -368,6 +368,15 @@ public sealed class CyberApiClient : IDisposable
             },
             cancellationToken);
 
+    public Task<CyberSessionSummary> ExtendSessionAsync(
+        Guid sessionId,
+        int additionalMinutes,
+        CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<CyberSessionSummary>(
+            $"api/v1/sessions/{sessionId:D}/extend",
+            new { additionalMinutes, idempotencyKey = Guid.NewGuid() },
+            cancellationToken);
+
     public Task<CyberSessionSummary> PauseSessionAsync(
         Guid sessionId,
         CancellationToken cancellationToken = default) =>

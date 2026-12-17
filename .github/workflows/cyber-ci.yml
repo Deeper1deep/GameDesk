@@ -452,6 +452,40 @@ jobs:
               throw "Session pause failed."
             }
 
+            $extensionKey = [guid]::NewGuid().ToString()
+            $extensionBody = @{
+              additionalMinutes = 30
+              idempotencyKey = $extensionKey
+            } | ConvertTo-Json -Compress
+            $extended = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)/extend" -Headers $managerHeaders -ContentType "application/json" -Body $extensionBody
+            if ($extended.status -ne "Paused" -or $extended.plannedDurationMilliseconds -ne 5400000) {
+              throw "A paused session did not receive the requested 30-minute extension."
+            }
+
+            $extensionReplay = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)/extend" -Headers $managerHeaders -ContentType "application/json" -Body $extensionBody
+            if ($extensionReplay.plannedDurationMilliseconds -ne 5400000) {
+              throw "Replaying an extension request changed the planned duration more than once."
+            }
+
+            $mismatchedReplayBody = @{
+              additionalMinutes = 45
+              idempotencyKey = $extensionKey
+            } | ConvertTo-Json -Compress
+            $mismatchedReplayRejected = $false
+            try {
+              Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)/extend" -Headers $managerHeaders -ContentType "application/json" -Body $mismatchedReplayBody | Out-Null
+            }
+            catch {
+              if ($_.Exception.Response.StatusCode.value__ -eq 400) {
+                $mismatchedReplayRejected = $true
+              } else {
+                throw
+              }
+            }
+            if (-not $mismatchedReplayRejected) {
+              throw "The server accepted an idempotency key reused with a different extension duration."
+            }
+
             $gamesWhilePaused = Invoke-RestMethod -Uri "$baseUrl/api/v1/agent/games" -Headers $deviceHeaders
             if ($gamesWhilePaused.Count -ne 0) {
               throw "The Launcher still received games while the session was paused."
@@ -488,6 +522,24 @@ jobs:
             }
             if ($null -ne $ended.customerName) {
               throw "Customer name was retained after the session ended."
+            }
+            $completedExtensionBody = @{
+              additionalMinutes = 15
+              idempotencyKey = [guid]::NewGuid().ToString()
+            } | ConvertTo-Json -Compress
+            $extendCompletedRejected = $false
+            try {
+              Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)/extend" -Headers $managerHeaders -ContentType "application/json" -Body $completedExtensionBody | Out-Null
+            }
+            catch {
+              if ($_.Exception.Response.StatusCode.value__ -eq 409) {
+                $extendCompletedRejected = $true
+              } else {
+                throw
+              }
+            }
+            if (-not $extendCompletedRejected) {
+              throw "The server allowed a completed session to be extended."
             }
             $endedRecord = Invoke-RestMethod -Uri "$baseUrl/api/v1/sessions/$($started.sessionId)" -Headers $managerHeaders
             if ($null -ne $endedRecord.customerName) {
