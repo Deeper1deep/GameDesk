@@ -782,14 +782,14 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         }
     }
 
-    private static void SetInteractiveDesktopAccess(uint sessionId, string accountSid, bool allow)
+    private static void SetInteractiveDesktopAccess(uint sessionId, string logonSid, bool allow)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Interactive Windows desktop ACLs are available only on Windows.");
         if (sessionId == 0 || sessionId == uint.MaxValue)
             throw new InvalidOperationException("A valid interactive desktop session is required to change customer desktop access.");
-        if (!System.Text.RegularExpressions.Regex.IsMatch(accountSid, @"^S-1-5-21-(\d+-){2}\d+-\d+$"))
-            throw new ArgumentException("The disposable customer SID is not a local account SID.", nameof(accountSid));
+        if (!System.Text.RegularExpressions.Regex.IsMatch(logonSid, @"^S-1-5-5-\d+-\d+$"))
+            throw new ArgumentException("The disposable customer Logon SID is invalid.", nameof(logonSid));
 
         var resultPath = Path.Combine(
             Path.GetTempPath(),
@@ -797,7 +797,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         var safeResultPath = resultPath.Replace("'", "''", StringComparison.Ordinal);
         var script = $$"""
             $ErrorActionPreference = 'Stop'
-            $sid = '{{accountSid}}'
+            $sid = '{{logonSid}}'
             $resultPath = '{{safeResultPath}}'
             $allow = {{(allow ? "$true" : "$false")}}
             try {
