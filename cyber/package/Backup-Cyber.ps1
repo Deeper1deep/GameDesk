@@ -19,14 +19,20 @@ $gameDepotFull = [System.IO.Path]::GetFullPath($GameDepotPath)
 $destinationFull = [System.IO.Path]::GetFullPath($DestinationRoot)
 $dataRoot = Join-Path $env:ProgramData "GameDesk\Cyber"
 
-if (Test-CyberPathIsBelow -Candidate $destinationFull -Parent $dataRoot) {
+if ($destinationFull.Equals([System.IO.Path]::GetFullPath($dataRoot), [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-CyberPathIsBelow -Candidate $destinationFull -Parent $dataRoot)) {
     throw "Choose an external backup location outside '$dataRoot'. Backups should not be stored inside the live Cyber data directory."
 }
-if (Test-CyberPathIsBelow -Candidate $destinationFull -Parent $gameDepotFull) {
-    throw "The backup destination cannot be inside the Game Depot."
+if ($destinationFull.Equals($gameDepotFull, [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-CyberPathIsBelow -Candidate $destinationFull -Parent $gameDepotFull)) {
+    throw "The backup destination cannot be the Game Depot or a folder inside it."
 }
-if ($destinationFull -eq $gameDepotFull -or $destinationFull -eq $databaseDirectory) {
-    throw "The backup destination must be separate from the live database and Game Depot."
+if ($destinationFull.Equals($databaseDirectory, [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-CyberPathIsBelow -Candidate $destinationFull -Parent $databaseDirectory)) {
+    throw "The backup destination must be separate from the live database directory."
+}
+if (Test-Path -LiteralPath $destinationFull -PathType Container) {
+    Assert-CyberNoReparsePointTree -RootPath $destinationFull
 }
 if (-not (Test-Path -LiteralPath $databaseFull -PathType Leaf)) {
     throw "Cyber database was not found: $databaseFull"
@@ -53,6 +59,10 @@ try {
     foreach ($suffix in @("", "-wal", "-shm", "-journal")) {
         $sourceFile = $databaseFull + $suffix
         if (Test-Path -LiteralPath $sourceFile -PathType Leaf) {
+            $sourceItem = Get-Item -LiteralPath $sourceFile
+            if (($sourceItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                throw "The SQLite database or one of its sidecar files is a reparse point: $sourceFile"
+            }
             Copy-Item -LiteralPath $sourceFile -Destination (Join-Path $stagingPath "Database" ($databaseName + $suffix))
         }
     }
@@ -89,7 +99,7 @@ try {
         $manifestJson,
         [System.Text.UTF8Encoding]::new($false))
 
-    Move-Item -LiteralPath $stagingPath -Destination $finalPath
+    Move-Item -LiteralPath $stagingPath -Destination $finalPath | Out-Null
     Write-Host "GameDesk Cyber backup created and SHA-256 inventory recorded." -ForegroundColor Green
     Write-Host "Backup folder: $finalPath"
     Write-Output $finalPath
