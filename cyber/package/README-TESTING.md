@@ -29,7 +29,9 @@ Run the Agent script under the same Windows account that will run the Agent. Its
 
 ## Controlled LAN pilot (Windows only)
 
-The package now contains a PowerShell service-install kit. This is not an MSI and
+The package now contains a PowerShell service-install kit. The Server runs as
+restricted LocalService with a unique Service SID for its data/private-key ACLs;
+the PC Agent runs as LocalSystem for its device-level tasks. This is not an MSI and
 does not make the build production-approved.
 
 1. On the server PC, run elevated PowerShell 7:
