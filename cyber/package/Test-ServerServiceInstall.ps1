@@ -52,8 +52,8 @@ try {
     if ($null -eq $service) { throw "The installer did not create the GameDesk Cyber Server service." }
     if ($service.State -ne "Running") { throw "The server service is not running after installation." }
     if ($service.StartMode -ne "Auto") { throw "The server service is not configured for automatic startup." }
-    if ($service.StartName -ne "NT SERVICE\GameDeskCyberServer") {
-        throw "The server service is not running under its dedicated virtual service identity: $($service.StartName)"
+    if ($service.StartName -ne "NT AUTHORITY\LocalService") {
+        throw "The server service is not running under the restricted LocalService account: $($service.StartName)"
     }
 
     $serviceEnvironment = (Get-ItemProperty -Path $serviceRegistryPath -Name Environment).Environment
