@@ -287,12 +287,38 @@ function Stop-CyberServerService {
     param([Parameter(Mandatory = $true)][string]$ServiceName)
 
     $service = Get-Service -Name $ServiceName -ErrorAction Stop
-    if ($service.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
-        Stop-Service -Name $ServiceName -Force -ErrorAction Stop
-        $service = Get-Service -Name $ServiceName -ErrorAction Stop
-        $service.WaitForStatus(
-            [System.ServiceProcess.ServiceControllerStatus]::Stopped,
-            [TimeSpan]::FromSeconds(60))
+    $serviceProcess = $null
+    $nativeService = Get-CimInstance -ClassName Win32_Service -Filter "Name='$ServiceName'" -ErrorAction Stop
+    if ([uint32]$nativeService.ProcessId -gt 0) {
+        try {
+            # Hold a process handle before asking SCM to stop it so PID reuse cannot
+            # make the post-stop wait observe an unrelated process.
+            $serviceProcess = [System.Diagnostics.Process]::GetProcessById([int]$nativeService.ProcessId)
+        }
+        catch [System.ArgumentException] {
+            $serviceProcess = $null
+        }
+    }
+
+    try {
+        if ($service.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
+            Stop-Service -Name $ServiceName -Force -ErrorAction Stop
+            $service = Get-Service -Name $ServiceName -ErrorAction Stop
+            $service.WaitForStatus(
+                [System.ServiceProcess.ServiceControllerStatus]::Stopped,
+                [TimeSpan]::FromSeconds(60))
+        }
+
+        if ($null -ne $serviceProcess -and -not $serviceProcess.HasExited) {
+            if (-not $serviceProcess.WaitForExit(30000)) {
+                throw "GameDesk Cyber Server service reported Stopped but its process is still alive; refusing to touch SQLite files."
+            }
+        }
+    }
+    finally {
+        if ($null -ne $serviceProcess) {
+            $serviceProcess.Dispose()
+        }
     }
 }
 
