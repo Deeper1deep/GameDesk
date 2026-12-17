@@ -51,7 +51,8 @@ public sealed class CyberManagerAuthService(
         if (await database.Users.AnyAsync(cancellationToken))
             return BootstrapResult.AlreadyBootstrapped;
 
-        database.Users.Add(new CyberUser
+        var now = timeProvider.GetUtcNow();
+        var owner = new CyberUser
         {
             UserName = userName!.Trim(),
             NormalizedUserName = normalizedUserName,
@@ -59,7 +60,19 @@ public sealed class CyberManagerAuthService(
             PasswordVerifier = PasswordCredentials.Hash(password),
             Role = CyberUserRole.Owner,
             IsEnabled = true,
-            CreatedAtUtc = timeProvider.GetUtcNow()
+            CreatedAtUtc = now
+        };
+        database.Users.Add(owner);
+        database.AuditEntries.Add(new CyberAuditEntry
+        {
+            ActorUserId = owner.Id,
+            ActorDisplayNameSnapshot = owner.DisplayName,
+            Action = "user.bootstrap-created",
+            TargetType = "user",
+            TargetId = owner.Id.ToString("D"),
+            DetailsJson = "{\"role\":\"Owner\",\"isEnabled\":true}",
+            OccurredAtUtc = now,
+            OccurredAtUtcUnixMilliseconds = now.ToUnixTimeMilliseconds()
         });
 
         try

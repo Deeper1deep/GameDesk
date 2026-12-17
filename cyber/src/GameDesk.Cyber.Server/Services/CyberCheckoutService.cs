@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Data;
 using GameDesk.Cyber.Server.Domain;
 using GameDesk.Cyber.Server.Persistence;
@@ -165,6 +166,15 @@ public sealed class CyberCheckoutService(
         };
 
         database.Payments.Add(payment);
+        WriteAudit(cashier, "checkout.paid", "session", session.Id.ToString("D"), new
+        {
+            paymentId = payment.Id,
+            payment.InvoiceNumber,
+            payment.AmountMinor,
+            payment.PaymentMethod,
+            payment.ReceivedMinor,
+            payment.ChangeMinor
+        }, now);
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return ToInvoice(payment);
@@ -210,19 +220,25 @@ public sealed class CyberCheckoutService(
                 CheckoutServiceError.ShiftAlreadyOpen,
                 "A cashier shift is already open.");
 
-        var userExists = await database.Users.AnyAsync(
+        var actor = await database.Users.SingleOrDefaultAsync(
             x => x.Id == actorUserId && x.IsEnabled, cancellationToken);
-        if (!userExists)
+        if (actor is null)
             throw Invalid("The cashier account is unavailable.");
 
+        var now = timeProvider.GetUtcNow();
         var shift = new CyberShift
         {
             OpenedByUserId = actorUserId,
-            OpenedAtUtc = timeProvider.GetUtcNow(),
+            OpenedAtUtc = now,
             OpeningFloatMinor = openingFloatMinor,
             OpenShiftKey = 1
         };
         database.Shifts.Add(shift);
+        WriteAudit(actor, "shift.opened", "shift", shift.Id.ToString("D"), new
+        {
+            shift.OpeningFloatMinor,
+            shift.OpenedAtUtc
+        }, now);
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return await BuildShiftViewAsync(shift, cancellationToken);
@@ -245,9 +261,9 @@ public sealed class CyberCheckoutService(
                 CheckoutServiceError.ShiftNotOpen,
                 "There is no open cashier shift to close.");
 
-        var userExists = await database.Users.AnyAsync(
+        var actor = await database.Users.SingleOrDefaultAsync(
             x => x.Id == actorUserId && x.IsEnabled, cancellationToken);
-        if (!userExists)
+        if (actor is null)
             throw Invalid("The cashier account is unavailable.");
 
         var cashPayments = await database.Payments
@@ -264,6 +280,12 @@ public sealed class CyberCheckoutService(
         shift.CountedCashMinor = countedCashMinor;
         shift.ExpectedCashMinor = expectedCash;
         shift.CashDifferenceMinor = countedCashMinor - expectedCash;
+        WriteAudit(actor, "shift.closed", "shift", shift.Id.ToString("D"), new
+        {
+            countedCashMinor,
+            expectedCashMinor = expectedCash,
+            cashDifferenceMinor = shift.CashDifferenceMinor
+        }, shift.ClosedAtUtc.Value);
 
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -291,9 +313,9 @@ public sealed class CyberCheckoutService(
                 CheckoutServiceError.ShiftNotOpen,
                 "Open a cashier shift before recording expenses.");
 
-        var userExists = await database.Users.AnyAsync(
+        var actor = await database.Users.SingleOrDefaultAsync(
             x => x.Id == actorUserId && x.IsEnabled, cancellationToken);
-        if (!userExists)
+        if (actor is null)
             throw Invalid("The cashier account is unavailable.");
 
         var now = timeProvider.GetUtcNow();
@@ -308,6 +330,12 @@ public sealed class CyberCheckoutService(
             CreatedAtUtcUnixMilliseconds = now.ToUnixTimeMilliseconds()
         };
         database.Expenses.Add(expense);
+        WriteAudit(actor, "expense.recorded", "shift", shift.Id.ToString("D"), new
+        {
+            expense.Id,
+            expense.PaymentMethod,
+            expense.AmountMinor
+        }, now);
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new CyberExpenseView(
@@ -399,6 +427,27 @@ public sealed class CyberCheckoutService(
             shift.Id, shift.OpenShiftKey == 1, openedBy, shift.OpenedAtUtc,
             shift.OpeningFloatMinor, cashPayments, cashExpenses, expectedCash,
             shift.ClosedAtUtc, shift.CountedCashMinor, shift.CashDifferenceMinor);
+    }
+
+    private void WriteAudit(
+        CyberUser actor,
+        string action,
+        string targetType,
+        string targetId,
+        object details,
+        DateTimeOffset now)
+    {
+        database.AuditEntries.Add(new CyberAuditEntry
+        {
+            ActorUserId = actor.Id,
+            ActorDisplayNameSnapshot = actor.DisplayName,
+            Action = action,
+            TargetType = targetType,
+            TargetId = targetId,
+            DetailsJson = JsonSerializer.Serialize(details),
+            OccurredAtUtc = now,
+            OccurredAtUtcUnixMilliseconds = now.ToUnixTimeMilliseconds()
+        });
     }
 
     private static CyberInvoiceView ToInvoice(CyberPayment payment) => new(
