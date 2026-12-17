@@ -177,9 +177,113 @@ try {
         Remove-Item -LiteralPath (Join-Path $root "diagnostics.json") -Force -ErrorAction SilentlyContinue
     }
 
-    Write-Host "Windows Server Service, HTTPS, backup, integrity, restore, rollback, and redacted diagnostics smoke tests passed." -ForegroundColor Green
+    # Exercise the real Agent installer and LocalSystem Windows Service on the same runner.
+    $agentProject = Join-Path $PSScriptRoot "..\src\GameDesk.Cyber.Agent\GameDesk.Cyber.Agent.csproj"
+    $agentSource = Join-Path $packageRoot "Agent"
+    $agentInstallDirectory = Join-Path $root "AgentInstalled"
+    $agentInstaller = Join-Path $packageRoot "Install-Agent-Service.ps1"
+    New-Item -ItemType Directory -Force -Path $agentSource | Out-Null
+
+    $agentPublishArgs = @(
+        "publish", $agentProject,
+        "--configuration", "Release",
+        "--runtime", "win-x64",
+        "--self-contained", "true",
+        "-p:PublishSingleFile=false",
+        "-p:PublishTrimmed=false",
+        "-o", $agentSource
+    )
+    & dotnet @agentPublishArgs
+    if ($LASTEXITCODE -ne 0) { throw "Self-contained Agent publish failed with exit code $LASTEXITCODE." }
+
+    if (-not (Test-Path (Join-Path $agentSource "GameDesk.Cyber.Agent.exe"))) {
+        throw "Self-contained Agent executable was not produced."
+    }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Install-Agent-Service.ps1") -Destination $agentInstaller
+
+    # This deliberately invalid one-time code keeps the Agent in its documented retry state.
+    # The test is for service hosting, HTTPS configuration, and ACLs—not enrollment success.
+    & $agentInstaller -ServerUrl "https://localhost:$port" -PairingCode "999999" -DisplayName "CI Agent Service" -InstallDirectory $agentInstallDirectory
+
+    $agentService = Get-CimInstance Win32_Service -Filter "Name='GameDeskCyberAgent'"
+    if ($null -eq $agentService) { throw "The installer did not create the Agent Windows Service." }
+    if ($agentService.State -ne "Running") { throw "The Agent service is not running after installation." }
+    if ($agentService.StartMode -ne "Auto") { throw "The Agent service is not configured for automatic startup." }
+    if ($agentService.StartName -notin @("LocalSystem", "NT AUTHORITY\SYSTEM")) {
+        throw "The Agent service is not running as LocalSystem: $($agentService.StartName)"
+    }
+
+    $agentSettingsPath = Join-Path $agentInstallDirectory "Agent\appsettings.json"
+    if (-not (Test-Path -LiteralPath $agentSettingsPath -PathType Leaf)) {
+        throw "The Agent installer did not create appsettings.json."
+    }
+    $agentSettings = Get-Content -LiteralPath $agentSettingsPath -Raw | ConvertFrom-Json
+    if ($agentSettings.GameDeskCyber.ServerUrl -ne "https://localhost:$port" -or
+        $agentSettings.GameDeskCyber.DisplayName -ne "CI Agent Service" -or
+        $agentSettings.GameDeskCyber.PairingCode -ne "999999") {
+        throw "The Agent installer did not persist the expected enrollment configuration."
+    }
+
+    $agentSettingsAcl = Get-Acl -LiteralPath $agentSettingsPath
+    $unsafeAgentAccess = @($agentSettingsAcl.Access | Where-Object {
+        $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow -and
+        $_.IdentityReference.Value -match '(?i)(^|\\)(Users|Everyone|Authenticated Users)    if ($serviceCreated -or (Get-Service -Name $serverName -ErrorAction SilentlyContinue)) {
+        Stop-Service -Name $serverName -Force -ErrorAction SilentlyContinue
+        $stoppedService = Get-Service -Name $serverName -ErrorAction SilentlyContinue
+        if ($null -ne $stoppedService) {
+            try { $stoppedService.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(15)) } catch { }
+        }
+        & sc.exe delete $serverName | Out-Null
+    }
+
+    if ($firewallCreated -or (Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue)) {
+        Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+    }
+
+    if ($null -ne $certificate) {
+        $thumbprint = $certificate.Thumbprint
+        $certificate.Dispose()
+        Remove-Item ("Cert:\LocalMachine\My\" + $thumbprint) -Force -ErrorAction SilentlyContinue
+        Remove-Item ("Cert:\LocalMachine\Root\" + $thumbprint) -Force -ErrorAction SilentlyContinue
+    }
+    if (-not $dataRootExisted) {
+        Remove-Item $dataRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+}
+ -and
+        (($_.FileSystemRights.ToString()) -match 'Read|Modify|FullControl')
+    })
+    if ($unsafeAgentAccess.Count -gt 0) {
+        throw "The Agent appsettings file grants read or write access to an untrusted local group."
+    }
+
+    Write-Host "Windows Server and Agent services, HTTPS, backup, integrity, restore, rollback, and redacted diagnostics smoke tests passed." -ForegroundColor Green
 }
 finally {
+    if (Get-Service -Name "GameDeskCyberAgent" -ErrorAction SilentlyContinue) {
+        Stop-Service -Name "GameDeskCyberAgent" -Force -ErrorAction SilentlyContinue
+        $agentStopped = Get-Service -Name "GameDeskCyberAgent" -ErrorAction SilentlyContinue
+        if ($null -ne $agentStopped) {
+            try { $agentStopped.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(30)) } catch { }
+        }
+        $agentNative = Get-CimInstance Win32_Service -Filter "Name='GameDeskCyberAgent'" -ErrorAction SilentlyContinue
+        if ($null -ne $agentNative -and [uint32]$agentNative.ProcessId -gt 0) {
+            try {
+                $agentProcess = [System.Diagnostics.Process]::GetProcessById([int]$agentNative.ProcessId)
+                if (-not $agentProcess.WaitForExit(10000)) {
+                    throw "Agent service process did not exit during test cleanup."
+                }
+                $agentProcess.Dispose()
+            }
+            catch [System.ArgumentException] { }
+        }
+        & sc.exe delete "GameDeskCyberAgent" | Out-Null
+    }
+    if ($null -ne $agentInstallDirectory -and (Test-Path -LiteralPath $agentInstallDirectory)) {
+        Remove-Item -LiteralPath $agentInstallDirectory -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
     if ($serviceCreated -or (Get-Service -Name $serverName -ErrorAction SilentlyContinue)) {
         Stop-Service -Name $serverName -Force -ErrorAction SilentlyContinue
         $stoppedService = Get-Service -Name $serverName -ErrorAction SilentlyContinue
