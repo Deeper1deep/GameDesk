@@ -41,7 +41,7 @@ jobs:
         shell: pwsh
         run: ./cyber/package/Test-LanTls.ps1
 
-      - name: Verify virtual account binding without a password value
+      - name: Verify restricted LocalService and per-service SID access
         shell: pwsh
         run: ./cyber/package/Test-ServerServiceInstall.ps1
 
