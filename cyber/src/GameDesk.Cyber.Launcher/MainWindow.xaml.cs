@@ -193,7 +193,7 @@ public partial class MainWindow : Window
         LaunchGameButton.IsEnabled = false;
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
             await _pipeClient.RequestGameLaunchAsync(game.GameId, timeout.Token);
             _gameRunning = true;
             Hide();
