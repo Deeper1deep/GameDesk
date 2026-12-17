@@ -235,7 +235,7 @@ finally {
                         }
                     }
                     catch {
-                        Write-Warning "CIM profile cleanup failed for exact test SID $profileSid: $($_.Exception.Message)"
+                        Write-Warning "CIM profile cleanup failed for exact test SID ${profileSid}: $($_.Exception.Message)"
                     }
                 }
                 if (-not $cleanupSucceeded -and -not $profileDeleted) {
