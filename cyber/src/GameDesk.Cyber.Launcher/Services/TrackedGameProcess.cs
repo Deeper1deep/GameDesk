@@ -1,18 +1,23 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace GameDesk.Cyber.Launcher.Services;
 
 /// <summary>
-/// Owns a Windows Job Object for one launched game. Closing the job terminates
-/// the game's process tree, including descendants that outlive the main EXE.
+/// Starts a game suspended, assigns it to a Windows Job Object, and only then
+/// resumes it. This closes the race where a game could spawn a child process
+/// before it had been assigned to the job.
 /// </summary>
 public sealed class TrackedGameProcess : IDisposable
 {
+    private const uint CreateSuspended = 0x00000004;
+    private const uint CreateUnicodeEnvironment = 0x00000400;
     private const uint JobObjectLimitKillOnJobClose = 0x00002000;
     private const int JobObjectExtendedLimitInformationClass = 9;
+    private const uint Infinite = 0xFFFFFFFF;
     private SafeJobHandle? _jobHandle;
 
     private TrackedGameProcess(Process process, SafeJobHandle jobHandle)
@@ -29,6 +34,8 @@ public sealed class TrackedGameProcess : IDisposable
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Game process containment requires Windows.");
 
+        ValidateStartInfo(startInfo);
+
         var job = CreateJobObject(IntPtr.Zero, null);
         if (job.IsInvalid)
         {
@@ -36,6 +43,12 @@ public sealed class TrackedGameProcess : IDisposable
             job.Dispose();
             throw new InvalidOperationException("Windows could not create a game process containment job.", error);
         }
+
+        IntPtr environmentBlock = IntPtr.Zero;
+        ProcessInformation processInfo = default;
+        Process? process = null;
+        var processCreated = false;
+        var processResumed = false;
 
         try
         {
@@ -58,47 +71,80 @@ public sealed class TrackedGameProcess : IDisposable
                     "Windows could not enable automatic game-process cleanup.");
             }
 
-            var process = Process.Start(startInfo)
-                ?? throw new InvalidOperationException("Windows could not start the selected game.");
-
-            try
+            environmentBlock = BuildEnvironmentBlock(startInfo.Environment);
+            var commandLine = BuildCommandLine(startInfo);
+            var startupInfo = new StartupInfo
             {
-                if (!AssignProcessToJobObject(job, process.Handle))
-                {
-                    var error = new Win32Exception(
-                        Marshal.GetLastWin32Error(),
-                        "Windows could not place the game inside the managed process job.");
+                Size = Marshal.SizeOf<StartupInfo>()
+            };
 
-                    try
-                    {
-                        if (!process.HasExited)
-                        {
-                            process.Kill(entireProcessTree: true);
-                            process.WaitForExit(5_000);
-                        }
-                    }
-                    catch (Exception)
-                    {
-                        // Best-effort cleanup of a process that could not be contained.
-                    }
+            var workingDirectory = string.IsNullOrWhiteSpace(startInfo.WorkingDirectory)
+                ? Environment.CurrentDirectory
+                : Path.GetFullPath(startInfo.WorkingDirectory);
 
-                    throw new InvalidOperationException(
-                        "The game was stopped because Windows could not guarantee process cleanup.",
-                        error);
-                }
-
-                return new TrackedGameProcess(process, job);
-            }
-            catch
+            if (!CreateProcessW(
+                    startInfo.FileName,
+                    commandLine,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    inheritHandles: false,
+                    CreateSuspended | CreateUnicodeEnvironment,
+                    environmentBlock,
+                    workingDirectory,
+                    ref startupInfo,
+                    out processInfo))
             {
-                process.Dispose();
-                throw;
+                throw new Win32Exception(
+                    Marshal.GetLastWin32Error(),
+                    "Windows could not create the game process in a suspended state.");
             }
+
+            processCreated = true;
+
+            // The process has not executed a single instruction yet. Assign it
+            // before resuming so every child it creates inherits the same job.
+            if (!AssignProcessToJobObject(job, processInfo.Process))
+            {
+                throw new Win32Exception(
+                    Marshal.GetLastWin32Error(),
+                    "Windows could not place the suspended game inside the managed process job.");
+            }
+
+            process = System.Diagnostics.Process.GetProcessById(checked((int)processInfo.ProcessId));
+
+            var previousSuspendCount = ResumeThread(processInfo.Thread);
+            if (previousSuspendCount == uint.MaxValue)
+            {
+                throw new Win32Exception(
+                    Marshal.GetLastWin32Error(),
+                    "Windows could not resume the contained game process.");
+            }
+
+            processResumed = true;
+            return new TrackedGameProcess(process, job);
         }
         catch
         {
+            process?.Dispose();
+            if (processCreated && !processResumed)
+            {
+                // Assignment may have failed, in which case closing the job
+                // alone would not own this still-suspended process.
+                TerminateProcess(processInfo.Process, 1);
+                WaitForSingleObject(processInfo.Process, 5_000);
+            }
+
             job.Dispose();
             throw;
+        }
+        finally
+        {
+            if (processInfo.Thread != IntPtr.Zero)
+                CloseHandle(processInfo.Thread);
+            if (processInfo.Process != IntPtr.Zero)
+                CloseHandle(processInfo.Process);
+            if (environmentBlock != IntPtr.Zero)
+                Marshal.FreeHGlobal(environmentBlock);
         }
     }
 
@@ -118,6 +164,110 @@ public sealed class TrackedGameProcess : IDisposable
         GC.SuppressFinalize(this);
     }
 
+    private static void ValidateStartInfo(ProcessStartInfo startInfo)
+    {
+        if (string.IsNullOrWhiteSpace(startInfo.FileName) ||
+            !Path.IsPathFullyQualified(startInfo.FileName) ||
+            startInfo.FileName.IndexOfAny(['\0', '"']) >= 0 ||
+            !string.Equals(Path.GetExtension(startInfo.FileName), ".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("The game executable must be a full local Windows EXE path.", nameof(startInfo));
+        }
+
+        if (startInfo.UseShellExecute ||
+            startInfo.RedirectStandardInput ||
+            startInfo.RedirectStandardOutput ||
+            startInfo.RedirectStandardError ||
+            !string.IsNullOrEmpty(startInfo.UserName) ||
+            !string.IsNullOrEmpty(startInfo.Verb))
+        {
+            throw new NotSupportedException(
+                "Contained game launch does not support shell execution, redirected streams, alternate credentials, or shell verbs.");
+        }
+
+        if (startInfo.Arguments.IndexOf('\0') >= 0 ||
+            startInfo.ArgumentList.Any(argument => argument.IndexOf('\0') >= 0))
+        {
+            throw new ArgumentException("Game launch arguments contain an invalid null character.", nameof(startInfo));
+        }
+
+        if (!string.IsNullOrWhiteSpace(startInfo.WorkingDirectory) &&
+            (!Path.IsPathFullyQualified(startInfo.WorkingDirectory) ||
+             !Directory.Exists(startInfo.WorkingDirectory)))
+        {
+            throw new ArgumentException("The game working directory must be an existing full local path.", nameof(startInfo));
+        }
+    }
+
+    private static StringBuilder BuildCommandLine(ProcessStartInfo startInfo)
+    {
+        var executable = QuoteWindowsArgument(startInfo.FileName);
+        var arguments = startInfo.ArgumentList.Count > 0
+            ? string.Join(" ", startInfo.ArgumentList.Select(QuoteWindowsArgument))
+            : startInfo.Arguments;
+
+        return new StringBuilder(string.IsNullOrEmpty(arguments)
+            ? executable
+            : executable + " " + arguments);
+    }
+
+    // Implements the Windows CRT command-line quoting rules for argv[0] and
+    // ProcessStartInfo.ArgumentList entries. Raw Arguments remain untouched.
+    private static string QuoteWindowsArgument(string value)
+    {
+        if (value.Length > 0 && !value.Any(char.IsWhiteSpace) && !value.Contains('"'))
+            return value;
+
+        var result = new StringBuilder(value.Length + 2);
+        result.Append('"');
+        var backslashes = 0;
+
+        foreach (var character in value)
+        {
+            if (character == '\\')
+            {
+                backslashes++;
+                continue;
+            }
+
+            if (character == '"')
+            {
+                result.Append('\\', backslashes * 2 + 1);
+                result.Append('"');
+                backslashes = 0;
+                continue;
+            }
+
+            result.Append('\\', backslashes);
+            backslashes = 0;
+            result.Append(character);
+        }
+
+        result.Append('\\', backslashes * 2);
+        result.Append('"');
+        return result.ToString();
+    }
+
+    private static IntPtr BuildEnvironmentBlock(IDictionary<string, string?> environment)
+    {
+        var entries = environment
+            .Where(pair => pair.Value is not null)
+            .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(pair =>
+            {
+                if (pair.Key.Length == 0 || pair.Key.Contains('\0') || pair.Value!.Contains('\0'))
+                    throw new ArgumentException("The game environment contains an invalid variable.");
+
+                return pair.Key + "=" + pair.Value;
+            });
+
+        // CreateProcess expects a Unicode environment block with a double-null
+        // terminator. ProcessStartInfo.Environment already contains inherited
+        // variables plus the per-session TEMP/cache overrides.
+        var block = string.Join('\0', entries) + "\0\0";
+        return Marshal.StringToHGlobalUni(block);
+    }
+
     [DllImport("kernel32.dll", EntryPoint = "CreateJobObjectW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern SafeJobHandle CreateJobObject(IntPtr jobAttributes, string? name);
 
@@ -133,6 +283,30 @@ public sealed class TrackedGameProcess : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AssignProcessToJobObject(SafeJobHandle job, IntPtr process);
 
+    [DllImport("kernel32.dll", EntryPoint = "CreateProcessW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateProcessW(
+        string applicationName,
+        StringBuilder commandLine,
+        IntPtr processAttributes,
+        IntPtr threadAttributes,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandles,
+        uint creationFlags,
+        IntPtr environment,
+        string currentDirectory,
+        ref StartupInfo startupInfo,
+        out ProcessInformation processInformation);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint ResumeThread(IntPtr thread);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CloseHandle(IntPtr handle);
@@ -142,6 +316,38 @@ public sealed class TrackedGameProcess : IDisposable
         public SafeJobHandle() : base(ownsHandle: true) { }
 
         protected override bool ReleaseHandle() => CloseHandle(handle);
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct StartupInfo
+    {
+        public int Size;
+        public IntPtr Reserved;
+        public IntPtr Desktop;
+        public IntPtr Title;
+        public int X;
+        public int Y;
+        public int XSize;
+        public int YSize;
+        public int XCountChars;
+        public int YCountChars;
+        public int FillAttribute;
+        public int Flags;
+        public ushort ShowWindow;
+        public ushort Reserved2Size;
+        public IntPtr Reserved2;
+        public IntPtr StdInput;
+        public IntPtr StdOutput;
+        public IntPtr StdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInformation
+    {
+        public IntPtr Process;
+        public IntPtr Thread;
+        public uint ProcessId;
+        public uint ThreadId;
     }
 
     [StructLayout(LayoutKind.Sequential)]
