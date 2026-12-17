@@ -59,6 +59,11 @@ public sealed class CyberDevice
     public CyberDeviceStatus Status { get; set; } = CyberDeviceStatus.PendingApproval;
     public bool IsEnabled { get; set; } = true;
     public bool SessionCleanupPending { get; set; } = true;
+    public DateTimeOffset? SessionCleanupPendingSinceUtc { get; set; }
+    public DateTimeOffset? SessionCleanupStalledAtUtc { get; set; }
+    public string? SessionCleanupLastError { get; set; }
+    public DateTimeOffset? SessionCleanupOverrideAtUtc { get; set; }
+    public string? SessionCleanupOverrideReason { get; set; }
     public DateTimeOffset RegisteredAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? LastSeenAtUtc { get; set; }
     public double? CpuUsagePercent { get; set; }

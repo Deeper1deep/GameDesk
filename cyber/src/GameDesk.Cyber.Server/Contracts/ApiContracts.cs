@@ -8,7 +8,10 @@ public sealed record DeviceSummaryResponse(
     Guid Id, string DeviceCode, string DisplayName, string MachineName, string OperatingSystem,
     string AgentVersion, string LauncherVersion, string Status, DateTimeOffset? LastSeenAtUtc,
     double? CpuUsagePercent, long? MemoryUsedBytes, long? MemoryTotalBytes, long? FreeDiskBytes,
-    bool SessionCleanupPending);
+    bool SessionCleanupPending,
+    DateTimeOffset? SessionCleanupPendingSinceUtc,
+    DateTimeOffset? SessionCleanupStalledAtUtc,
+    string? SessionCleanupLastError);
 
 public sealed record UpdateCyberPricingRequest(
     long HourlyRateMinor, long MinimumChargeMinor, long RoundingBucketMilliseconds, string RoundingMode);
@@ -29,3 +32,6 @@ public sealed record CreateCyberExpenseRequest(
 public sealed record CreateCyberUserRequest(string UserName, string DisplayName, string Password, string Role);
 public sealed record UpdateCyberUserRequest(string DisplayName, string Role, bool IsEnabled);
 public sealed record ResetCyberUserPasswordRequest(string NewPassword);
+
+public sealed record ReportAgentSessionCleanupFailureRequest(string Reason);
+public sealed record OverrideCyberSessionCleanupRequest(string Reason, bool ProfileDeletionVerified);

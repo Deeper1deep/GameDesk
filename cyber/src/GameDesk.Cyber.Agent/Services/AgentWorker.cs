@@ -215,12 +215,20 @@ public sealed class AgentWorker(
                     // The Agent owns the game Job Object and profile token, so it can
                     // terminate the full process tree before unloading and deleting the
                     // customer's disposable Windows profile.
-                    await customerSessionRunner.EndCurrentSessionAsync(cancellationToken);
-                    if (cleanupPending)
+                    try
                     {
-                        await sessionWorkspaceCleaner.ClearAsync(identity.DeviceId, cancellationToken);
-                        await api.CompleteSessionCleanupAsync(identity, cancellationToken);
-                        cleanupPending = false;
+                        await customerSessionRunner.EndCurrentSessionAsync(cancellationToken);
+                        if (cleanupPending)
+                        {
+                            await sessionWorkspaceCleaner.ClearAsync(identity.DeviceId, cancellationToken);
+                            await api.CompleteSessionCleanupAsync(identity, cancellationToken);
+                            cleanupPending = false;
+                        }
+                    }
+                    catch (Exception cleanupException) when (cleanupException is not OperationCanceledException)
+                    {
+                        logger.LogError(cleanupException, "Disposable customer cleanup failed.");
+                        await ReportCleanupFailureAsync(identity, cleanupException);
                     }
                 }
             }
@@ -247,6 +255,7 @@ public sealed class AgentWorker(
                     logger.LogError(
                         cleanupException,
                         "The disposable customer process/profile could not be fully cleaned after session-state validation failed.");
+                    await ReportCleanupFailureAsync(identity, cleanupException);
                 }
 
                 // Never remove the workspace while a process or loaded profile
@@ -274,6 +283,24 @@ public sealed class AgentWorker(
             {
                 break;
             }
+        }
+    }
+
+    private async Task ReportCleanupFailureAsync(AgentIdentity identity, Exception exception)
+    {
+        var reason = $"{exception.GetType().Name}: {exception.Message}";
+        if (reason.Length > 1000)
+            reason = reason[..1000];
+
+        try
+        {
+            await api.ReportSessionCleanupFailureAsync(identity, reason, CancellationToken.None);
+        }
+        catch (Exception reportException)
+        {
+            logger.LogWarning(
+                reportException,
+                "The Agent could not report its session-cleanup failure to the server.");
         }
     }
 

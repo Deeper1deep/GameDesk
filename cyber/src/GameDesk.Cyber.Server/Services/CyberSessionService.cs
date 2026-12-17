@@ -188,7 +188,7 @@ public sealed class CyberSessionService(
             var finalCharge = CalculateCharge(session, billableMilliseconds).Minor;
             session.FinalPlayChargeMinor = finalCharge;
             session.CustomerName = null;
-            session.Device.SessionCleanupPending = true;
+            MarkSessionCleanupPending(session.Device, nowUtc);
 
             if (session.Device.Status == CyberDeviceStatus.Busy)
                 session.Device.Status = CyberDeviceStatus.Online;
@@ -459,7 +459,7 @@ public sealed class CyberSessionService(
                 session.FinalPlayChargeMinor = chargeMinor;
                 // Retain accounting history without retaining the customer label after checkout.
                 session.CustomerName = null;
-                session.Device.SessionCleanupPending = true;
+                MarkSessionCleanupPending(session.Device, timeProvider.GetUtcNow());
                 if (session.Device.Status != CyberDeviceStatus.Maintenance)
                     session.Device.Status = CyberDeviceStatus.Online;
                 break;
@@ -482,6 +482,16 @@ public sealed class CyberSessionService(
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return ToView(session);
+    }
+
+    private static void MarkSessionCleanupPending(CyberDevice device, DateTimeOffset now)
+    {
+        device.SessionCleanupPending = true;
+        device.SessionCleanupPendingSinceUtc ??= now;
+        device.SessionCleanupStalledAtUtc = null;
+        device.SessionCleanupLastError = null;
+        device.SessionCleanupOverrideAtUtc = null;
+        device.SessionCleanupOverrideReason = null;
     }
 
     private CyberSessionView ToView(CyberSession session)

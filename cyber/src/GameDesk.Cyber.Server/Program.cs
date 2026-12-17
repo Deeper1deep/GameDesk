@@ -100,6 +100,7 @@ builder.Services.AddScoped<CyberGameDepotService>();
 builder.Services.AddSingleton<ITimeSource, ServerTimeSource>();
 builder.Services.AddHostedService<CyberDevicePresenceWorker>();
 builder.Services.AddHostedService<CyberSessionExpiryWorker>();
+builder.Services.AddHostedService<CyberSessionCleanupMonitor>();
 
 builder.Services
     .AddAuthentication("CyberBearer")
@@ -380,7 +381,10 @@ app.MapGet("/api/v1/devices", async (
             x.MemoryUsedBytes,
             x.MemoryTotalBytes,
             x.FreeDiskBytes,
-            x.SessionCleanupPending))
+            x.SessionCleanupPending,
+            x.SessionCleanupPendingSinceUtc,
+            x.SessionCleanupStalledAtUtc,
+            x.SessionCleanupLastError))
         .ToListAsync(cancellationToken);
 
     return Results.Ok(devices);
@@ -740,9 +744,119 @@ app.MapPost("/api/v1/agent/session-cleanup/complete", async (
         return Results.NotFound();
 
     device.SessionCleanupPending = false;
+    device.SessionCleanupPendingSinceUtc = null;
+    device.SessionCleanupStalledAtUtc = null;
+    device.SessionCleanupLastError = null;
+    device.SessionCleanupOverrideAtUtc = null;
+    device.SessionCleanupOverrideReason = null;
     await database.SaveChangesAsync(cancellationToken);
     return Results.NoContent();
 }).RequireRateLimiting("AgentMutation");
+
+app.MapPost("/api/v1/agent/session-cleanup/failure", async (
+    HttpContext context,
+    ReportAgentSessionCleanupFailureRequest request,
+    CyberDevicePairingService pairing,
+    CyberDbContext database,
+    TimeProvider timeProvider,
+    CancellationToken cancellationToken) =>
+{
+    var deviceId = await pairing.GetAuthenticatedDeviceIdAsync(
+        ReadBearerCredential(context), cancellationToken);
+    if (deviceId is null)
+        return Results.Unauthorized();
+
+    var reason = request.Reason?.Trim() ?? string.Empty;
+    if (reason.Length is < 3 or > 1000)
+        return Results.BadRequest(new { error = "cleanup-failure-reason-invalid" });
+
+    var device = await database.Devices.SingleOrDefaultAsync(
+        x => x.Id == deviceId.Value, cancellationToken);
+    if (device is null)
+        return Results.NotFound();
+
+    var now = timeProvider.GetUtcNow();
+    device.SessionCleanupPending = true;
+    device.SessionCleanupPendingSinceUtc ??= now;
+    device.SessionCleanupLastError = reason;
+    if (now - device.SessionCleanupPendingSinceUtc.Value >= TimeSpan.FromMinutes(15))
+        device.SessionCleanupStalledAtUtc ??= now;
+
+    await database.SaveChangesAsync(cancellationToken);
+    return Results.NoContent();
+}).RequireRateLimiting("AgentMutation");
+
+app.MapPost("/api/v1/devices/{deviceId:guid}/session-cleanup/override", async (
+    Guid deviceId,
+    OverrideCyberSessionCleanupRequest request,
+    ClaimsPrincipal user,
+    CyberDbContext database,
+    TimeProvider timeProvider,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+
+    var reason = request.Reason?.Trim() ?? string.Empty;
+    if (reason.Length is < 10 or > 500 || !request.ProfileDeletionVerified)
+        return Results.BadRequest(new
+        {
+            error = "manual-profile-deletion-verification-required",
+            message = "A reason and confirmation that the temporary profile was manually deleted are required."
+        });
+
+    await using var transaction = await database.Database.BeginTransactionAsync(
+        System.Data.IsolationLevel.Serializable, cancellationToken);
+    var device = await database.Devices.SingleOrDefaultAsync(
+        x => x.Id == deviceId && x.IsEnabled, cancellationToken);
+    if (device is null)
+        return Results.NotFound(new { error = "device-not-found" });
+
+    if (!device.SessionCleanupPending || device.SessionCleanupStalledAtUtc is null)
+        return Results.Conflict(new { error = "session-cleanup-not-stalled" });
+
+    var hasActiveSession = await database.Sessions.AnyAsync(
+        x => x.DeviceId == deviceId &&
+             (x.Status == CyberSessionStatus.Running || x.Status == CyberSessionStatus.Paused),
+        cancellationToken);
+    if (hasActiveSession)
+        return Results.Conflict(new { error = "device-has-active-session" });
+
+    var actor = await database.Users.SingleOrDefaultAsync(
+        x => x.Id == actorId && x.IsEnabled, cancellationToken);
+    if (actor is null)
+        return Results.Unauthorized();
+
+    var previousError = device.SessionCleanupLastError;
+    var now = timeProvider.GetUtcNow();
+    device.SessionCleanupPending = false;
+    device.SessionCleanupPendingSinceUtc = null;
+    device.SessionCleanupStalledAtUtc = null;
+    device.SessionCleanupOverrideAtUtc = now;
+    device.SessionCleanupOverrideReason = reason;
+    device.SessionCleanupLastError = null;
+
+    database.AuditEntries.Add(new CyberAuditEntry
+    {
+        ActorUserId = actor.Id,
+        ActorDisplayNameSnapshot = actor.DisplayName,
+        Action = "device.session-cleanup-override",
+        TargetType = "device",
+        TargetId = device.Id.ToString("D"),
+        DetailsJson = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            reason,
+            profileDeletionVerified = true,
+            previousError
+        }),
+        OccurredAtUtc = now,
+        OccurredAtUtcUnixMilliseconds = now.ToUnixTimeMilliseconds()
+    });
+
+    await database.SaveChangesAsync(cancellationToken);
+    await transaction.CommitAsync(cancellationToken);
+    return Results.Ok(new { device.Id, device.SessionCleanupPending, device.SessionCleanupOverrideAtUtc });
+}).RequireAuthorization("ShopManagers");
 
 app.MapGet("/api/v1/agent/session-state", async (
     HttpContext context,

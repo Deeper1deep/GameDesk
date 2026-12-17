@@ -367,6 +367,23 @@ public sealed class AgentApiClient(HttpClient http) : IDisposable
         await EnsureSuccessAsync(response, cancellationToken);
     }
 
+    public async Task ReportSessionCleanupFailureAsync(
+        AgentIdentity identity,
+        string reason,
+        CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(
+            HttpMethod.Post, "api/v1/agent/session-cleanup/failure")
+        {
+            Content = JsonContent.Create(new { reason }, options: JsonOptions)
+        };
+        message.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
+
+        using var response = await http.SendAsync(message, cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+    }
+
     public async Task SendHeartbeatAsync(
         AgentIdentity identity,
         DeviceHeartbeatRequest request,
