@@ -21,14 +21,28 @@ $gameDepotFull = [System.IO.Path]::GetFullPath($GameDepotPath)
 $rollbackFull = [System.IO.Path]::GetFullPath($RollbackRoot)
 $dataRoot = Join-Path $env:ProgramData "GameDesk\Cyber"
 
-if (Test-CyberPathIsBelow -Candidate $rollbackFull -Parent $dataRoot) {
+if ($backupFull.Equals([System.IO.Path]::GetFullPath($dataRoot), [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-CyberPathIsBelow -Candidate $backupFull -Parent $dataRoot)) {
+    throw "The restore source must be a backup folder outside the live Cyber data directory."
+}
+if ($rollbackFull.Equals([System.IO.Path]::GetFullPath($dataRoot), [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-CyberPathIsBelow -Candidate $rollbackFull -Parent $dataRoot)) {
     throw "RollbackRoot must be outside the live Cyber data directory."
 }
-if (Test-CyberPathIsBelow -Candidate $rollbackFull -Parent $gameDepotFull) {
-    throw "RollbackRoot cannot be inside the Game Depot."
+if ($rollbackFull.Equals($gameDepotFull, [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-CyberPathIsBelow -Candidate $rollbackFull -Parent $gameDepotFull)) {
+    throw "RollbackRoot cannot be the Game Depot or a folder inside it."
 }
-if ($rollbackFull -eq $gameDepotFull -or $rollbackFull -eq $databaseDirectory) {
-    throw "RollbackRoot must be separate from the live database and Game Depot."
+if ($rollbackFull.Equals($databaseDirectory, [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-CyberPathIsBelow -Candidate $rollbackFull -Parent $databaseDirectory)) {
+    throw "RollbackRoot must be separate from the live database directory."
+}
+if ($rollbackFull.Equals($backupFull, [StringComparison]::OrdinalIgnoreCase) -or
+    (Test-CyberPathIsBelow -Candidate $rollbackFull -Parent $backupFull)) {
+    throw "RollbackRoot cannot be the selected backup folder or a subfolder inside it."
+}
+if (Test-Path -LiteralPath $rollbackFull -PathType Container) {
+    Assert-CyberNoReparsePointTree -RootPath $rollbackFull
 }
 
 # Verify the restore source before stopping the service or changing any live files.
