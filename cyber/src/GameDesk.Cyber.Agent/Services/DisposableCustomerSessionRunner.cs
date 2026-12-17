@@ -264,7 +264,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             }
             finally
             {
-                Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer);
+                ZeroFreePasswordBuffer(passwordPointer, password.Length);
                 Array.Clear(password);
             }
 
@@ -388,7 +388,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             }
             finally
             {
-                Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer);
+                ZeroFreePasswordBuffer(passwordPointer, password.Length);
                 Marshal.FreeHGlobal(namePointer);
                 Marshal.FreeHGlobal(commentPointer);
                 Marshal.FreeHGlobal(buffer);
@@ -433,6 +433,17 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         Marshal.Copy(password, 0, pointer, password.Length);
         Marshal.WriteInt16(pointer, password.Length * sizeof(char), 0);
         return pointer;
+    }
+
+    private static void ZeroFreePasswordBuffer(IntPtr pointer, int characterCount)
+    {
+        if (pointer == IntPtr.Zero)
+            return;
+
+        for (var index = 0; index <= characterCount; index++)
+            Marshal.WriteInt16(pointer, index * sizeof(char), 0);
+
+        Marshal.FreeHGlobal(pointer);
     }
 
     private static ActiveGame StartContainedGame(CustomerProfile profile, AgentGameLaunchGrant grant)
