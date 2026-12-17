@@ -244,14 +244,19 @@
                         </Grid.RowDefinitions>
                         <Border Grid.Row="0" Padding="10" Margin="0,0,0,10"
                                 Background="{StaticResource SurfaceRaisedBrush}" CornerRadius="10">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="Hourly rate (EGP)" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,6,0"/>
-                                <TextBox x:Name="HourlyRateBox" Text="20" Width="90" Margin="0,0,14,0"/>
-                                <TextBlock Text="Minimum charge (EGP)" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,6,0"/>
-                                <TextBox x:Name="MinimumChargeBox" Text="0" Width="90" Margin="0,0,14,0"/>
-                                <TextBlock Text="Rounding minutes" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,6,0"/>
-                                <TextBox x:Name="RoundingMinutesBox" Text="1" Width="60" Margin="0,0,14,0"/>
-                                <Button x:Name="SavePricingButton" Content="Save pricing" Click="SavePricingButton_Click"/>
+                            <StackPanel Orientation="Vertical">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="Hourly rate (EGP)" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,6,0"/>
+                                    <TextBox x:Name="HourlyRateBox" Text="0" Width="90" Margin="0,0,14,0"/>
+                                    <TextBlock Text="Minimum charge (EGP)" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,6,0"/>
+                                    <TextBox x:Name="MinimumChargeBox" Text="0" Width="90" Margin="0,0,14,0"/>
+                                    <TextBlock Text="Rounding minutes" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,6,0"/>
+                                    <TextBox x:Name="RoundingMinutesBox" Text="1" Width="60" Margin="0,0,14,0"/>
+                                    <Button x:Name="SavePricingButton" Content="Save pricing" Click="SavePricingButton_Click"/>
+                                </StackPanel>
+                                <TextBlock x:Name="PricingStatusText"
+                                           Text="Set an hourly rate greater than zero before starting sessions."
+                                           Foreground="{StaticResource MutedBrush}" FontSize="11" Margin="0,8,0,0"/>
                             </StackPanel>
                         </Border>
                         <DataGrid x:Name="SessionsGrid" Grid.Row="1" AutoGenerateColumns="False" IsReadOnly="True"

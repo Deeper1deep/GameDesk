@@ -36,7 +36,8 @@ public sealed record CyberPricing(
     long MinimumChargeMinor,
     long RoundingBucketMilliseconds,
     string RoundingMode,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    bool IsConfigured);
 
 public sealed record CyberDeviceCommandView(
     Guid CommandId,
@@ -137,7 +138,7 @@ public sealed class CyberApiClient : IDisposable
             JsonOptions,
             cancellationToken);
 
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, cancellationToken);
         var result = await response.Content.ReadFromJsonAsync<ManagerLogin>(JsonOptions, cancellationToken);
         if (result is null || string.IsNullOrWhiteSpace(result.AccessToken))
             throw new InvalidOperationException("The server returned an invalid login response.");
@@ -284,7 +285,7 @@ public sealed class CyberApiClient : IDisposable
         using var request = AuthorizedRequest(HttpMethod.Post, "api/v1/auth/logout");
         using var response = await _http.SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode && response.StatusCode != System.Net.HttpStatusCode.Unauthorized)
-            response.EnsureSuccessStatusCode();
+            await EnsureSuccessAsync(response, cancellationToken);
         _accessToken = null;
     }
 
@@ -301,7 +302,7 @@ public sealed class CyberApiClient : IDisposable
     {
         using var request = AuthorizedRequest(HttpMethod.Get, path);
         using var response = await _http.SendAsync(request, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken)
             ?? throw new InvalidOperationException("The server returned an empty response.");
     }
@@ -312,7 +313,7 @@ public sealed class CyberApiClient : IDisposable
     {
         using var request = AuthorizedRequest(HttpMethod.Get, path);
         using var response = await _http.SendAsync(request, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<List<T>>(JsonOptions, cancellationToken)
             ?? [];
     }
@@ -332,9 +333,51 @@ public sealed class CyberApiClient : IDisposable
         using var request = AuthorizedRequest(method, path);
         request.Content = JsonContent.Create(body, options: JsonOptions);
         using var response = await _http.SendAsync(request, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        await EnsureSuccessAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<T>(JsonOptions, cancellationToken)
             ?? throw new InvalidOperationException("The server returned an empty response.");
+    }
+
+    private static async Task EnsureSuccessAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode)
+            return;
+
+        string? detail = null;
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (!string.IsNullOrWhiteSpace(body))
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(body);
+                foreach (var key in new[] { "error", "title", "detail" })
+                {
+                    if (document.RootElement.TryGetProperty(key, out var value) &&
+                        value.ValueKind == JsonValueKind.String)
+                    {
+                        detail = value.GetString();
+                        if (!string.IsNullOrWhiteSpace(detail))
+                            break;
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Do not echo arbitrary HTML or non-JSON response bodies.
+            }
+        }
+
+        var message = $"GameDesk Cyber API returned HTTP {(int)response.StatusCode} ({response.StatusCode}).";
+        if (!string.IsNullOrWhiteSpace(detail))
+            message += " " + (detail.Length > 240 ? detail[..240] : detail);
+
+        var retryAfter = response.Headers.RetryAfter?.ToString();
+        if (!string.IsNullOrWhiteSpace(retryAfter))
+            message += $" Retry after {retryAfter}.";
+
+        throw new HttpRequestException(message, null, response.StatusCode);
     }
 
     private HttpRequestMessage AuthorizedRequest(HttpMethod method, string path)

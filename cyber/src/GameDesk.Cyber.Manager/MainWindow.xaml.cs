@@ -396,6 +396,13 @@ public partial class MainWindow : Window
         MinimumChargeBox.Text = FromMinorUnits(pricing.MinimumChargeMinor);
         RoundingMinutesBox.Text = Math.Max(1, pricing.RoundingBucketMilliseconds / 60_000)
             .ToString(CultureInfo.InvariantCulture);
+
+        PricingStatusText.Text = pricing.IsConfigured
+            ? "Pricing is configured. Sessions can be started."
+            : "Set an hourly rate greater than zero before starting sessions.";
+        PricingStatusText.Foreground = pricing.IsConfigured
+            ? (System.Windows.Media.Brush)FindResource("SecondaryBrush")
+            : System.Windows.Media.Brushes.OrangeRed;
     }
 
     private async void SavePricingButton_Click(object sender, RoutedEventArgs e)
@@ -721,6 +728,10 @@ public partial class MainWindow : Window
                 "Your account does not have permission for this operation.",
             HttpRequestException { StatusCode: System.Net.HttpStatusCode.Conflict } =>
                 "The operation conflicts with the current device or session state. Refresh and try again.",
+            HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest } http => http.Message,
+            HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests } http => http.Message,
+            HttpRequestException { StatusCode: System.Net.HttpStatusCode.ServiceUnavailable } http => http.Message,
+            HttpRequestException { StatusCode: System.Net.HttpStatusCode.InternalServerError } http => http.Message,
             HttpRequestException =>
                 "Cannot reach the server. Check the address and local network.",
             TaskCanceledException =>
