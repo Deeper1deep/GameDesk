@@ -36,10 +36,12 @@ public sealed class DisposableCustomerSessionRunnerTests
             Directory.CreateDirectory(gameInstall);
             File.WriteAllText(markerPath, originalInstallMarker);
             ApplyAuthenticatedUserAccess(testRoot);
+            ApplyReadOnlyGameInstallAccess(gameInstall);
 
             var script = """
                 $ErrorActionPreference = 'Stop'
                 $probeRoot = $args[0]
+                $gameInstall = $args[1]
                 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
                 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
                 $sid = $identity.User.Value
@@ -57,6 +59,14 @@ public sealed class DisposableCustomerSessionRunnerTests
                 [IO.File]::WriteAllText((Join-Path $probeRoot 'sid.txt'), $sid)
                 [IO.File]::WriteAllText((Join-Path $probeRoot 'profile.txt'), $profile)
                 [IO.File]::WriteAllText((Join-Path $probeRoot 'is-admin.txt'), [string]$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+                $canModifyGameInstall = $true
+                try {
+                    [IO.File]::WriteAllText((Join-Path $gameInstall 'customer-write-test.txt'), $sid)
+                }
+                catch [UnauthorizedAccessException] {
+                    $canModifyGameInstall = $false
+                }
+                [IO.File]::WriteAllText((Join-Path $probeRoot 'can-modify-game-install.txt'), [string]$canModifyGameInstall)
                 [IO.File]::WriteAllText((Join-Path $probeRoot 'complete.txt'), 'complete')
                 """;
             await File.WriteAllTextAsync(scriptPath, script);
@@ -93,10 +103,12 @@ public sealed class DisposableCustomerSessionRunnerTests
             var accountSid = (await File.ReadAllTextAsync(Path.Combine(testRoot, "sid.txt"))).Trim();
             var profilePath = (await File.ReadAllTextAsync(Path.Combine(testRoot, "profile.txt"))).Trim();
             var wasAdmin = (await File.ReadAllTextAsync(Path.Combine(testRoot, "is-admin.txt"))).Trim();
+            var couldModifyGameInstall = (await File.ReadAllTextAsync(Path.Combine(testRoot, "can-modify-game-install.txt"))).Trim();
 
             Assert.False(string.IsNullOrWhiteSpace(accountName));
             Assert.Matches(@"^S-1-5-21-(\d+-){2}\d+-\d+$", accountSid);
             Assert.False(bool.Parse(wasAdmin), "The disposable customer token must not be a local administrator.");
+            Assert.False(bool.Parse(couldModifyGameInstall), "The disposable customer account must not be able to modify the installed game.");
             Assert.True(File.Exists(Path.Combine(profilePath, "NTUSER.DAT")),
                 "Windows must create a real user profile registry hive.");
             Assert.True(File.Exists(Path.Combine(profilePath, "AppData", "Roaming", "GameDeskProbe", "customer.marker")));
@@ -176,6 +188,30 @@ public sealed class DisposableCustomerSessionRunnerTests
 
         if (!process.WaitForExit(10_000) || process.ExitCode != 0)
             throw new IOException("Could not grant the isolated test account access to its own test marker directory.");
+    }
+
+    private static void ApplyReadOnlyGameInstallAccess(string directory)
+    {
+        var icacls = Path.Combine(Environment.SystemDirectory, "icacls.exe");
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = icacls,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList =
+            {
+                directory,
+                "/inheritance:r",
+                "/grant:r",
+                "*S-1-5-18:(OI)(CI)F",
+                "*S-1-5-32-544:(OI)(CI)F",
+                "*S-1-5-32-545:(OI)(CI)(RX)",
+                "/T"
+            }
+        }) ?? throw new IOException("Could not start icacls for the read-only game installation test.");
+
+        if (!process.WaitForExit(10_000) || process.ExitCode != 0)
+            throw new IOException("Could not apply a read/execute-only ACL to the isolated game installation test directory.");
     }
 
     private static bool AccountExists(string accountName)
