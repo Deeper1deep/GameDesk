@@ -847,10 +847,6 @@ static bool IsLoopback(IPAddress? address)
     return IPAddress.IsLoopback(normalized);
 }
 
-public partial class Program
-{
-}
-
 static X509Certificate2 LoadLanServerCertificate(string thumbprint)
 {
     var normalizedThumbprint = new string(thumbprint.Where(Uri.IsHexDigit).ToArray());
@@ -899,4 +895,9 @@ static X509Certificate2 LoadLanServerCertificate(string thumbprint)
         throw new InvalidOperationException("The LAN TLS certificate private key is not accessible to the server service account.");
 
     return new X509Certificate2(certificate);
+}
+
+
+public partial class Program
+{
 }
