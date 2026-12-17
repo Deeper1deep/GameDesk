@@ -15,8 +15,9 @@ public sealed class DisposableCustomerSessionRunnerTests
         Assert.True(OperatingSystem.IsWindows(), "This integration test requires Windows.");
         using var currentIdentity = WindowsIdentity.GetCurrent();
         var principal = new WindowsPrincipal(currentIdentity);
-        Assert.True(principal.IsInRole(WindowsBuiltInRole.Administrator),
-            "The Windows integration runner must be elevated to create and remove local test accounts.");
+        var isLocalSystem = string.Equals(currentIdentity.User?.Value, "S-1-5-18", StringComparison.Ordinal);
+        Assert.True(isLocalSystem || principal.IsInRole(WindowsBuiltInRole.Administrator),
+            "The Windows integration runner must be LocalSystem or an elevated administrator.");
 
         var sessionId = Guid.NewGuid();
         var testRoot = Path.Combine(
@@ -79,8 +80,10 @@ public sealed class DisposableCustomerSessionRunnerTests
                 WorkingDirectory: gameInstall,
                 Arguments: arguments);
 
+            // The CI task runs as LocalSystem in Session 0. This validates
+            // CreateProcessAsUser and profile isolation without weakening the
+            // production requirement for an interactive Launcher session.
             var desktopSessionId = checked((uint)Process.GetCurrentProcess().SessionId);
-            Assert.NotEqual(0u, desktopSessionId);
             await runner.StartGameAsync(grant, desktopSessionId, CancellationToken.None);
 
             await WaitForFileAsync(Path.Combine(testRoot, "complete.txt"), TimeSpan.FromSeconds(20));
