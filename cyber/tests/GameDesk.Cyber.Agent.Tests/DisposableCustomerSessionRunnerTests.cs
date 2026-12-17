@@ -90,10 +90,13 @@ public sealed class DisposableCustomerSessionRunnerTests
                 WorkingDirectory: gameInstall,
                 Arguments: arguments);
 
-            // The CI task runs as LocalSystem in Session 0. This validates
-            // CreateProcessAsUser and profile isolation without weakening the
-            // production requirement for an interactive Launcher session.
-            var desktopSessionId = checked((uint)Process.GetCurrentProcess().SessionId);
+            // The test process runs as LocalSystem in Session 0, while this
+            // value targets the actual interactive desktop session hosted by CI.
+            var targetSessionText = Environment.GetEnvironmentVariable("GAMEDESK_CYBER_TEST_SESSION_ID");
+            var desktopSessionId = string.IsNullOrWhiteSpace(targetSessionText)
+                ? checked((uint)Process.GetCurrentProcess().SessionId)
+                : uint.Parse(targetSessionText, System.Globalization.CultureInfo.InvariantCulture);
+            Assert.NotEqual(0u, desktopSessionId);
             await runner.StartGameAsync(grant, desktopSessionId, CancellationToken.None);
 
             await WaitForFileAsync(Path.Combine(testRoot, "complete.txt"), TimeSpan.FromSeconds(20));
