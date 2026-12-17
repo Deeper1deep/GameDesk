@@ -38,6 +38,7 @@ public sealed class DisposableCustomerSessionRunnerTests
             File.WriteAllText(markerPath, originalInstallMarker);
             ApplyAuthenticatedUserAccess(testRoot);
             ApplyReadOnlyGameInstallAccess(gameInstall);
+            ApplyLocalSystemReadAccess(markerPath);
 
             var script = """
                 $ErrorActionPreference = 'Stop'
@@ -467,6 +468,21 @@ public sealed class DisposableCustomerSessionRunnerTests
 
         if (!process.WaitForExit(10_000) || process.ExitCode != 0)
             throw new IOException("Could not apply a read/execute-only ACL to the isolated game installation test directory.");
+    }
+
+    private static void ApplyLocalSystemReadAccess(string path)
+    {
+        var icacls = Path.Combine(Environment.SystemDirectory, "icacls.exe");
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = icacls,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { path, "/grant", "*S-1-5-18:(R)" }
+        }) ?? throw new IOException("Could not start icacls to preserve LocalSystem read access to the game-install marker.");
+
+        if (!process.WaitForExit(10_000) || process.ExitCode != 0)
+            throw new IOException("Could not grant LocalSystem read access to the game-install marker.");
     }
 
     private static bool AccountExists(string accountName)
