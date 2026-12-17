@@ -91,16 +91,17 @@ $certificatePath = Join-Path $InstallDirectory "GameDeskCyberServer.cer"
 Export-Certificate -Cert $certificate -FilePath $certificatePath -Force | Out-Null
 $thumbprint = ($certificate.Thumbprint -replace '\s', '').ToUpperInvariant()
 
-# Use the built-in low-privilege LocalService account. A dedicated service SID
-# provides per-service file isolation without granting LocalSystem privileges.
+# Use the built-in low-privilege LocalService account. PowerShell passes each
+# argument as a distinct native argument; do not add literal quotes around values.
+# A dedicated service SID provides per-service file isolation.
 $existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 if ($null -eq $existing) {
-    Invoke-Sc create $serviceName 'binPath=' ('"' + $serverExe + '"') 'DisplayName=' '"GameDesk Cyber Server"' 'start=' 'delayed-auto' 'obj=' ('"' + $serviceAccount + '"') 'password=' '""'
+    Invoke-Sc create $serviceName 'binPath=' $serverExe 'DisplayName=' 'GameDesk Cyber Server' 'start=' 'delayed-auto' 'obj=' $serviceAccount 'password=' ''
 }
 else {
     Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
     $existing.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(30))
-    Invoke-Sc config $serviceName 'binPath=' ('"' + $serverExe + '"') 'DisplayName=' '"GameDesk Cyber Server"' 'start=' 'delayed-auto' 'obj=' ('"' + $serviceAccount + '"') 'password=' '""'
+    Invoke-Sc config $serviceName 'binPath=' $serverExe 'DisplayName=' 'GameDesk Cyber Server' 'start=' 'delayed-auto' 'obj=' $serviceAccount 'password=' ''
 }
 
 # Enable the unique service SID and use it for all Cyber data/private-key ACLs.
