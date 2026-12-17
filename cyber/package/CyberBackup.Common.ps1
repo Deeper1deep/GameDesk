@@ -24,6 +24,26 @@ function Test-CyberPathIsBelow {
         -not $relative.StartsWith(".." + [System.IO.Path]::AltDirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)
 }
 
+function Assert-CyberNoReparsePointTree {
+    param([Parameter(Mandatory = $true)][string]$RootPath)
+
+    if (-not (Test-Path -LiteralPath $RootPath -PathType Container)) {
+        return
+    }
+
+    $rootItem = Get-Item -LiteralPath $RootPath
+    if (($rootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Cyber data path cannot be a reparse point: $RootPath"
+    }
+
+    $items = Get-ChildItem -LiteralPath $RootPath -Recurse -Force
+    foreach ($item in $items) {
+        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Cyber data contains a reparse point, which is not supported by backup/restore: $($item.FullName)"
+        }
+    }
+}
+
 function Get-CyberBackupInventory {
     param([Parameter(Mandatory = $true)][string]$RootPath)
 
@@ -71,8 +91,15 @@ function Read-CyberBackupManifest {
     if (-not (Test-Path -LiteralPath $backupFull -PathType Container)) {
         throw "Backup folder not found: $backupFull"
     }
+    $backupRootItem = Get-Item -LiteralPath $backupFull
+    if (($backupRootItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "The selected backup root cannot be a reparse point."
+    }
 
     $manifestPath = Join-Path $backupFull "manifest.json"
+    if ((Get-Item -LiteralPath $manifestPath).Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        throw "The backup manifest cannot be a reparse point."
+    }
     if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
         throw "The selected folder is not a GameDesk Cyber backup (manifest.json is missing)."
     }
@@ -198,6 +225,9 @@ function Invoke-CyberRobocopy {
     )
 
     New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    if (Test-Path -LiteralPath $Destination -PathType Container) {
+        Assert-CyberNoReparsePointTree -RootPath $Destination
+    }
     if (-not (Test-Path -LiteralPath $Source -PathType Container)) {
         if ($Mirror) {
             Get-ChildItem -LiteralPath $Destination -Force -ErrorAction SilentlyContinue |
