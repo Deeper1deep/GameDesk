@@ -41,33 +41,41 @@ public sealed class DisposableCustomerSessionRunnerTests
             var script = """
                 $ErrorActionPreference = 'Stop'
                 $probeRoot = $args[0]
-                $gameInstall = $args[1]
-                $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-                $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-                $sid = $identity.User.Value
-                $profile = [IO.Path]::GetFullPath($env:USERPROFILE)
-                $roaming = Join-Path $env:APPDATA 'GameDeskProbe'
-                $local = Join-Path $env:LOCALAPPDATA 'GameDeskProbe'
-                $temp = Join-Path $env:TEMP 'GameDeskProbe'
-                foreach ($path in @($roaming, $local, $temp, $env:GAMEDESK_SESSION_DATA)) {
-                    New-Item -ItemType Directory -Path $path -Force | Out-Null
-                    [IO.File]::WriteAllText((Join-Path $path 'customer.marker'), $sid)
-                }
-                New-Item -Path 'HKCU:\Software\GameDeskCyberDisposableSessionProbe' -Force | Out-Null
-                New-ItemProperty -Path 'HKCU:\Software\GameDeskCyberDisposableSessionProbe' -Name 'CustomerSid' -Value $sid -PropertyType String -Force | Out-Null
-                [IO.File]::WriteAllText((Join-Path $probeRoot 'account.txt'), [Environment]::UserName)
-                [IO.File]::WriteAllText((Join-Path $probeRoot 'sid.txt'), $sid)
-                [IO.File]::WriteAllText((Join-Path $probeRoot 'profile.txt'), $profile)
-                [IO.File]::WriteAllText((Join-Path $probeRoot 'is-admin.txt'), [string]$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
-                $canModifyGameInstall = $true
+                [IO.File]::WriteAllText((Join-Path $probeRoot 'started.txt'), 'started')
                 try {
-                    [IO.File]::WriteAllText((Join-Path $gameInstall 'customer-write-test.txt'), $sid)
+                    $gameInstall = $args[1]
+                    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+                    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+                    $sid = $identity.User.Value
+                    $profile = [IO.Path]::GetFullPath($env:USERPROFILE)
+                    $roaming = Join-Path $env:APPDATA 'GameDeskProbe'
+                    $local = Join-Path $env:LOCALAPPDATA 'GameDeskProbe'
+                    $temp = Join-Path $env:TEMP 'GameDeskProbe'
+                    foreach ($path in @($roaming, $local, $temp, $env:GAMEDESK_SESSION_DATA)) {
+                        New-Item -ItemType Directory -Path $path -Force | Out-Null
+                        [IO.File]::WriteAllText((Join-Path $path 'customer.marker'), $sid)
+                    }
+                    New-Item -Path 'HKCU:\Software\GameDeskCyberDisposableSessionProbe' -Force | Out-Null
+                    New-ItemProperty -Path 'HKCU:\Software\GameDeskCyberDisposableSessionProbe' -Name 'CustomerSid' -Value $sid -PropertyType String -Force | Out-Null
+                    [IO.File]::WriteAllText((Join-Path $probeRoot 'account.txt'), [Environment]::UserName)
+                    [IO.File]::WriteAllText((Join-Path $probeRoot 'sid.txt'), $sid)
+                    [IO.File]::WriteAllText((Join-Path $probeRoot 'profile.txt'), $profile)
+                    [IO.File]::WriteAllText((Join-Path $probeRoot 'is-admin.txt'), [string]$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+                    $canModifyGameInstall = $true
+                    try {
+                        [IO.File]::WriteAllText((Join-Path $gameInstall 'customer-write-test.txt'), $sid)
+                    }
+                    catch [UnauthorizedAccessException] {
+                        $canModifyGameInstall = $false
+                    }
+                    [IO.File]::WriteAllText((Join-Path $probeRoot 'can-modify-game-install.txt'), [string]$canModifyGameInstall)
+                    [IO.File]::WriteAllText((Join-Path $probeRoot 'complete.txt'), 'complete')
                 }
-                catch [UnauthorizedAccessException] {
-                    $canModifyGameInstall = $false
+                catch {
+                    $details = $_.ToString() + [Environment]::NewLine + $_.ScriptStackTrace
+                    [IO.File]::WriteAllText((Join-Path $probeRoot 'failure.txt'), $details)
+                    exit 1
                 }
-                [IO.File]::WriteAllText((Join-Path $probeRoot 'can-modify-game-install.txt'), [string]$canModifyGameInstall)
-                [IO.File]::WriteAllText((Join-Path $probeRoot 'complete.txt'), 'complete')
                 """;
             await File.WriteAllTextAsync(scriptPath, script);
 
@@ -79,7 +87,7 @@ public sealed class DisposableCustomerSessionRunnerTests
             var arguments = string.Join(" ", new[]
             {
                 "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
-                "-ExecutionPolicy", "Bypass", "-File", Quote(scriptPath), Quote(testRoot)
+                "-ExecutionPolicy", "Bypass", "-File", Quote(scriptPath), Quote(testRoot), Quote(gameInstall)
             });
 
             var grant = new AgentGameLaunchGrant(
@@ -99,7 +107,26 @@ public sealed class DisposableCustomerSessionRunnerTests
             Assert.NotEqual(0u, desktopSessionId);
             await runner.StartGameAsync(grant, desktopSessionId, CancellationToken.None);
 
-            await WaitForFileAsync(Path.Combine(testRoot, "complete.txt"), TimeSpan.FromSeconds(20));
+            try
+            {
+                await WaitForFileAsync(Path.Combine(testRoot, "complete.txt"), TimeSpan.FromSeconds(20));
+            }
+            catch (TimeoutException timeout)
+            {
+                var failurePath = Path.Combine(testRoot, "failure.txt");
+                var startedPath = Path.Combine(testRoot, "started.txt");
+                if (File.Exists(failurePath))
+                    throw new InvalidOperationException(
+                        "The disposable customer process reported an error: " + await File.ReadAllTextAsync(failurePath),
+                        timeout);
+                if (File.Exists(startedPath))
+                    throw new InvalidOperationException(
+                        "The disposable customer process started but did not complete its identity and profile probes.",
+                        timeout);
+                throw new InvalidOperationException(
+                    "The disposable customer process did not start its PowerShell probe.",
+                    timeout);
+            }
             await WaitForGameExitAsync(runner, TimeSpan.FromSeconds(15));
 
             var accountName = (await File.ReadAllTextAsync(Path.Combine(testRoot, "account.txt"))).Trim();
