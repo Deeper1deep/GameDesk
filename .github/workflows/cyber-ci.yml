@@ -138,8 +138,11 @@ jobs:
           Remove-Item $resultFile, $exitFile -Force -ErrorAction SilentlyContinue
 
           $dotnet = Join-Path $env:ProgramFiles "dotnet/dotnet.exe"
+          $interactiveSessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+          if ($interactiveSessionId -eq 0) { throw "The Windows CI runner has no interactive desktop session for the customer process test." }
           $command = @"
           @echo off
+          set "GAMEDESK_CYBER_TEST_SESSION_ID=$interactiveSessionId"
           cd /d "$workingDirectory"
           "$dotnet" test "$testProject" --configuration Release --no-restore --logger "console;verbosity=normal" > "$resultFile" 2>&1
           set "TEST_EXIT=%ERRORLEVEL%"
