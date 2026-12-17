@@ -45,6 +45,10 @@ $accountCreated = $false
 $testRoot = Join-Path $env:ProgramData "GameDeskCyberProfileProbe"
 $testDirectory = Join-Path $testRoot $testId
 $probePath = Join-Path $testDirectory "Write-ProfileData.ps1"
+$outputDirectory = Join-Path $testDirectory "ProcessOutput"
+$stdoutPath = Join-Path $outputDirectory "stdout.log"
+$stderrPath = Join-Path $outputDirectory "stderr.log"
+$profilePath = $null
 
 try {
     $currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -88,6 +92,11 @@ New-Item -Path "HKCU:\Software\GameDeskPrivacyProbe" -Force | Out-Null
 New-ItemProperty -Path "HKCU:\Software\GameDeskPrivacyProbe" -Name "CustomerMarker" -Value ([guid]::NewGuid().ToString()) -PropertyType String -Force | Out-Null
 '@
     [IO.File]::WriteAllText($probePath, $probeScript, [Text.UTF8Encoding]::new($false))
+    New-Item -ItemType Directory -Path $outputDirectory -Force | Out-Null
+    & $icacls $outputDirectory "/inheritance:r" "/grant:r" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)M" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not apply the isolated process-output ACL."
+    }
 
     $createdUser = New-LocalUser -Name $userName -Password $password -AccountNeverExpires -PasswordNeverExpires -Description "Temporary GameDesk CI profile lifecycle test" -ErrorAction Stop
     $accountCreated = $true
@@ -100,9 +109,12 @@ New-ItemProperty -Path "HKCU:\Software\GameDeskPrivacyProbe" -Name "CustomerMark
 
     $pwsh = Join-Path $PSHOME "pwsh.exe"
     $argumentLine = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $probePath + '"'
-    $process = Start-Process -FilePath $pwsh -ArgumentList $argumentLine -Credential $credential -LoadUserProfile -WindowStyle Hidden -Wait -PassThru
+    $process = Start-Process -FilePath $pwsh -ArgumentList $argumentLine -Credential $credential -LoadUserProfile -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -Wait -PassThru
     if ($process.ExitCode -ne 0) {
-        throw "The temporary standard-user process failed with exit code $($process.ExitCode)."
+        $stdout = if (Test-Path -LiteralPath $stdoutPath) { Get-Content -LiteralPath $stdoutPath -Raw -ErrorAction SilentlyContinue } else { "" }
+        $stderr = if (Test-Path -LiteralPath $stderrPath) { Get-Content -LiteralPath $stderrPath -Raw -ErrorAction SilentlyContinue } else { "" }
+        $details = [Environment]::NewLine + "STDOUT:" + [Environment]::NewLine + $stdout + [Environment]::NewLine + "STDERR:" + [Environment]::NewLine + $stderr
+        throw ("The temporary standard-user process failed with exit code $($process.ExitCode)." + $details)
     }
 
     $profile = $null
@@ -144,7 +156,7 @@ New-ItemProperty -Path "HKCU:\Software\GameDeskPrivacyProbe" -Name "CustomerMark
         throw "The temporary user profile registry hive was not created."
     }
 
-    $deleteSucceeded = [GameDeskProfileCleanupNative]::DeleteProfile($profileSid, $null, $null)
+    $deleteSucceeded = [GameDeskProfileCleanupNative]::DeleteProfile($profileSid, $profilePath, $null)
     if (-not $deleteSucceeded) {
         $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
         throw [ComponentModel.Win32Exception]::new($errorCode, "DeleteProfileW failed for the exact temporary test SID.")
@@ -178,7 +190,8 @@ finally {
         try {
             $leftoverProfile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$profileSid'" -ErrorAction SilentlyContinue
             if ($null -ne $leftoverProfile -and -not $leftoverProfile.Loaded) {
-                $cleanupSucceeded = [GameDeskProfileCleanupNative]::DeleteProfile($profileSid, $null, $null)
+                $cleanupProfilePath = if (-not [string]::IsNullOrWhiteSpace($profilePath)) { $profilePath } else { [string]$leftoverProfile.LocalPath }
+                $cleanupSucceeded = [GameDeskProfileCleanupNative]::DeleteProfile($profileSid, $cleanupProfilePath, $null)
                 if (-not $cleanupSucceeded -and -not $profileDeleted) {
                     $cleanupError = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
                     Write-Warning "Test cleanup could not delete profile SID $profileSid (Win32 $cleanupError)."
