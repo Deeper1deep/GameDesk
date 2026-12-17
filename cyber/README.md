@@ -51,9 +51,9 @@ valid Server Authentication certificate with an accessible private key from
 The Windows x64 package includes:
 
 - `Install-Server-Service.ps1`: installs the Server as an automatic Windows Service
-  under its own virtual service account, creates/reuses a non-exportable TLS
-  certificate, grants the service access to its database/Game Depot and certificate
-  key, and opens TCP only for the local subnet on Domain/Private firewall profiles.
+  under the restricted built-in LocalService account with a unique enabled Service SID,
+  creates/reuses a non-exportable TLS certificate, and grants only that Service SID
+  access to the database/Game Depot and certificate private key, and opens TCP only for the local subnet on Domain/Private firewall profiles.
 - `Install-Server-Trust.ps1`: verifies the certificate thumbprint supplied out of
   band, then trusts the public certificate in `LocalMachine\\Root` on a Manager/Agent PC.
 - `Install-Manager.ps1`: copies Manager and adds a Start Menu shortcut.
