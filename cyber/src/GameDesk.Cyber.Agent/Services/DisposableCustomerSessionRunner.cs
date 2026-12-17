@@ -253,9 +253,18 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
 
         try
         {
-            if (!LogonUser(userName, Environment.MachineName, password, Logon32LogonInteractive,
-                    Logon32ProviderDefault, out logonToken))
-                throw NativeFailure("Windows could not create an interactive logon token for the disposable customer account.");
+            var passwordPointer = AllocatePassword(password);
+            try
+            {
+                if (!LogonUser(userName, Environment.MachineName, passwordPointer, Logon32LogonInteractive,
+                        Logon32ProviderDefault, out logonToken))
+                    throw NativeFailure("Windows could not create an interactive logon token for the disposable customer account.");
+            }
+            finally
+            {
+                Marshal.ZeroFreeGlobalAllocUnicode(passwordPointer);
+                Array.Clear(password);
+            }
 
             if (!DuplicateTokenEx(logonToken, TokenAllAccess, IntPtr.Zero, SecurityImpersonation,
                     TokenPrimary, out primaryToken))
@@ -276,8 +285,11 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                     Flags = ProfileNoUi,
                     UserName = userNamePointer
                 };
-                if (!LoadUserProfile(primaryToken, ref profileInfo, out profileHandle))
+                if (!LoadUserProfile(primaryToken, ref profileInfo))
                     throw NativeFailure("Windows could not load the disposable customer profile.");
+                profileHandle = profileInfo.ProfileHandle;
+                if (profileHandle == IntPtr.Zero)
+                    throw new InvalidOperationException("Windows reported success without returning a customer profile handle.");
             }
             finally
             {
@@ -302,8 +314,18 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             if (logonToken != IntPtr.Zero)
                 CloseHandle(logonToken);
 
-            // A partially-created account is removed only after its loaded profile
-            // was successfully unloaded and any created profile directory was removed.
+            // A partially-created account is removed only after Windows confirms
+            // that its profile was unloaded and its exact profile directory is gone.
+            var profileUnloaded = profileHandle == IntPtr.Zero;
+            if (profileHandle != IntPtr.Zero && primaryToken != IntPtr.Zero)
+                profileUnloaded = UnloadUserProfile(primaryToken, profileHandle);
+
+            if (!profileUnloaded)
+            {
+                logger.LogError("Windows could not unload a partially-created disposable profile; its account was retained for safe recovery.");
+                throw new InvalidOperationException("The partially-created customer profile is still loaded; account deletion was refused.");
+            }
+
             if (!string.IsNullOrWhiteSpace(profilePath))
             {
                 var sid = TryGetAccountSidByName(userName);
@@ -314,11 +336,6 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 NetUserDel(null, userName);
             throw;
         }
-        finally
-        {
-            // The password exists only long enough to create the Windows logon token.
-            password = string.Empty;
-        }
     }
 
     private static (string UserName, string Password) CreateLocalStandardAccount()
@@ -328,9 +345,10 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             var userName = "GDC_" + Guid.NewGuid().ToString("N")[..12];
             var password = CreateStrongPassword();
             var namePointer = Marshal.StringToHGlobalUni(userName);
-            var passwordPointer = Marshal.StringToHGlobalUni(password);
+            var passwordPointer = AllocatePassword(password);
             var commentPointer = Marshal.StringToHGlobalUni("Temporary GameDesk Cyber customer session account");
             var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<UserInfo1>());
+            var accountCreated = false;
             try
             {
                 var info = new UserInfo1
@@ -344,7 +362,10 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 Marshal.StructureToPtr(info, buffer, false);
                 var result = NetUserAdd(null, 1, buffer, out _);
                 if (result == 0)
+                {
+                    accountCreated = true;
                     return (userName, password);
+                }
                 if (result != NerrUserExists)
                     throw new InvalidOperationException($"Windows could not create a standard customer account (NetUserAdd {result}).");
             }
@@ -354,19 +375,29 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 Marshal.FreeHGlobal(namePointer);
                 Marshal.FreeHGlobal(commentPointer);
                 Marshal.FreeHGlobal(buffer);
+                if (!accountCreated)
+                    Array.Clear(password);
             }
         }
 
         throw new InvalidOperationException("Windows could not allocate a unique disposable customer account name.");
     }
 
-    private static string CreateStrongPassword()
+    private static char[] CreateStrongPassword()
     {
         const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*()-_=+";
         var chars = new char[48];
         for (var index = 0; index < chars.Length; index++)
             chars[index] = alphabet[RandomNumberGenerator.GetInt32(alphabet.Length)];
-        return new string(chars);
+        return chars;
+    }
+
+    private static IntPtr AllocatePassword(char[] password)
+    {
+        var pointer = Marshal.AllocHGlobal(checked((password.Length + 1) * sizeof(char)));
+        Marshal.Copy(password, 0, pointer, password.Length);
+        Marshal.WriteInt16(pointer, password.Length * sizeof(char), 0);
+        return pointer;
     }
 
     private static ActiveGame StartContainedGame(CustomerProfile profile, AgentGameLaunchGrant grant)
@@ -620,7 +651,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             FileName = powershell,
             UseShellExecute = false,
             CreateNoWindow = true,
-            ArgumentList = { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded, sid, profilePath }
+            ArgumentList = { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded }
         });
         if (process is null)
         {
@@ -776,7 +807,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool LogonUser(string userName, string domain, string password,
+    private static extern bool LogonUser(string userName, string domain, IntPtr password,
         int logonType, int logonProvider, out IntPtr token);
 
     [DllImport("advapi32.dll", SetLastError = true)]
@@ -791,7 +822,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
 
     [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool LoadUserProfile(IntPtr token, ref ProfileInfo profileInfo, out IntPtr profileHandle);
+    private static extern bool LoadUserProfile(IntPtr token, ref ProfileInfo profileInfo);
 
     [DllImport("userenv.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
