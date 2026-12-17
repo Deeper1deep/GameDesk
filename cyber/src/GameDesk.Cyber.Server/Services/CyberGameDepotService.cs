@@ -192,11 +192,13 @@ public sealed class CyberGameDepotService(
         var releases = await database.GameReleases.AsNoTracking()
             .Include(x => x.Game)
             .Where(x => x.GameId == gameId)
-            .OrderByDescending(x => x.CreatedAtUtc)
             .ToListAsync(cancellationToken);
 
-        return releases.Select(x => ToReleaseView(
-            x, x.Game.Name, DeserializeManifest(x.ManifestJson).Count)).ToList();
+        return releases
+            .OrderByDescending(x => x.CreatedAtUtc)
+            .Select(x => ToReleaseView(
+                x, x.Game.Name, DeserializeManifest(x.ManifestJson).Count))
+            .ToList();
     }
 
     public async Task<IReadOnlyList<CyberGameDeploymentView>> GetDeploymentsAsync(
@@ -208,10 +210,12 @@ public sealed class CyberGameDepotService(
             .ThenInclude(x => x.Game)
             .Include(x => x.Device)
             .Where(x => x.Release.GameId == gameId)
-            .OrderByDescending(x => x.CreatedAtUtc)
             .ToListAsync(cancellationToken);
 
-        return deployments.Select(ToDeploymentView).ToList();
+        return deployments
+            .OrderByDescending(x => x.CreatedAtUtc)
+            .Select(ToDeploymentView)
+            .ToList();
     }
 
     public async Task<IReadOnlyList<CyberGameDeploymentView>> DeployReleaseAsync(
@@ -317,15 +321,20 @@ public sealed class CyberGameDepotService(
             return null;
         }
 
-        var deployment = await database.GameDeployments
+        var eligibleDeployments = await database.GameDeployments
             .Include(x => x.Release)
             .ThenInclude(x => x.Game)
             .Where(x => x.DeviceId == deviceId &&
                 (x.Status == CyberGameDeploymentStatus.Queued ||
                  (x.Status == CyberGameDeploymentStatus.Downloading &&
                   x.LeaseExpiresAtUtc != null && x.LeaseExpiresAtUtc <= now)))
+            .ToListAsync(cancellationToken);
+
+        // SQLite cannot translate DateTimeOffset ordering. Keep FIFO selection by
+        // sorting the bounded, device-scoped eligible set in memory.
+        var deployment = eligibleDeployments
             .OrderBy(x => x.CreatedAtUtc)
-            .FirstOrDefaultAsync(cancellationToken);
+            .FirstOrDefault();
 
         if (deployment is null)
         {
