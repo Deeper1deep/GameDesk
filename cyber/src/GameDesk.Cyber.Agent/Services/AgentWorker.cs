@@ -236,9 +236,11 @@ public sealed class AgentWorker(
                 // paid-session status can no longer be validated. If the server
                 // later confirms the session is still active, a fresh profile can
                 // be created for the next launch.
+                var customerSessionEnded = false;
                 try
                 {
                     await customerSessionRunner.EndCurrentSessionAsync(CancellationToken.None);
+                    customerSessionEnded = true;
                 }
                 catch (Exception cleanupException)
                 {
@@ -247,15 +249,20 @@ public sealed class AgentWorker(
                         "The disposable customer process/profile could not be fully cleaned after session-state validation failed.");
                 }
 
-                try
+                // Never remove the workspace while a process or loaded profile
+                // may still be using it. Leave it in place for a later safe retry.
+                if (customerSessionEnded)
                 {
-                    await sessionWorkspaceCleaner.ClearAsync(identity.DeviceId, CancellationToken.None);
-                }
-                catch (Exception workspaceException)
-                {
-                    logger.LogError(
-                        workspaceException,
-                        "The customer session workspace could not be cleared after session-state validation failed.");
+                    try
+                    {
+                        await sessionWorkspaceCleaner.ClearAsync(identity.DeviceId, CancellationToken.None);
+                    }
+                    catch (Exception workspaceException)
+                    {
+                        logger.LogError(
+                            workspaceException,
+                            "The customer session workspace could not be cleared after session-state validation failed.");
+                    }
                 }
             }
 
