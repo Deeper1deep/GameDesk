@@ -185,17 +185,16 @@ class StationSupplierPermissionTest {
     @Test
     fun coldStartGivesExistingManagerTheNewPermissionRows(): Unit = runBlocking {
         h.activateAndSignInOwner()
+        h.createStaff("مدير", StaffHarness.MANAGER_PHONE, StaffHarness.MANAGER_ROLE)
+        h.authentication.signOut().value()
         // Simulate a database created before the new permissions existed.
         h.db.openHelper.writableDatabase.execSQL(
             "DELETE FROM role_permissions WHERE permissionId IN " +
                 "('MANAGE_STATIONS','MANAGE_STATION_PRICING','MANAGE_SUPPLIERS','SUPPLIER_TRANSACTIONS')",
         )
         h.authentication.onColdStart()
-        assertEquals(
-            3 * AppPermission.entries.size,
-            h.db.rolePermissionDao().all().size,
-        )
-        signInAs(StaffHarness.MANAGER_ROLE, StaffHarness.MANAGER_PHONE)
+        assertEquals(3 * AppPermission.entries.size, h.db.rolePermissionDao().all().size)
+        h.signIn(StaffHarness.MANAGER_PHONE)
         stations.add(stationDraft()).value()
     }
 }
