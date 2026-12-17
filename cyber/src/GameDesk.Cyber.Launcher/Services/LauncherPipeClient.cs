@@ -20,7 +20,9 @@ public sealed record LauncherStateSnapshot(
     long? RemainingMilliseconds,
     DateTimeOffset UpdatedAtUtc,
     IReadOnlyList<LauncherGameOption> AvailableGames,
-    string? SessionDataDirectory = null);
+    string? SessionDataDirectory = null,
+    Guid? SessionId = null,
+    bool GameRunning = false);
 
 public sealed record LauncherGameLaunchGrant(
     Guid GameId,
@@ -31,6 +33,7 @@ public sealed record LauncherGameLaunchGrant(
     string Arguments);
 
 public sealed record LauncherPipeError(string ErrorCode, string Message);
+public sealed record LauncherPipeOperationResult(bool Succeeded, string Message);
 
 public sealed class LauncherPipeClient
 {
@@ -46,20 +49,34 @@ public sealed class LauncherPipeClient
         return state;
     }
 
-    public async Task<LauncherGameLaunchGrant> RequestGameLaunchAsync(
+    public async Task RequestGameLaunchAsync(
         Guid gameId,
         CancellationToken cancellationToken)
     {
         var response = await SendRequestAsync(
             new { type = "LaunchGame", gameId },
             cancellationToken);
+        EnsureOperationSucceeded(response, "The local Agent could not launch the game.");
+    }
 
+    public async Task StopGameAsync(CancellationToken cancellationToken)
+    {
+        var response = await SendRequestAsync(
+            new { type = "StopGame" },
+            cancellationToken);
+        EnsureOperationSucceeded(response, "The local Agent could not stop the game.");
+    }
+
+    private static void EnsureOperationSucceeded(string response, string fallbackMessage)
+    {
         var error = JsonSerializer.Deserialize<LauncherPipeError>(response, JsonOptions);
         if (error is not null && !string.IsNullOrWhiteSpace(error.ErrorCode))
             throw new InvalidOperationException(error.Message);
 
-        return JsonSerializer.Deserialize<LauncherGameLaunchGrant>(response, JsonOptions)
-            ?? throw new InvalidDataException("The local Agent returned an invalid launch grant.");
+        var result = JsonSerializer.Deserialize<LauncherPipeOperationResult>(response, JsonOptions);
+        if (result is null || !result.Succeeded)
+            throw new InvalidDataException(
+                string.IsNullOrWhiteSpace(result?.Message) ? fallbackMessage : result.Message);
     }
 
     private async Task<string> SendRequestAsync(
