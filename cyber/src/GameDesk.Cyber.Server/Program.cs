@@ -20,7 +20,7 @@ using Microsoft.Extensions.Hosting;
 var builder = WebApplication.CreateBuilder(args);
 builder.Host.UseWindowsService(options =>
 {
-    options.ServiceName = "GameDesk Cyber Server";
+    options.ServiceName = "GameDeskCyberServer";
 });
 builder.Configuration.AddEnvironmentVariables(prefix: "GameDesk__");
 
