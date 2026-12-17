@@ -1,5 +1,6 @@
 package com.deeper.gamedesk.data.backup
 
+import com.deeper.gamedesk.data.auth.AppPermission
 import com.deeper.gamedesk.data.auth.AuthenticationMode
 import com.deeper.gamedesk.data.auth.CredentialService
 import com.deeper.gamedesk.data.repo.FailReason
