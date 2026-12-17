@@ -97,10 +97,7 @@ public partial class MainWindow : Window
         UpdateAvailableGames(state.AvailableGames);
         LaunchGameButton.IsEnabled = state.CanLaunchGames &&
                                      AvailableGamesList.SelectedItem is LauncherGameOption &&
-                                     _trackedGameProcess is null;
-
-        if (!state.CanLaunchGames && _trackedGameProcess is not null)
-            StopTrackedGame();
+                                     !_gameRunning;
 
         ConnectionStatusText.Text = state.ServerConnected
             ? "Connected to GameDesk"
