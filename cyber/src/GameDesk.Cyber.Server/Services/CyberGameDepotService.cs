@@ -309,10 +309,11 @@ public sealed class CyberGameDepotService(
             return null;
         }
 
-        var activeTransfers = await database.GameDeployments.CountAsync(
-            x => x.Status == CyberGameDeploymentStatus.Downloading &&
-                 x.LeaseExpiresAtUtc != null && x.LeaseExpiresAtUtc > now,
-            cancellationToken);
+        var downloadingLeases = await database.GameDeployments.AsNoTracking()
+            .Where(x => x.Status == CyberGameDeploymentStatus.Downloading)
+            .Select(x => x.LeaseExpiresAtUtc)
+            .ToListAsync(cancellationToken);
+        var activeTransfers = downloadingLeases.Count(lease => lease is not null && lease > now);
         // A small bounded server-side fan-out protects a single shop server and disk
         // from 50 PCs opening large package downloads at the same instant.
         if (activeTransfers >= 8)
@@ -321,18 +322,19 @@ public sealed class CyberGameDepotService(
             return null;
         }
 
-        var eligibleDeployments = await database.GameDeployments
+        var deviceDeployments = await database.GameDeployments
             .Include(x => x.Release)
             .ThenInclude(x => x.Game)
             .Where(x => x.DeviceId == deviceId &&
                 (x.Status == CyberGameDeploymentStatus.Queued ||
-                 (x.Status == CyberGameDeploymentStatus.Downloading &&
-                  x.LeaseExpiresAtUtc != null && x.LeaseExpiresAtUtc <= now)))
+                 x.Status == CyberGameDeploymentStatus.Downloading))
             .ToListAsync(cancellationToken);
 
-        // SQLite cannot translate DateTimeOffset ordering. Keep FIFO selection by
-        // sorting the bounded, device-scoped eligible set in memory.
-        var deployment = eligibleDeployments
+        // SQLite cannot translate DateTimeOffset comparisons or ordering. The
+        // device-scoped result is small, so lease expiry and FIFO are evaluated in memory.
+        var deployment = deviceDeployments
+            .Where(x => x.Status == CyberGameDeploymentStatus.Queued ||
+                        (x.LeaseExpiresAtUtc is not null && x.LeaseExpiresAtUtc <= now))
             .OrderBy(x => x.CreatedAtUtc)
             .FirstOrDefault();
 
@@ -392,10 +394,10 @@ public sealed class CyberGameDepotService(
             .SingleOrDefaultAsync(
                 x => x.Id == deploymentId &&
                      x.DeviceId == deviceId &&
-                     x.Status == CyberGameDeploymentStatus.Downloading &&
-                     x.LeaseExpiresAtUtc > timeProvider.GetUtcNow(),
+                     x.Status == CyberGameDeploymentStatus.Downloading,
                 cancellationToken);
-        if (deployment is null)
+        if (deployment?.LeaseExpiresAtUtc is null ||
+            deployment.LeaseExpiresAtUtc <= timeProvider.GetUtcNow())
             return null;
 
         var path = storage.GetPackagePath(deployment.Release.GameId, deployment.Release.PackageFileName);

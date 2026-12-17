@@ -217,11 +217,13 @@ public sealed class CyberSessionService(
         if (device.SessionCleanupPending)
             throw new SessionServiceException(SessionServiceError.DeviceUnavailable, "This PC is waiting for customer session data cleanup.");
 
-        var deploymentInProgress = await database.GameDeployments.AnyAsync(
-            x => x.DeviceId == deviceId &&
-                 x.Status == CyberGameDeploymentStatus.Downloading &&
-                 x.LeaseExpiresAtUtc != null && x.LeaseExpiresAtUtc > timeProvider.GetUtcNow(),
-            cancellationToken);
+        var downloadingLeases = await database.GameDeployments.AsNoTracking()
+            .Where(x => x.DeviceId == deviceId &&
+                        x.Status == CyberGameDeploymentStatus.Downloading)
+            .Select(x => x.LeaseExpiresAtUtc)
+            .ToListAsync(cancellationToken);
+        var deploymentInProgress = downloadingLeases.Any(
+            lease => lease is not null && lease > timeProvider.GetUtcNow());
         if (deploymentInProgress)
             throw new SessionServiceException(SessionServiceError.DeviceUnavailable, "A game update is being installed on this PC.");
 
