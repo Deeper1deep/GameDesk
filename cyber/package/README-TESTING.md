@@ -52,24 +52,40 @@ on all clients.
 
 ## Backup, restore, and diagnostics
 
-Run these scripts from elevated PowerShell 7 on the Server PC:
+Run these commands from elevated PowerShell 7 on the Server PC. Recommended encrypted workflow:
 
 ```powershell
-.\Backup-Cyber.ps1 -DestinationRoot "E:\GameDeskBackups"
-.\Test-CyberBackup.ps1 -BackupPath "E:\GameDeskBackups\GameDeskCyber-<timestamp>-<id>"
-.\Restore-Cyber.ps1 -BackupPath "E:\GameDeskBackups\GameDeskCyber-<timestamp>-<id>" -RollbackRoot "E:\GameDeskBackups\RestoreRollback"
-.\Get-CyberDiagnostics.ps1 -OutputPath "E:\GameDeskBackups\Cyber-Diagnostics.json"
+.\Backup-CyberEncrypted.ps1 -DestinationRoot "E:\GameDeskEncryptedBackups"
+.\Test-CyberBackupEncrypted.ps1 -EncryptedBackupPath "E:\GameDeskEncryptedBackups\GameDeskCyber-<timestamp>-<id>.gdbak"
+.\Restore-CyberEncrypted.ps1 -EncryptedBackupPath "E:\GameDeskEncryptedBackups\GameDeskCyber-<timestamp>-<id>.gdbak" -RollbackEncryptedRoot "E:\GameDeskEncryptedBackups\RestoreRollbacks"
 ```
 
-Backup temporarily stops the Server service and restarts it if it was running.
-Restore verifies the source first and creates a separate pre-restore rollback backup.
+Backup temporarily stops the Server service while it copies SQLite and Game Depot,
+then restarts it if it was running. The encrypted wrapper verifies the plaintext
+manifest, creates an authenticated AES-256-GCM container, and removes the plaintext
+staging copy after successful encryption. Verification decrypts only into a
+SYSTEM/Administrators-only ProgramData staging area and checks every manifest hash.
+Restore verifies authentication and file hashes before stopping the Server, then
+creates a pre-restore rollback snapshot and encrypts that snapshot before cleanup.
 Do not interrupt either operation or remove the backup drive while it is running.
 
-Backups include the SQLite database and Game Depot with SHA-256 entries. They do not
-include TLS private keys/certificates, Agent DPAPI identities, client-PC contents,
-customer Windows profiles, or session workspaces. **Backup contents are not
-encrypted by these scripts.** Protect the destination with BitLocker or another
-encrypted, access-controlled storage layer. Do not use a shared/public folder.
+The encrypted file uses PBKDF2-HMAC-SHA-256 with 600,000 iterations and a 256-bit key.
+Use a password of at least 12 UTF-8 bytes. The password is not stored in the backup;
+loss of the password means the encrypted backup cannot be recovered. Store it
+independently in a password manager or other secure location. Do not save it beside
+the backup.
+
+Plaintext Backup-Cyber.ps1 / Test-CyberBackup.ps1 / Restore-Cyber.ps1 commands remain
+available for legacy controlled workflows, but those files/folders are not encrypted.
+
+Backups include the SQLite database and Game Depot only. They do not include TLS
+private keys/certificates, Agent DPAPI identities, client-PC contents, customer
+Windows profiles, or session workspaces. The encrypted wrapper uses temporary
+plaintext staging under %ProgramData%\\GameDeskCyberEncryptedBackupStaging, protected
+by LocalSystem/Administrators ACLs. Deleting temporary files is not forensic secure
+erasure; use BitLocker on the system volume as an additional layer. If encryption or
+cleanup fails, a verified plaintext copy may be retained in the protected staging
+folder and the script warns rather than silently removing it.
 
 Use `-DatabasePath` and `-GameDepotPath` on Backup and Restore if the Server uses
 custom configured locations. Diagnostic reports contain only selected service
