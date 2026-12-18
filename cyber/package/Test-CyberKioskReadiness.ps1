@@ -43,8 +43,8 @@ $editionId = [string](Get-RegistryValue $cvPath "EditionID")
 $displayVersion = [string](Get-RegistryValue $cvPath "DisplayVersion")
 $editionText = ($productName + " " + $editionId).Trim()
 $isClient = ([int]$os.ProductType -eq 1)
-$assignedSupported = $isClient -and ($editionText -match "(?i)Pro|Enterprise|Education|IoT")
-$shellSupported = $isClient -and ($editionText -match "(?i)Enterprise|Education|IoT")
+$assignedSupported = $isClient -and ($editionText -match "(?i)(\\bPro\\b|Professional|Enterprise|Education|IoT\\s*Enterprise)")
+$shellSupported = $isClient -and ($editionText -match "(?i)(Enterprise|Education|IoT\\s*Enterprise)")
 $anyKioskModeSupported = $assignedSupported -or $shellSupported
 if ($anyKioskModeSupported) {
     Add-ReadinessCheck "At least one supported kiosk mode" "Pass" "The detected edition supports at least one documented Windows kiosk technology."
@@ -70,6 +70,9 @@ else {
 
 if ($shellSupported) {
     Add-ReadinessCheck "Shell Launcher edition support" "Pass" "The detected Windows client edition is in the documented Shell Launcher edition family."
+}
+if ($shellSupported) {
+    Add-ReadinessCheck "Shell Launcher is not a complete security boundary" "Warn" "Shell Launcher replaces the initial shell but does not by itself prevent access to other desktop apps or system components. A kiosk design must add and test the required application and policy restrictions."
 }
 else {
     $status = if ($assignedSupported) { "Warn" } else { "Blocked" }
