@@ -138,7 +138,7 @@ Cyber source is isolated under `cyber/` on a feature branch. The Android project
 - The Manager supports device monitoring and maintenance, sessions and extensions, game catalog and per-PC installation configuration, Game Depot releases/deployments, cashier checkout, invoices, shifts, expenses, daily reports, managed staff accounts, and audit history.
 - The Agent supports pairing, heartbeats, bounded device commands, game deployment, session-state polling, and local cleanup recovery.
 - Approved game processes are created suspended, assigned to an Agent-owned Job Object with kill-on-close, and resumed only after assignment succeeds.
-- Disposable customer profiles are implemented in the Agent: a per-session local standard account/profile is provisioned, the approved executable is launched under its token, and the process tree is terminated before profile unload/deletion. Startup recovery checks the reserved account marker, SID, exact profile path, and Windows profile state before deleting anything.
+- Disposable customer profiles are implemented in the Agent: a per-session local standard account/profile is provisioned, the approved executable is launched under its token, and the process tree is terminated before profile unload/deletion. A protected lifecycle journal is written before account creation and updated across account/profile transitions. Recovery is driven only by journal records and verifies the account marker, SID, exact profile path, and Windows profile state before deletion; unreadable or unresolved journal state blocks local game launches.
 - The server has a loopback-only safe default and an explicit HTTPS-only LAN pilot mode. Installer scripts provision a self-signed certificate, LocalService server service, LocalSystem Agent service, trust import, and restricted firewall rules.
 - Offline backup/restore scripts verify path inventories and SHA-256 hashes, create a pre-restore rollback snapshot, and check server health after restore.
 
@@ -152,7 +152,7 @@ These are CI-runner results. They do not prove compatibility with every shop PC,
 
 1. **Kiosk lockdown:** no complete Assigned Access/Shell Launcher setup, edition-aware policy selection, administrator recovery workflow, or tested rollback. Full-screen Launcher UI is not a security boundary.
 2. **Game-specific privacy policy:** profile deletion cannot remove data intentionally written to machine-wide/shared locations. Game eligibility and writable-data policy must be reviewed per title.
-3. **Profile recovery journal:** current recovery validates a reserved temporary-account marker, SID, exact expected profile path, and Windows profile state. It does not yet persist the complete ACL-protected lifecycle journal required by ADR 0002.
+3. **Profile recovery hardening:** the ACL-protected journal and journal-driven recovery are implemented. New Windows CI coverage must verify corrupt data, ACL tampering, interrupted atomic writes, and cleanup failure at each lifecycle transition.
 4. **Installer and upgrades:** current installation is a PowerShell pilot kit and ZIP artifact, not a signed MSI or production upgrade/uninstall/rollback system.
 5. **Certificate lifecycle:** the LAN pilot uses a self-signed certificate; rotation, expiry handling, and safe re-trust orchestration remain manual.
 6. **Backup confidentiality:** backups have manifest/hash verification but are not encrypted. TLS private keys, Agent DPAPI identities, customer profiles, and session workspaces are not included.
@@ -162,7 +162,7 @@ These are CI-runner results. They do not prove compatibility with every shop PC,
 
 ### Customer profile isolation
 
-The old statement that Cyber only cleared a shared ProgramData workspace is obsolete. The current Agent implements disposable per-session Windows accounts/profiles and starts the approved game under the disposable user's token. The workspace remains supplemental. Cleanup is ordered around process-tree termination, profile unload/deletion, and account removal; failed cleanup is surfaced to the Manager and blocks the next session.
+The old statement that Cyber only cleared a shared ProgramData workspace is obsolete. The Agent implements disposable per-session Windows accounts/profiles and starts the approved game under the disposable user's token. A LocalSystem/Administrators-protected journal is written before account creation and updated through profile creation, active use, and teardown. Startup recovery uses only journal entries, verifies the reserved account marker/SID/exact profile path and unloaded Windows profile state, and the Launcher pipe blocks new game launches when journal state is unreadable or unresolved. Cleanup is ordered around process-tree termination, profile unload/deletion, and account removal; failed cleanup is surfaced to the Manager and blocks session cleanup acknowledgement.
 
 This is logical profile removal, not forensic SSD erasure or a promise to remove data intentionally stored in shared, machine-wide, external, or cloud locations. Do not delete or reset the shop owner's Windows profile to work around these limitations. Physical per-game validation and the durable journal remain required.
 
