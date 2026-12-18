@@ -194,6 +194,72 @@ public sealed class CyberSessionLifecycleServiceTests
             x.SessionId == session.Id && x.EventType == "AutoClosedAfterPause"));
     }
 
+    [Fact]
+    public async Task SessionCanExpireExtendExpireAgainWithoutBreakingTheExpiryBatch()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var now = DateTimeOffset.UtcNow;
+        const long hour = 60 * 60_000;
+        const long halfHour = 30 * 60_000;
+        const long bootId = 42;
+
+        var renewedDevice = CreateDevice("session-expire-extend-expire");
+        var renewedSession = CreateSession(renewedDevice, CyberSessionStatus.Running, now, 0);
+        renewedSession.PlannedDurationMilliseconds = hour;
+        renewedSession.RunningSinceWallMilliseconds = now.ToUnixTimeMilliseconds();
+        renewedSession.RunningSinceMonotonicMilliseconds = 0;
+        renewedSession.RunningSinceBootId = bootId;
+
+        database.Sessions.Add(renewedSession);
+        await database.SaveChangesAsync();
+
+        var firstExpiryTime = new FakeTimeSource(
+            now.AddMilliseconds(hour).ToUnixTimeMilliseconds(), hour, bootId);
+        var firstExpiryService = new CyberSessionService(database, firstExpiryTime, TimeProvider.System);
+
+        Assert.Equal(1, await firstExpiryService.ExpireDueSessionsAsync(CancellationToken.None));
+        Assert.Equal(CyberSessionStatus.Completed, renewedSession.Status);
+        Assert.Equal(1, await database.SessionEvents.CountAsync(x =>
+            x.SessionId == renewedSession.Id && x.EventType == "Expired"));
+
+        await firstExpiryService.ExtendAsync(
+            renewedSession.Id, halfHour, Guid.NewGuid(), Guid.NewGuid(), CancellationToken.None);
+
+        Assert.Equal(CyberSessionStatus.Running, renewedSession.Status);
+        Assert.False(renewedDevice.SessionCleanupPending);
+        Assert.Equal(CyberDeviceStatus.Busy, renewedDevice.Status);
+
+        // A second device becomes due in the same scan as the renewed session.
+        var batchDevice = CreateDevice("session-expiry-batch-peer");
+        var batchSession = CreateSession(
+            batchDevice, CyberSessionStatus.Running, now.AddMinutes(30), 0);
+        batchSession.PlannedDurationMilliseconds = hour;
+        batchSession.RunningSinceWallMilliseconds = now.AddMinutes(30).ToUnixTimeMilliseconds();
+        batchSession.RunningSinceMonotonicMilliseconds = halfHour;
+        batchSession.RunningSinceBootId = bootId;
+        database.Sessions.Add(batchSession);
+        await database.SaveChangesAsync();
+
+        var secondExpiryTime = new FakeTimeSource(
+            now.AddMilliseconds(hour + halfHour).ToUnixTimeMilliseconds(),
+            hour + halfHour,
+            bootId);
+        var secondExpiryService = new CyberSessionService(database, secondExpiryTime, TimeProvider.System);
+
+        Assert.Equal(2, await secondExpiryService.ExpireDueSessionsAsync(CancellationToken.None));
+
+        Assert.Equal(CyberSessionStatus.Completed, renewedSession.Status);
+        Assert.Equal(CyberSessionStatus.Completed, batchSession.Status);
+        Assert.Equal(CyberDeviceStatus.Online, renewedDevice.Status);
+        Assert.Equal(CyberDeviceStatus.Online, batchDevice.Status);
+        Assert.True(renewedDevice.SessionCleanupPending);
+        Assert.True(batchDevice.SessionCleanupPending);
+        Assert.Equal(2, await database.SessionEvents.CountAsync(x =>
+            x.SessionId == renewedSession.Id && x.EventType == "Expired"));
+        Assert.Single(await database.SessionEvents.Where(x =>
+            x.SessionId == batchSession.Id && x.EventType == "Expired").ToListAsync());
+    }
+
     private static async Task<CyberDbContext> CreateDatabaseAsync()
     {
         var connection = new SqliteConnection("Data Source=:memory:");
