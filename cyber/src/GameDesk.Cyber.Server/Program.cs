@@ -187,37 +187,45 @@ app.UseExceptionHandler();
 app.Use(async (context, next) =>
 {
     var path = context.Request.Path;
-    var isCompatibilityHandshake = string.Equals(path.Value, "/api/v1/agent/compatibility", StringComparison.OrdinalIgnoreCase);
     var isAgentApi = path.StartsWithSegments("/api/v1/agent") ||
         string.Equals(path.Value, "/api/v1/devices/enroll", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(path.Value, "/api/v1/devices/heartbeat", StringComparison.OrdinalIgnoreCase);
 
-    if (isAgentApi && !isCompatibilityHandshake)
+    if (isAgentApi)
     {
+        context.Response.Headers[CyberAgentCompatibility.SupportedApiVersionHeader] =
+            CyberAgentCompatibility.SupportedApiVersion;
+        context.Response.Headers[CyberAgentCompatibility.MinimumApiVersionHeader] =
+            CyberAgentCompatibility.MinimumSupportedApiVersion;
+
         var agentVersion = context.Request.Headers[CyberAgentCompatibility.AgentVersionHeader].ToString();
         var apiVersion = context.Request.Headers[CyberAgentCompatibility.ApiVersionHeader].ToString();
-        if (string.IsNullOrWhiteSpace(agentVersion) || string.IsNullOrWhiteSpace(apiVersion))
-        {
-            context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
-            await context.Response.WriteAsJsonAsync(new
-            {
-                error = "agent-compatibility-required",
-                message = "The Agent must negotiate its version and API compatibility before using this server.",
-                serverVersion = CyberAgentCompatibility.ServerVersion,
-                serverApiVersion = CyberAgentCompatibility.SupportedApiVersion
-            });
-            return;
-        }
+        var hasNegotiated = !string.IsNullOrWhiteSpace(agentVersion) &&
+                            !string.IsNullOrWhiteSpace(apiVersion);
 
-        if (!CyberAgentCompatibility.IsApiVersionCompatible(apiVersion))
+        if (!hasNegotiated)
+        {
+            var logger = context.RequestServices
+                .GetRequiredService<ILoggerFactory>()
+                .CreateLogger("AgentCompatibility");
+            logger.LogWarning(
+                "Legacy Agent request accepted without version negotiation. AgentVersion={AgentVersion}, ServerVersion={ServerVersion}, SupportedApiVersion={SupportedApiVersion}, MinimumApiVersion={MinimumApiVersion}, Path={Path}",
+                string.IsNullOrWhiteSpace(agentVersion) ? "unknown" : agentVersion,
+                CyberAgentCompatibility.ServerVersion,
+                CyberAgentCompatibility.SupportedApiVersion,
+                CyberAgentCompatibility.MinimumSupportedApiVersion,
+                path.Value);
+        }
+        else if (!CyberAgentCompatibility.IsApiVersionCompatible(apiVersion))
         {
             context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
             await context.Response.WriteAsJsonAsync(new
             {
                 error = "agent-api-version-incompatible",
-                message = $"This server supports Agent API version {CyberAgentCompatibility.SupportedApiVersion}, but this Agent uses API version {apiVersion}. Update the Agent or install a compatible server.",
+                message = $"This server supports Agent API version {CyberAgentCompatibility.SupportedApiVersion} (minimum {CyberAgentCompatibility.MinimumSupportedApiVersion}), but this Agent uses API version {apiVersion}. Update the Agent or install a compatible server.",
                 serverVersion = CyberAgentCompatibility.ServerVersion,
                 serverApiVersion = CyberAgentCompatibility.SupportedApiVersion,
+                minimumServerApiVersion = CyberAgentCompatibility.MinimumSupportedApiVersion,
                 agentVersion,
                 agentApiVersion = apiVersion
             });
