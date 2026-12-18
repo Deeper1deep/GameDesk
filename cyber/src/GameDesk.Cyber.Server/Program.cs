@@ -187,10 +187,10 @@ app.UseExceptionHandler();
 app.Use(async (context, next) =>
 {
     var path = context.Request.Path;
-    var isCompatibilityHandshake = path.Equals("/api/v1/agent/compatibility", StringComparison.OrdinalIgnoreCase);
+    var isCompatibilityHandshake = string.Equals(path.Value, "/api/v1/agent/compatibility", StringComparison.OrdinalIgnoreCase);
     var isAgentApi = path.StartsWithSegments("/api/v1/agent") ||
-        path.Equals("/api/v1/devices/enroll", StringComparison.OrdinalIgnoreCase) ||
-        path.Equals("/api/v1/devices/heartbeat", StringComparison.OrdinalIgnoreCase);
+        string.Equals(path.Value, "/api/v1/devices/enroll", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(path.Value, "/api/v1/devices/heartbeat", StringComparison.OrdinalIgnoreCase);
 
     if (isAgentApi && !isCompatibilityHandshake)
     {
