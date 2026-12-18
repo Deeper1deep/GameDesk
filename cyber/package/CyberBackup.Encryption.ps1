@@ -348,11 +348,20 @@ function Protect-CyberBackupDirectory {
     param(
         [Parameter(Mandatory = $true)][string]$BackupDirectory,
         [Parameter(Mandatory = $true)][string]$OutputPath,
-        [Parameter(Mandatory = $true)][byte[]]$PasswordBytes
+        [Parameter(Mandatory = $true)][byte[]]$PasswordBytes,
+        [Parameter(Mandatory = $true)][string]$TemporaryRoot
     )
 
     $backupFull = [IO.Path]::GetFullPath($BackupDirectory)
     $outputFull = [IO.Path]::GetFullPath($OutputPath)
+    $temporaryRootFull = [IO.Path]::GetFullPath($TemporaryRoot)
+    if (-not (Test-Path -LiteralPath $temporaryRootFull -PathType Container)) {
+        throw "Private encrypted-backup staging root does not exist: $temporaryRootFull"
+    }
+    $stagingItem = Get-Item -LiteralPath $temporaryRootFull -Force
+    if (($stagingItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Private encrypted-backup staging root cannot be a reparse point."
+    }
     if (-not (Test-Path -LiteralPath $backupFull -PathType Container)) {
         throw "Backup folder not found: $backupFull"
     }
@@ -364,7 +373,7 @@ function Protect-CyberBackupDirectory {
         throw "Encrypted backup output cannot be stored inside the plaintext backup folder."
     }
 
-    $temporaryZip = Join-Path ([IO.Path]::GetTempPath()) ("gamedesk-cyber-backup-" + [guid]::NewGuid().ToString("N") + ".zip")
+    $temporaryZip = Join-Path $temporaryRootFull ("gamedesk-cyber-backup-" + [guid]::NewGuid().ToString("N") + ".zip")
     try {
         [IO.Compression.ZipFile]::CreateFromDirectory(
             $backupFull,
