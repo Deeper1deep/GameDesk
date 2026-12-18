@@ -135,7 +135,7 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.Property(x => x.ExecutablePath).HasMaxLength(1024).IsRequired();
             entity.Property(x => x.WorkingDirectory).HasMaxLength(1024).IsRequired();
             entity.Property(x => x.Arguments).HasMaxLength(1024).IsRequired();
-            entity.Property(x => x.CustomerDataReviewNotes).HasMaxLength(500).IsRequired();
+            entity.Property(x => x.CustomerDataReviewNotes).HasMaxLength(500).IsRequired().HasDefaultValue("");
             entity.Property(x => x.CustomerDataIsolationVerified).HasDefaultValue(false);
             entity.HasOne(x => x.Game).WithMany(x => x.Installations)
                 .HasForeignKey(x => x.GameId).OnDelete(DeleteBehavior.Cascade);
