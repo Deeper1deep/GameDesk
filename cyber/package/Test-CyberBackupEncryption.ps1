@@ -17,9 +17,14 @@ $wrongPasswordBytes = $null
 $payload = $null
 
 try {
-    New-Item -ItemType Directory -Force -Path $testRoot, $backupRoot, $privateTempRoot | Out-Null
+    New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
+    & icacls.exe $testRoot /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not restrict the encrypted-backup test root ACL."
+    }
 
-    foreach ($path in @($testRoot, $privateTempRoot)) {
+    New-Item -ItemType Directory -Force -Path $backupRoot, $privateTempRoot | Out-Null
+    foreach ($path in @($backupRoot, $privateTempRoot)) {
         & icacls.exe $path /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
         if ($LASTEXITCODE -ne 0) {
             throw "Could not restrict test staging directory ACL: $path"
