@@ -62,7 +62,9 @@ public sealed class DisposableCustomerSessionRunner(
             {
                 var entries = journal.ReadAll();
                 return entries.Any(entry => customerProfile is null ||
-                    entry.DeviceId != customerProfile.DeviceId || entry.SessionId != customerProfile.SessionId);
+                    entry.DeviceId != customerProfile.DeviceId ||
+                    entry.SessionId != customerProfile.SessionId ||
+                    entry.LifecycleState is not ("ProfileLoaded" or "Active"));
             }
             finally { gate.Release(); }
         }
