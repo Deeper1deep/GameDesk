@@ -89,8 +89,12 @@ service. The report deliberately omits local account names.
 
 The script is read-only: it does not enable/disable optional features, alter registry or
 Winlogon, create accounts, change shells, configure Assigned Access or Shell Launcher,
-or disable hotkeys. Do not move to kiosk enforcement until the chosen edition/mode,
-admin recovery route, and game/launcher behavior have passed physical acceptance tests.
+or disable hotkeys. Shell Launcher alone is not a security boundary and does not prevent
+access to other desktop apps or components; any additional application restrictions must
+be designed and tested separately. Do not move to kiosk enforcement until the chosen
+edition/mode, admin recovery route, and game/launcher behavior have passed physical
+acceptance tests. See Microsoft's [Assigned Access overview](https://learn.microsoft.com/en-us/windows/configuration/assigned-access/overview)
+and [Shell Launcher overview](https://learn.microsoft.com/en-us/windows/configuration/shell-launcher/).
 
 ## Important limitations
 - This package is for single-PC local evaluation. The server binds to 127.0.0.1:5180 by default.
