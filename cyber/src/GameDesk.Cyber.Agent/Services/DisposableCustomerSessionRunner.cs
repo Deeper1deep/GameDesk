@@ -154,6 +154,7 @@ public sealed class DisposableCustomerSessionRunner(
 
             if (!accountExists && string.IsNullOrWhiteSpace(entry.Sid))
             {
+                // Interrupted after the provisioning record but before NetUserAdd.
                 journal.Remove(entry.DeviceId, entry.SessionId);
                 recovered++;
                 continue;
@@ -249,8 +250,10 @@ public sealed class DisposableCustomerSessionRunner(
                 }
                 catch (Exception exception)
                 {
-                    logger.LogWarning(exception, "Could not revoke desktop access for journaled account {AccountName}; cleanup remains pending.", entry.AccountName);
-                    continue;
+                    // The logon SID is unique to the old interactive logon. Its desktop
+                    // object may already be gone after sign-out; never delete a different
+                    // user's profile to work around that.
+                    logger.LogWarning(exception, "Could not revoke the old desktop ACL for journaled account {AccountName}; continuing with exact profile/account cleanup.", entry.AccountName);
                 }
             }
 
@@ -393,7 +396,14 @@ public sealed class DisposableCustomerSessionRunner(
         }
         journal.Upsert(ToJournalEntry(profile, "ProfileUnloaded"));
 
-        SetInteractiveDesktopAccess(profile.InteractiveSessionId, profile.LogonSid, allow: false);
+        try
+        {
+            SetInteractiveDesktopAccess(profile.InteractiveSessionId, profile.LogonSid, allow: false);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "Could not revoke the expired logon SID desktop ACL; the account/profile cleanup will continue.");
+        }
 
         if (!DeleteProfile(profile.Sid, profile.ProfilePath, null))
         {
@@ -651,8 +661,7 @@ public sealed class DisposableCustomerSessionRunner(
                 try { SetInteractiveDesktopAccess(interactiveSessionId, logonSid, allow: false); }
                 catch (Exception cleanupException)
                 {
-                    logger.LogWarning(cleanupException, "Could not revoke the partial profile desktop ACL; account remains journaled.");
-                    safeToDeleteAccount = false;
+                    logger.LogWarning(cleanupException, "Could not revoke the partial profile desktop ACL; continuing with account deletion.");
                 }
             }
 
@@ -696,7 +705,6 @@ public sealed class DisposableCustomerSessionRunner(
             var result = NetUserAdd(null, 1, buffer, out _);
             if (result != 0)
                 throw new InvalidOperationException($"Windows could not create a standard customer account (NetUserAdd {result}).");
-
             accountCreated = true;
             return password;
         }
@@ -1513,333 +1521,7 @@ public sealed class DisposableCustomerSessionRunner(
             $ErrorActionPreference = 'Stop'
             $sid = '{{safeSid}}'
             $expectedPath = [IO.Path]::GetFullPath('{{safeProfilePath}}')
-            if ($sid -notmatch '^S-1-5-21-(\d+-){2}\d+-\d+) { throw 'Invalid local account SID.' }
-            $profile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'"
-            if ($null -eq $profile) { exit 0 }
-            if ($profile.SID -ne $sid -or $profile.Special -or $profile.Loaded -or [int]$profile.RefCount -gt 0) {
-                throw 'The exact customer profile is special, loaded, or still referenced.'
-            }
-            $actualPath = [IO.Path]::GetFullPath([string]$profile.LocalPath)
-            if (-not [string]::Equals($actualPath, $expectedPath, [StringComparison]::OrdinalIgnoreCase)) {
-                throw 'The Windows profile path did not match the expected exact path.'
-            }
-            Remove-CimInstance -InputObject $profile -ErrorAction Stop
-            """;
-        var powershell = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
-            "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-        if (!File.Exists(powershell))
-        {
-            failure = "Windows PowerShell is not installed.";
-            return false;
-        }
-
-        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-        using var process = Process.Start(new ProcessStartInfo
-        {
-            FileName = powershell,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            ArgumentList = { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded }
-        });
-        if (process is null)
-        {
-            failure = "Windows could not start the safe CIM cleanup command.";
-            return false;
-        }
-
-        if (!process.WaitForExit(20_000))
-        {
-            process.Kill(entireProcessTree: true);
-            failure = "Windows timed out while deleting the exact customer profile through CIM.";
-            return false;
-        }
-        failure = process.ExitCode == 0 ? string.Empty : $"CIM cleanup exited with code {process.ExitCode}.";
-        return process.ExitCode == 0;
-    }
-
-    private static InvalidOperationException NativeFailure(string message) =>
-        new($"{message} (Win32 {Marshal.GetLastWin32Error()}).");
-
-    public async ValueTask DisposeAsync()
-    {
-        try { await EndCurrentSessionAsync(); }
-        catch (Exception exception)
-        {
-            logger.LogError(exception, "The disposable customer session could not be fully removed during Agent shutdown.");
-        }
-    }
-
-    private static CustomerProfileJournalEntry ToJournalEntry(CustomerProfile profile, string lifecycleState) =>
-        new(profile.DeviceId, profile.SessionId, profile.UserName, profile.Sid, profile.LogonSid,
-            profile.InteractiveSessionId, profile.ProfilePath, lifecycleState, DateTimeOffset.UtcNow);
-
-    private sealed class CustomerProfile(
-        Guid deviceId,
-        Guid sessionId,
-        string userName,
-        string sid,
-        string logonSid,
-        uint interactiveSessionId,
-        IntPtr token,
-        IntPtr profileHandle,
-        string profilePath)
-    {
-        public Guid DeviceId { get; } = deviceId;
-        public Guid SessionId { get; } = sessionId;
-        public string UserName { get; } = userName;
-        public string Sid { get; } = sid;
-        public string LogonSid { get; } = logonSid;
-        public uint InteractiveSessionId { get; } = interactiveSessionId;
-        public IntPtr Token { get; } = token;
-        public IntPtr ProfileHandle { get; set; } = profileHandle;
-        public string ProfilePath { get; } = profilePath;
-    }
-
-    private sealed record ActiveGame(Process Process, SafeJobHandle Job);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct SidAndAttributes
-    {
-        public IntPtr Sid;
-        public uint Attributes;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct TokenGroupsHeader
-    {
-        public uint GroupCount;
-        public SidAndAttributes FirstGroup;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct UserInfo1
-    {
-        public IntPtr Name;
-        public IntPtr Password;
-        public uint PasswordAge;
-        public uint Privilege;
-        public IntPtr HomeDirectory;
-        public IntPtr Comment;
-        public uint Flags;
-        public IntPtr ScriptPath;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct ProfileInfo
-    {
-        public uint Size;
-        public uint Flags;
-        public IntPtr UserName;
-        public IntPtr ProfilePath;
-        public IntPtr DefaultPath;
-        public IntPtr ServerName;
-        public IntPtr PolicyPath;
-        public IntPtr ProfileHandle;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct StartupInfo
-    {
-        public int Size;
-        public IntPtr Reserved;
-        public IntPtr Desktop;
-        public IntPtr Title;
-        public int X;
-        public int Y;
-        public int XSize;
-        public int YSize;
-        public int XCountChars;
-        public int YCountChars;
-        public int FillAttribute;
-        public int Flags;
-        public ushort ShowWindow;
-        public ushort Reserved2Size;
-        public IntPtr Reserved2;
-        public IntPtr StandardInput;
-        public IntPtr StandardOutput;
-        public IntPtr StandardError;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct ProcessInformation
-    {
-        public IntPtr Process;
-        public IntPtr Thread;
-        public uint ProcessId;
-        public uint ThreadId;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JobObjectBasicLimitInformation
-    {
-        public long PerProcessUserTimeLimit;
-        public long PerJobUserTimeLimit;
-        public uint LimitFlags;
-        public UIntPtr MinimumWorkingSetSize;
-        public UIntPtr MaximumWorkingSetSize;
-        public uint ActiveProcessLimit;
-        public UIntPtr Affinity;
-        public uint PriorityClass;
-        public uint SchedulingClass;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct IoCounters
-    {
-        public ulong ReadOperationCount;
-        public ulong WriteOperationCount;
-        public ulong OtherOperationCount;
-        public ulong ReadTransferCount;
-        public ulong WriteTransferCount;
-        public ulong OtherTransferCount;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JobObjectExtendedLimitInformation
-    {
-        public JobObjectBasicLimitInformation BasicLimitInformation;
-        public IoCounters IoInfo;
-        public UIntPtr ProcessMemoryLimit;
-        public UIntPtr JobMemoryLimit;
-        public UIntPtr PeakProcessMemoryUsed;
-        public UIntPtr PeakJobMemoryUsed;
-    }
-
-    private sealed class SafeJobHandle() : SafeHandleZeroOrMinusOneIsInvalid(true)
-    {
-        protected override bool ReleaseHandle() => CloseHandle(handle);
-    }
-
-    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
-    private static extern int NetUserAdd(string? serverName, uint level, IntPtr buffer, out uint parameterError);
-
-    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
-    private static extern int NetUserDel(string? serverName, string userName);
-
-    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
-    private static extern int NetUserEnum(
-        string? serverName,
-        uint level,
-        uint filter,
-        out IntPtr buffer,
-        uint preferredMaximumLength,
-        out uint entriesRead,
-        out uint totalEntries,
-        ref uint resumeHandle);
-
-    [DllImport("netapi32.dll")]
-    private static extern int NetApiBufferFree(IntPtr buffer);
-
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool LogonUser(string userName, string domain, IntPtr password,
-        int logonType, int logonProvider, out IntPtr token);
-
-    [DllImport("kernel32.dll")]
-    private static extern IntPtr GetCurrentProcess();
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DuplicateTokenEx(IntPtr existingToken, uint desiredAccess,
-        IntPtr tokenAttributes, int impersonationLevel, int tokenType, out IntPtr newToken);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetTokenInformation(IntPtr token, int tokenInformationClass,
-        ref uint tokenInformation, uint tokenInformationLength);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetTokenInformation(IntPtr token, int tokenInformationClass,
-        out uint tokenInformation, uint tokenInformationLength, out uint returnLength);
-
-    [DllImport("advapi32.dll", EntryPoint = "GetTokenInformation", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetTokenInformationBuffer(
-        IntPtr token, int tokenInformationClass, IntPtr tokenInformation,
-        uint tokenInformationLength, out uint returnLength);
-
-    [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool LoadUserProfile(IntPtr token, ref ProfileInfo profileInfo);
-
-    [DllImport("userenv.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool UnloadUserProfile(IntPtr token, IntPtr profileHandle);
-
-    [DllImport("userenv.dll", EntryPoint = "DeleteProfileW", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DeleteProfile(string sid, string profilePath, string? computerName);
-
-    [DllImport("userenv.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CreateEnvironmentBlock(out IntPtr environment, IntPtr token,
-        [MarshalAs(UnmanagedType.Bool)] bool inherit);
-
-    [DllImport("userenv.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DestroyEnvironmentBlock(IntPtr environment);
-
-    [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetUserProfileDirectory(IntPtr token, StringBuilder? profileDirectory, ref uint size);
-
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CreateProcessAsUser(IntPtr token, string applicationName,
-        StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes,
-        [MarshalAs(UnmanagedType.Bool)] bool inheritHandles, uint creationFlags,
-        IntPtr environment, string currentDirectory, ref StartupInfo startupInfo,
-        out ProcessInformation processInformation);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CheckTokenMembership(IntPtr token, IntPtr sid,
-        [MarshalAs(UnmanagedType.Bool)] out bool isMember);
-
-    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ConvertStringSidToSid(string stringSid, out IntPtr sid);
-
-    [DllImport("kernel32.dll", EntryPoint = "LocalFree")]
-    private static extern IntPtr LocalFree(IntPtr memory);
-
-    [DllImport("kernel32.dll", EntryPoint = "CreateJobObjectW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern SafeJobHandle CreateJobObject(IntPtr jobAttributes, string? name);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetInformationJobObject(SafeJobHandle job, int informationClass,
-        ref JobObjectExtendedLimitInformation information, uint informationLength);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AssignProcessToJobObject(SafeJobHandle job, IntPtr process);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint ResumeThread(IntPtr thread);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseHandle(IntPtr handle);
-}
-) { throw 'Invalid local account SID.' }
+            if ($sid -notmatch '^S-1-5-21-(\d+-){2}\d+-\d+$') { throw 'Invalid local account SID.' }
             $profile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'"
             if ($null -eq $profile) { exit 0 }
             if ($profile.SID -ne $sid -or $profile.Special -or $profile.Loaded -or [int]$profile.RefCount -gt 0) {
