@@ -50,7 +50,10 @@ try {
         throw "Encrypted backup output size is unexpectedly small; multi-chunk data was not retained."
     }
 
-    Expand-CyberBackupDirectory -EncryptedFile $encryptedPath -DestinationDirectory $roundTripRoot -PasswordBytes $passwordBytes | Out-Null
+    Expand-CyberBackupDirectory -EncryptedFile $encryptedPath -DestinationDirectory $roundTripRoot -TemporaryDirectory $privateTempRoot -PasswordBytes $passwordBytes | Out-Null
+    if (@(Get-ChildItem -LiteralPath $privateTempRoot -Filter "gamedesk-cyber-decrypted-*.zip" -File).Count -ne 0) {
+        throw "Successful decryption left its plaintext ZIP in private staging."
+    }
     foreach ($relative in @(
         "Database\gamedesk-cyber.db",
         "GameDepot\release.marker",
@@ -72,7 +75,7 @@ try {
     $wrongPasswordBytes = ConvertTo-CyberBackupPasswordBytes -SecurePassword $wrongSecure
     $wrongPasswordRejected = $false
     try {
-        Expand-CyberBackupDirectory -EncryptedFile $encryptedPath -DestinationDirectory $wrongPasswordRoot -PasswordBytes $wrongPasswordBytes | Out-Null
+        Expand-CyberBackupDirectory -EncryptedFile $encryptedPath -DestinationDirectory $wrongPasswordRoot -TemporaryDirectory $privateTempRoot -PasswordBytes $wrongPasswordBytes | Out-Null
     }
     catch {
         $wrongPasswordRejected = $_.Exception.Message -match "authentication failed|password is incorrect"
@@ -82,6 +85,9 @@ try {
     }
     if (Test-Path -LiteralPath $wrongPasswordRoot) {
         throw "Wrong-password decryption left a plaintext extraction directory."
+    }
+    if (@(Get-ChildItem -LiteralPath $privateTempRoot -Filter "gamedesk-cyber-decrypted-*.zip" -File).Count -ne 0) {
+        throw "Failed decryption left its plaintext ZIP in private staging."
     }
 
     Copy-Item -LiteralPath $encryptedPath -Destination $tamperedPath
@@ -103,7 +109,7 @@ try {
     $tamperDestination = Join-Path $testRoot "TamperedOutput"
     $tamperRejected = $false
     try {
-        Expand-CyberBackupDirectory -EncryptedFile $tamperedPath -DestinationDirectory $tamperDestination -PasswordBytes $passwordBytes | Out-Null
+        Expand-CyberBackupDirectory -EncryptedFile $tamperedPath -DestinationDirectory $tamperDestination -TemporaryDirectory $privateTempRoot -PasswordBytes $passwordBytes | Out-Null
     }
     catch {
         $tamperRejected = $_.Exception.Message -match "authentication failed|modified"
@@ -113,6 +119,9 @@ try {
     }
     if (Test-Path -LiteralPath $tamperDestination) {
         throw "Tampered backup decryption left a plaintext extraction directory."
+    }
+    if (@(Get-ChildItem -LiteralPath $privateTempRoot -Filter "gamedesk-cyber-decrypted-*.zip" -File).Count -ne 0) {
+        throw "Failed decryption left its plaintext ZIP in private staging."
     }
 
     # Removing a complete final data record and appending no authentic end record
@@ -132,7 +141,7 @@ try {
     $truncationDestination = Join-Path $testRoot "TruncatedOutput"
     $truncationRejected = $false
     try {
-        Expand-CyberBackupDirectory -EncryptedFile $truncatedPath -DestinationDirectory $truncationDestination -PasswordBytes $passwordBytes | Out-Null
+        Expand-CyberBackupDirectory -EncryptedFile $truncatedPath -DestinationDirectory $truncationDestination -TemporaryDirectory $privateTempRoot -PasswordBytes $passwordBytes | Out-Null
     }
     catch {
         $truncationRejected = $_.Exception.Message -match "truncated|end marker|end record|unexpected end"
@@ -142,6 +151,17 @@ try {
     }
     if (Test-Path -LiteralPath $truncationDestination) {
         throw "Truncated backup decryption left a plaintext extraction directory."
+    }
+    if (@(Get-ChildItem -LiteralPath $privateTempRoot -Filter "gamedesk-cyber-decrypted-*.zip" -File).Count -ne 0) {
+        throw "Failed decryption left its plaintext ZIP in private staging."
+    }
+
+
+    # Guard against reintroducing a shared-temp plaintext archive path.
+    $encryptionSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot "CyberBackup.Encryption.ps1") -Raw
+    $expandDirectoryBody = [regex]::Match($encryptionSource, '(?s)function Expand-CyberBackupDirectory\s*\{.*?\n\}')
+    if (-not $expandDirectoryBody.Success -or $expandDirectoryBody.Value -match 'GetTempPath\(') {
+        throw "Encrypted backup directory expansion must not write plaintext archives to the shared TEMP directory."
     }
 
     Write-Host "Encrypted backup tests passed: AES-256-GCM round-trip, multi-chunk stream, wrong-password rejection, and tamper detection." -ForegroundColor Green

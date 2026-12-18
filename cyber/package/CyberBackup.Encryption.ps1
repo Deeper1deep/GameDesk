@@ -466,6 +466,7 @@ function Expand-CyberBackupDirectory {
     param(
         [Parameter(Mandatory = $true)][string]$EncryptedFile,
         [Parameter(Mandatory = $true)][string]$DestinationDirectory,
+        [Parameter(Mandatory = $true)][string]$TemporaryDirectory,
         [Parameter(Mandatory = $true)][byte[]]$PasswordBytes
     )
 
@@ -474,7 +475,11 @@ function Expand-CyberBackupDirectory {
         throw "Decryption destination already exists: $destinationFull"
     }
 
-    $temporaryZip = Join-Path ([IO.Path]::GetTempPath()) ("gamedesk-cyber-decrypted-" + [guid]::NewGuid().ToString("N") + ".zip")
+    # The decrypted ZIP is plaintext too. Keep it inside the caller's already
+    # ACL-restricted staging directory; never use the shared %TEMP% location.
+    $temporaryDirectoryFull = [IO.Path]::GetFullPath($TemporaryDirectory)
+    Assert-CyberBackupPrivateDirectory -Path $temporaryDirectoryFull
+    $temporaryZip = Join-Path $temporaryDirectoryFull ("gamedesk-cyber-decrypted-" + [guid]::NewGuid().ToString("N") + ".zip")
     try {
         Expand-CyberBackupFile -InputFile $EncryptedFile -OutputFile $temporaryZip -PasswordBytes $PasswordBytes | Out-Null
         [IO.Compression.ZipFile]::ExtractToDirectory($temporaryZip, $destinationFull)

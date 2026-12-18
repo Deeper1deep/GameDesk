@@ -76,7 +76,7 @@ $restoreError = $null
 $restoreScript = Join-Path $PSScriptRoot "Restore-Cyber.ps1"
 try {
     $passwordBytes = Read-CyberBackupPasswordBytes
-    Expand-CyberBackupDirectory -EncryptedFile $encryptedFull -DestinationDirectory $decryptedRoot -PasswordBytes $passwordBytes | Out-Null
+    Expand-CyberBackupDirectory -EncryptedFile $encryptedFull -DestinationDirectory $decryptedRoot -TemporaryDirectory $stageRoot -PasswordBytes $passwordBytes | Out-Null
 
     # Verify every authenticated plaintext file and the manifest before touching
     # the live Server database or Game Depot.

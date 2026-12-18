@@ -63,8 +63,7 @@ Run these commands from elevated PowerShell 7 on the Server PC. Recommended encr
 Backup temporarily stops the Server service while it copies SQLite and Game Depot,
 then restarts it if it was running. The encrypted wrapper verifies the plaintext
 manifest, creates an authenticated AES-256-GCM container, and removes the plaintext
-staging copy after successful encryption. Verification decrypts only into a
-SYSTEM/Administrators-only ProgramData staging area and checks every manifest hash.
+staging copy after successful encryption. Verification and restore decrypt only inside a per-operation SYSTEM/Administrators-only ProgramData staging area. The intermediate plaintext ZIP is also created inside that protected area (never the shared %TEMP%) and removed in a finally block; the enclosing staging tree is cleaned up after the operation. Restore checks every manifest hash before changing live data.
 Restore verifies authentication and file hashes before stopping the Server, then
 creates a pre-restore rollback snapshot and encrypts that snapshot before cleanup.
 Do not interrupt either operation or remove the backup drive while it is running.

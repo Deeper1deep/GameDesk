@@ -40,7 +40,7 @@ $passwordBytes = $null
 $decryptedRoot = Join-Path $stageRoot "VerifiedBackup"
 try {
     $passwordBytes = Read-CyberBackupPasswordBytes
-    Expand-CyberBackupDirectory -EncryptedFile $encryptedFull -DestinationDirectory $decryptedRoot -PasswordBytes $passwordBytes | Out-Null
+    Expand-CyberBackupDirectory -EncryptedFile $encryptedFull -DestinationDirectory $decryptedRoot -TemporaryDirectory $stageRoot -PasswordBytes $passwordBytes | Out-Null
     $manifest = Read-CyberBackupManifest -BackupPath $decryptedRoot -VerifyFiles
 
     $totalBytes = [long](($manifest.files | Measure-Object -Property length -Sum).Sum)
