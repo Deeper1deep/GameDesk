@@ -20,8 +20,8 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
         if (string.IsNullOrWhiteSpace(commonData))
             throw new InvalidOperationException("Windows does not expose the common application data directory.");
 
-        // ProgramData is shared between the Windows service account and the interactive
-        // Launcher/game user, unlike LocalAppData which points at different profiles.
+        // ProgramData is stable across the Session 0 Agent and interactive desktop.
+        // This dedicated subtree is intentionally service-owned, not user-writable.
         return Path.GetFullPath(Path.Combine(
             commonData, "GameDeskCyberSessions", deviceId.ToString("N")));
     }
@@ -58,10 +58,9 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
             if ((File.GetAttributes(sharedRoot) & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("The shared session data root cannot be a symbolic link or junction.");
 
-            // Reset the shared parent's inherited ACLs: the service identity and local
-            // Administrators retain full control; normal authenticated users can only
-            // traverse/list it. Each device workspace receives temporary Modify access
-            // only while that PC has an active customer session.
+            // Reset the shared parent's inherited ACLs so only LocalSystem and local
+            // Administrators can access the Agent-owned cleanup workspace. Customer
+            // games use their disposable Windows profile for writable data instead.
             EnsureRestrictedSharedRootAccess(sharedRoot);
             PreparedSharedRoots.Add(sharedRoot);
         }
