@@ -15,14 +15,40 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     throw "Run this command from elevated PowerShell 7."
 }
 
-$state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json
+$resolvedStatePath = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $StatePath).Path)
+$stateItem = Get-Item -LiteralPath $resolvedStatePath -Force
+if (($stateItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw "The kiosk rollback state file cannot be a reparse point."
+}
+$stateDirectory = Split-Path -Parent $resolvedStatePath
+if (($stateItem.Directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+    throw "The kiosk rollback state directory cannot be a reparse point."
+}
+$stateAcl = Get-Acl -LiteralPath $resolvedStatePath
+foreach ($rule in $stateAcl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+    if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
+    if ($rule.IdentityReference.Value -notin @("S-1-5-11", "S-1-5-32-545", "S-1-1-0")) { continue }
+    $writeRights = [int](
+        [System.Security.AccessControl.FileSystemRights]::WriteData -bor
+        [System.Security.AccessControl.FileSystemRights]::AppendData -bor
+        [System.Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+        [System.Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
+        [System.Security.AccessControl.FileSystemRights]::Delete -bor
+        [System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+        [System.Security.AccessControl.FileSystemRights]::TakeOwnership
+    )
+    if (([int]$rule.FileSystemRights -band $writeRights) -ne 0) {
+        throw "The kiosk rollback state file is writable by an untrusted local group."
+    }
+}
+$state = Get-Content -LiteralPath $resolvedStatePath -Raw | ConvertFrom-Json
 if ($state.schemaVersion -ne 1 -or
     [string]::IsNullOrWhiteSpace([string]$state.kioskUserSid) -or
     [string]::IsNullOrWhiteSpace([string]$state.recoveryAdminSid) -or
     [string]::IsNullOrWhiteSpace([string]$state.previousDefaultShell)) {
     throw "The kiosk rollback state file is invalid or incomplete."
 }
-if ($state.status -notin @("Applied", "RollbackFailed")) {
+if ($state.status -notin @("Prepared", "Applied", "RollbackFailed")) {
     throw "State status '$($state.status)' is not active; refusing to replay this rollback."
 }
 if (-not $PSCmdlet.ShouldProcess(
@@ -79,7 +105,7 @@ try {
 
     $state.status = "Restored"
     $state.restoredAtUtc = [DateTime]::UtcNow.ToString("o")
-    $state | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $StatePath -Encoding utf8
+    $state | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $resolvedStatePath -Encoding utf8
 }
 catch {
     $state.status = "RollbackFailed"
