@@ -131,11 +131,30 @@ session contents.
 
 ## Current scope
 
-The server now provides process health endpoints, owner bootstrap, password login, revocable manager tokens, role-protected pairing invitations, one-use device enrollment, per-device credentials, device heartbeats, and a durable per-device command queue. The currently implemented remote commands are limited to health requests, restart, shutdown, and cancellation of a pending shutdown. The Manager can also put an enrolled PC into maintenance; this blocks new paid sessions, survives heartbeats, and cannot be enabled while a session is active. Financial-write endpoints, cash shifts, invoices, refunds, customer accounts, and staff administration are still outside the current scope.
+The current Cyber branch contains a working Windows/LAN foundation with automated Windows CI coverage:
 
-For first-run owner setup, set `GameDesk__Cyber__BootstrapSecret` in the dedicated server process environment to a random secret of at least 32 characters. Call `POST /api/v1/auth/bootstrap` from loopback once with that secret, a username, display name, and a password of at least 12 characters. Remove the bootstrap secret after setup. The owner signs in using `POST /api/v1/auth/login`; subsequent Manager requests use the returned Bearer token. Pairing invitations are created through `POST /api/v1/devices/pairing-invitations`, expire after five minutes, and can be redeemed once at `POST /api/v1/devices/enroll`. The Agent receives its device credential once and must persist it using Windows DPAPI. Heartbeats are sent to `POST /api/v1/devices/heartbeat`.
+- **Sessions:** server-authoritative start, pause, resume, extension, end, prepaid expiry, saved pricing snapshots, idempotent extension requests, cleanup acknowledgement, and staff-visible stalled-cleanup recovery.
+- **Devices:** one-use pairing invitations, enrolled device credentials, heartbeats, health reporting, maintenance mode, and a durable command queue. The command allowlist is limited to health requests, restart, shutdown, and cancellation of a pending shutdown; arbitrary shell or process execution is not supported.
+- **Games:** game-catalog create/update, per-device installation configuration, central release upload, deployment targeting, resumable downloads, SHA-256 verification, staged application, and rollback of failed file operations.
+- **Cashier operations:** completed-session checkout, invoices and receipt printing, shift open/close, expenses, and daily reports.
+- **Staff and audit:** Owner/Manager/Cashier accounts, role restrictions, password reset, and audit history.
+- **Customer privacy:** the Agent creates a separate temporary standard Windows account/profile for a paid session and launches the approved game under that account. Cleanup removes the disposable profile and account after the contained process tree exits; the separate GameDesk workspace is also cleared.
 
-The server remains loopback-bound by default. Non-loopback HTTP is rejected; LAN operation requires TLS configuration. Do not consider the PC Agent, Windows Manager, Launcher, remote commands, or the complete security lifecycle finished yet.
+The automated Windows workflow passed on commit `407438da09e3fe867779e07bbbc1e07bcedc8cbd` on 2026-12-17, including server/Manager/Agent/Launcher builds, business-rule and checkout tests, process-containment tests, disposable-profile integration tests, and the profile-cleanup probe. The Windows x64 test package was also published successfully as a CI artifact. This is automated CI evidence, not physical shop-PC acceptance.
+
+The following are **not complete** and must remain release blockers until implemented and verified:
+
+- Full kiosk lockdown / Assigned Access or Shell Launcher, including Windows-edition detection, administrator recovery, and tested rollback.
+- Per-game writable-data/privacy policies for games that write outside the disposable user profile (for example, machine-wide ProgramData or shared save locations).
+- The durable, service-protected profile cleanup journal described in ADR 0002. Current startup recovery validates the reserved GameDesk account marker, SID, exact expected profile path, and Windows profile state; it does not yet implement the ADR's full journal.
+- A signed MSI installer, safe upgrade/uninstall/rollback orchestration, and production signing.
+- Certificate lifecycle automation. The current LAN pilot uses a self-signed certificate and requires verified manual trust installation on Manager/Agent PCs when the certificate changes.
+- Encrypted backups. Current backup manifests and SHA-256 verification provide integrity checks, not confidentiality.
+- Physical Windows 10/11 acceptance on the shop's actual hardware and representative games, followed by a measured 50-client LAN/load test.
+- Android connected-mode integration and regression testing. The existing Android standalone app and its production update channel must remain unchanged until that separate phase is approved.
+- Refund workflows and a customer CRM/account-history module.
+
+The current package is an evaluation/pilot ZIP, not a production installer. Do not use it with real customer data or expose the server beyond a controlled LAN pilot.
 
 ## Central Game Depot
 
@@ -172,38 +191,21 @@ delta transfer and peer caching are later optimizations, not part of this first 
 Game files must only be distributed where the applicable game license and platform terms
 allow it; this mechanism does not bypass Steam, publisher, or other DRM/account checks.
 
-## Customer session data cleanup
+## Customer session data cleanup and profile isolation
 
-At session end or prepaid-time expiry, the server clears the stored customer display name
-while keeping the session's time, charge and event history for accounting. The Agent then
-clears the dedicated local workspace:
+At session start, the Agent provisions a uniquely named local standard account for that paid session, captures its SID, loads its Windows profile, and creates the approved game process under that user's token in the active interactive session. The game process is created suspended, assigned to an Agent-owned Windows Job Object with kill-on-close containment, and resumed only after containment succeeds.
+
+At session end, expiry, or loss of valid launch authorization, the Agent ends the contained process tree before unloading and deleting the disposable profile. The account is removed only after profile cleanup is verified. The separate GameDesk workspace under:
 
     %ProgramData%\GameDeskCyberSessions\<device-id>
 
-The directory is created by the Windows Agent under ProgramData. While a session
-is active, Authenticated Users receive Modify access so the Windows service and interactive
-Launcher/game process can use the same workspace. It is exposed to each launched game as
-the GAMEDESK_SESSION_DATA environment variable. The Launcher also redirects TEMP, TMP and
-XDG_CACHE_HOME into the workspace where applications honor those variables. Put
-session-specific downloads, temporary exports, browser data for a kiosk browser, and other
-customer-created temporary files in this workspace. After the Launcher observes session end, the Agent deletes the contents and recreates
-the empty directory with write access removed, then acknowledges cleanup to the server. The server refuses a new session until that acknowledgement is stored. This is also
-required on a PC's first startup after the privacy feature is installed, so old local
-session data cannot slip into a new customer's session.
-If the device is offline or cleanup fails, the new session remains blocked and cleanup is
-retried after the Agent reconnects.
+is also cleared and its completion is acknowledged to the server. If cleanup fails, the Agent reports the failure; the server keeps cleanup pending and blocks a new paid session until a verified completion or an explicit staff recovery decision.
 
-This deliberately does not recursively erase a complete Windows user profile, browser
-profiles used for persistent shop logins, Documents or Downloads outside this managed
-workspace, installed games, or game-save folders. Those locations can contain shop data,
-licenses, and data belonging to other users. For a true public-PC reset, use a dedicated kiosk Windows account and configure customer-
-facing applications to store per-session data in GAMEDESK_SESSION_DATA; do not point the
-workspace at a shared profile root. This managed workspace is not a general-purpose
-Windows profile reset, and applications must explicitly use it for their temporary data.
+The customer profile is disposable, but this is **not forensic secure erasure** and it does not remove data that a game or launcher intentionally writes outside the profile, such as machine-wide ProgramData, shared folders, external drives, cloud accounts, or server-side records. Such games need a reviewed per-game data policy before enforced privacy mode is claimed for them. The cleanup process must never delete the shop owner's Windows profile, shared shop data, installed games, the Cyber database, invoices, or audit history.
 
-Before the first real 50-PC rollout, validate one PC with the actual Agent service account,
-Launcher account, game install path, package, and file permissions. The current simulation
-does not prove physical 50-PC transfer throughput.
+Startup recovery currently looks for the reserved GameDesk temporary-account marker and verifies the account SID, exact expected profile path, reparse-point status, and Windows profile state before attempting cleanup. Mismatches, loaded profiles, and ambiguous paths are left untouched. The full durable, service-protected cleanup journal specified by ADR 0002 remains outstanding.
+
+The Windows CI integration tests exercise a real disposable standard account/profile and game process on a GitHub-hosted Windows runner. A physical test on the shop's own Windows edition, actual Agent service account, representative games, platform launchers, and real profile/data paths is still required before production use.
 
 ### Session extension
 
