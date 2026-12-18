@@ -26,11 +26,21 @@ try {
     # LAN mode must refuse to start without an enrolled TLS certificate.
     $env:GameDesk__Cyber__Tls__CertificateThumbprint = "0000000000000000000000000000000000000000"
     $missing = Start-Process -FilePath "dotnet" -ArgumentList @($serverDll) -WorkingDirectory $serverDirectory -PassThru -WindowStyle Hidden -RedirectStandardOutput $missingCertOut -RedirectStandardError $missingCertErr
-    if (-not $missing.WaitForExit(10000)) {
-        Stop-Process -Id $missing.Id -Force
-        throw "LAN mode stayed running without a TLS certificate; expected fail-closed startup."
+    # A cold .NET process on a hosted Windows runner can take longer than 10 seconds
+    # to initialize. Give fail-closed startup enough time to terminate before deciding
+    # that the server accepted an invalid certificate configuration.
+    if (-not $missing.WaitForExit(30000)) {
+        $missingOutText = if (Test-Path $missingCertOut) { Get-Content $missingCertOut -Raw } else { "" }
+        $missingErrText = if (Test-Path $missingCertErr) { Get-Content $missingCertErr -Raw } else { "" }
+        Stop-Process -Id $missing.Id -Force -ErrorAction SilentlyContinue
+        $missing.WaitForExit(10000) | Out-Null
+        throw ("LAN mode did not fail closed within 30 seconds when its TLS certificate was unavailable.{0}STDOUT:{0}{1}{0}STDERR:{0}{2}" -f [Environment]::NewLine, $missingOutText, $missingErrText)
     }
-    if ($missing.ExitCode -eq 0) { throw "LAN mode unexpectedly started without a TLS certificate." }
+    if ($missing.ExitCode -eq 0) {
+        $missingOutText = if (Test-Path $missingCertOut) { Get-Content $missingCertOut -Raw } else { "" }
+        $missingErrText = if (Test-Path $missingCertErr) { Get-Content $missingCertErr -Raw } else { "" }
+        throw ("LAN mode unexpectedly started without a TLS certificate.{0}STDOUT:{0}{1}{0}STDERR:{0}{2}" -f [Environment]::NewLine, $missingOutText, $missingErrText)
+    }
 
     $certificate = New-SelfSignedCertificate -Type SSLServerAuthentication -Subject "CN=localhost" -DnsName "localhost" -CertStoreLocation "Cert:\LocalMachine\My"
     $env:GameDesk__Cyber__Tls__CertificateThumbprint = $certificate.Thumbprint
