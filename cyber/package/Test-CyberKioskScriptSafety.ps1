@@ -62,7 +62,7 @@ Assert-Contains $setText 'SetDefaultShell\("explorer\.exe",\s*0\)' "setup retain
 # disabling Shell Launcher while unrelated shell entries still exist.
 Assert-Contains $restoreText 'WindowsBuiltInRole\]::Administrator' "restore requires elevation"
 Assert-Contains $restoreText 'FileAttributes\]::ReparsePoint' "restore rejects reparse points"
-Assert-Contains $restoreText 'S-1-5-11.*S-1-5-32-545.*S-1-1-0' "restore checks untrusted local groups"
+Assert-Contains $restoreText '(?s)S-1-5-11.*S-1-5-32-545.*S-1-1-0' "restore checks untrusted local groups"
 Assert-Contains $restoreText 'remainingEntries\.Count\s*-eq\s*0' "restore checks for remaining shell entries"
 Assert-Contains $restoreText 'Shell Launcher was left enabled' "restore preserves other shell configurations"
 Assert-Contains $restoreText 'RollbackFailed' "restore records failed recovery"
