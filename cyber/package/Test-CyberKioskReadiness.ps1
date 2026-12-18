@@ -43,8 +43,8 @@ $editionId = [string](Get-RegistryValue $cvPath "EditionID")
 $displayVersion = [string](Get-RegistryValue $cvPath "DisplayVersion")
 $editionText = ($productName + " " + $editionId).Trim()
 $isClient = ([int]$os.ProductType -eq 1)
-$assignedSupported = $isClient -and ($editionText -match "(?i)(\\bPro\\b|Professional|Enterprise|Education|IoT\\s*Enterprise)")
-$shellSupported = $isClient -and ($editionText -match "(?i)(Enterprise|Education|IoT\\s*Enterprise)")
+$assignedSupported = $isClient -and ($editionText -match "(?i)(\bPro\b|Professional|Enterprise|Education|IoT\s*Enterprise)")
+$shellSupported = $isClient -and ($editionText -match "(?i)(Enterprise|Education|IoT\s*Enterprise)")
 $anyKioskModeSupported = $assignedSupported -or $shellSupported
 if ($anyKioskModeSupported) {
     Add-ReadinessCheck "At least one supported kiosk mode" "Pass" "The detected edition supports at least one documented Windows kiosk technology."
