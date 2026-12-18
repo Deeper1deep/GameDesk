@@ -125,6 +125,9 @@ public sealed record CyberGameInstallationView(
     string WorkingDirectory,
     string Arguments,
     bool IsEnabled,
+    bool CustomerDataIsolationVerified,
+    string CustomerDataReviewNotes,
+    DateTimeOffset? CustomerDataReviewedAtUtc,
     DateTimeOffset UpdatedAtUtc);
 
 public sealed record CyberGameReleaseView(
@@ -377,11 +380,13 @@ public sealed class CyberApiClient : IDisposable
         string? workingDirectory,
         string? arguments,
         bool isEnabled,
+        bool customerDataIsolationVerified,
+        string customerDataReviewNotes,
         CancellationToken cancellationToken = default) =>
         SendAuthorizedAsync<CyberGameInstallationView>(
             HttpMethod.Put,
             $"api/v1/devices/{deviceId:D}/games/{gameId:D}/installation",
-            new { executablePath, workingDirectory, arguments, isEnabled },
+            new { executablePath, workingDirectory, arguments, isEnabled, customerDataIsolationVerified, customerDataReviewNotes },
             cancellationToken);
 
     public Task<CyberPricing> GetPricingAsync(CancellationToken cancellationToken = default) =>
