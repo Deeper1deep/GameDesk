@@ -110,6 +110,35 @@ try {
         throw "Tampered backup decryption left a plaintext extraction directory."
     }
 
+    # Removing a complete final data record and appending no authentic end record
+    # must be detected even when every remaining ciphertext chunk is valid.
+    $truncatedPath = Join-Path $testRoot "truncated-backup.gdbak"
+    Copy-Item -LiteralPath $encryptedPath -Destination $truncatedPath
+    $truncatedStream = [IO.File]::Open($truncatedPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    try {
+        if ($truncatedStream.Length -le 20) { throw "Encrypted backup was too short for end-record truncation testing." }
+        $truncatedStream.SetLength($truncatedStream.Length - 20)
+        $truncatedStream.Flush($true)
+    }
+    finally {
+        $truncatedStream.Dispose()
+    }
+
+    $truncationDestination = Join-Path $testRoot "TruncatedOutput"
+    $truncationRejected = $false
+    try {
+        Expand-CyberBackupDirectory -EncryptedFile $truncatedPath -DestinationDirectory $truncationDestination -PasswordBytes $passwordBytes | Out-Null
+    }
+    catch {
+        $truncationRejected = $_.Exception.Message -match "truncated|end marker|end record|unexpected end"
+    }
+    if (-not $truncationRejected) {
+        throw "Encrypted backup accepted a file truncated before its authenticated end record."
+    }
+    if (Test-Path -LiteralPath $truncationDestination) {
+        throw "Truncated backup decryption left a plaintext extraction directory."
+    }
+
     Write-Host "Encrypted backup tests passed: AES-256-GCM round-trip, multi-chunk stream, wrong-password rejection, and tamper detection." -ForegroundColor Green
 }
 finally {
