@@ -41,6 +41,10 @@ class StaffRepository(
     private val auth: AuthSessionProvider? = null,
     private val syncPolicy: SyncRoleProvider? = null,
 ) {
+    /** Voids persisted quick-access state when an account changes (set by the container). */
+    @Volatile
+    var sessionHooks: com.deeper.gamedesk.data.auth.SessionHooks? = null
+
     private val staffDao = db.staffDao()
     private val roleDao = db.staffRoleDao()
     private val sessionDao = db.staffSessionDao()
@@ -162,7 +166,7 @@ class StaffRepository(
             )
             audit.log(AuditAction.STAFF_CREDENTIAL_RESET, "staff", id, "name=${current.name}")
             Outcome.Ok(Unit)
-        }
+        }.also { if (it is Outcome.Ok) sessionHooks?.onStaffRevoked(id) }
     }
 
     /**
@@ -190,6 +194,7 @@ class StaffRepository(
         }
         // Deactivating yourself (another owner remains) signs you out at once.
         if (outcome is Outcome.Ok && auth?.state?.value?.staffId == id) auth.clearSession()
+        if (outcome is Outcome.Ok) sessionHooks?.onStaffRevoked(id)
         return outcome
     }
 

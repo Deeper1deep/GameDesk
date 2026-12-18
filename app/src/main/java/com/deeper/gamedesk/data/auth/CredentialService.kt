@@ -34,6 +34,8 @@ class CredentialService(
         const val SALT_BYTES = 16
         const val KEY_BITS = 256
         const val MIN_PASSCODE_LENGTH = 6
+        const val MIN_QUICK_PIN_LENGTH = 4
+        const val MAX_QUICK_PIN_LENGTH = 6
 
         /** credentialVersion of the PBKDF2 format written by this service. */
         const val CURRENT_VERSION = 1
@@ -50,6 +52,13 @@ class CredentialService(
     fun isValidPasscode(passcode: String): Boolean {
         val normalized = normalizeDigits(passcode)
         return normalized.length >= MIN_PASSCODE_LENGTH && normalized.all { it in '0'..'9' }
+    }
+
+    /** A quick PIN is [MIN_QUICK_PIN_LENGTH]..[MAX_QUICK_PIN_LENGTH] digits and nothing else. */
+    fun isValidQuickPin(pin: String): Boolean {
+        val normalized = normalizeDigits(pin)
+        return normalized.length in MIN_QUICK_PIN_LENGTH..MAX_QUICK_PIN_LENGTH &&
+            normalized.all { it in '0'..'9' }
     }
 
     /** Creates a fresh verifier for [passcode] with a new random salt. Caller validates format first. */

@@ -56,6 +56,12 @@ enum class SessionEndReason {
     SESSION_REPLACED,
     RECOVERY,
     APP_RESTART,
+
+    /** The session was locked (idle timeout, reboot, explicit lock); it resumes only with the quick PIN. */
+    LOCKED,
+
+    /** The employee chose "Switch user". */
+    SWITCHED,
 }
 
 /**

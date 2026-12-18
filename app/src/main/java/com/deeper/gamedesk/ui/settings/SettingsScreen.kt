@@ -678,6 +678,9 @@ private fun StaffCard(
             }
         } else {
             CurrentUserCard(state = StaffManageUiState(auth = state.auth, loaded = true))
+            com.deeper.gamedesk.ui.staff.QuickAccessCard(
+                isOwner = state.auth.roleType == com.deeper.gamedesk.data.auth.BuiltInRoles.OWNER_TYPE,
+            )
             GDCard(modifier = Modifier.fillMaxWidth()) {
                 SectionTitle(stringResource(R.string.staff_manage_title))
                 if (state.auth.can(AppPermission.MANAGE_STAFF)) {

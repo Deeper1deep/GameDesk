@@ -33,6 +33,10 @@ class AuthenticationRepository(
     private val syncPolicy: SyncRoleProvider? = null,
     private val credentialLockout: CredentialLockout? = null,
 ) {
+    /** Keeps the persisted smart session in step with sign-in/out (set by the container). */
+    @Volatile
+    var sessionHooks: SessionHooks? = null
+
     private val staffDao = db.staffDao()
     private val roleDao = db.staffRoleDao()
     private val sessionDao = db.staffSessionDao()
@@ -221,6 +225,7 @@ class AuthenticationRepository(
         // Only a fully authenticated sign-in clears the counter.
         lockout?.recordSuccess(subject)
         auth.beginSession(staff, role, sessionId, now)
+        sessionHooks?.onSignedIn(staff)
         return Outcome.Ok(Unit)
     }
 
@@ -246,6 +251,7 @@ class AuthenticationRepository(
             audit.log(AuditAction.STAFF_SIGNED_OUT, "staff", current.staffId, "name=${current.staffName}")
         }
         auth.clearSession()
+        sessionHooks?.onSignedOut()
         return Outcome.Ok(Unit)
     }
 
@@ -290,6 +296,7 @@ class AuthenticationRepository(
             )
         }
         auth.clearSession()
+        sessionHooks?.onStaffRevoked(staff.id)
         return Outcome.Ok(Unit)
     }
 

@@ -103,4 +103,31 @@
     <string name="perm_manage_station_pricing">تعديل أسعار الساعة والتسعير</string>
     <string name="perm_manage_suppliers">إدارة الموردين</string>
     <string name="perm_supplier_transactions">تسجيل مشتريات ومدفوعات الموردين</string>
+
+    <!-- Quick access: smart session, quick PIN, lock timeout -->
+    <string name="quick_unlock_title">التطبيق مقفل</string>
+    <string name="quick_unlock_no_pin">لا يوجد رمز سريع لهذا الحساب. استخدم «تبديل المستخدم» لتسجيل الدخول الكامل.</string>
+    <string name="quick_unlock_locked_seconds">محاولات خاطئة كثيرة. حاول بعد %1$d ثانية</string>
+    <string name="quick_switch_user">تبديل المستخدم</string>
+    <string name="quick_lock_now">قفل الآن</string>
+    <string name="quick_access_title">الدخول السريع</string>
+    <string name="quick_pin_set">الرمز السريع مفعّل لحسابك</string>
+    <string name="quick_pin_not_set">لم تضبط رمزًا سريعًا بعد</string>
+    <string name="quick_pin_create">ضبط رمز سريع</string>
+    <string name="quick_pin_change">تغيير الرمز السريع</string>
+    <string name="quick_pin_remove">إزالة الرمز السريع</string>
+    <string name="quick_pin_explain">رمز من 4 إلى 6 أرقام يفتح التطبيق بعد القفل، منفصل عن كلمة المرور. أدخل كلمة المرور الحالية للتأكيد.</string>
+    <string name="quick_current_passcode">كلمة المرور الحالية</string>
+    <string name="quick_new_pin">الرمز السريع الجديد</string>
+    <string name="quick_confirm_pin">تأكيد الرمز السريع</string>
+    <string name="quick_timeout_title">قفل التطبيق بعد</string>
+    <string name="quick_timeout_button">مهلة القفل: %1$s</string>
+    <string name="quick_timeout_immediately">فورًا</string>
+    <string name="quick_timeout_minutes">%1$d دقيقة</string>
+    <string name="msg_quick_pin_saved">تم حفظ الرمز السريع</string>
+    <string name="err_quick_pin_wrong">الرمز غير صحيح</string>
+    <string name="err_quick_pin_locked">محاولات كثيرة خاطئة. انتظر قليلًا</string>
+    <string name="err_quick_pin_unavailable">تعذّر الفتح بالرمز السريع. سجّل الدخول الكامل</string>
+    <string name="err_quick_pin_format">الرمز السريع يجب أن يكون من 4 إلى 6 أرقام</string>
+    <string name="err_quick_owner_only">تغيير مهلة القفل متاح للمالك فقط</string>
 </resources>

@@ -199,6 +199,10 @@ class BackupRepository(
 ) {
     private val dao = db.backupDao()
 
+    /** Voids persisted quick-access state after staff are replaced (set by the container). */
+    @Volatile
+    var sessionHooks: com.deeper.gamedesk.data.auth.SessionHooks? = null
+
     companion object {
         /** Largest backup accepted on import (about 20 MB). Checked while reading, not after. */
         const val MAX_BACKUP_BYTES = 20_000_000
@@ -629,6 +633,7 @@ class BackupRepository(
             // points at a different (credential-less) account, so it ends here.
             // The owner signs in again after recovering/resetting credentials.
             if (deviceMode == AuthenticationMode.STAFF_ACCOUNTS) auth?.clearSession()
+            sessionHooks?.onAllRevoked()
             auth?.refreshMode()
             Outcome.Ok(
                 BackupSummary(

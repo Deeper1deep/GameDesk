@@ -129,12 +129,12 @@ fun LockScreen(
     }
 }
 
-private const val MIN_PIN = 4
-private const val MAX_PIN = 8
+internal const val MIN_PIN = 4
+internal const val MAX_PIN = 8
 
 /** One dot per typed digit, over at least the four places every PIN has. The digits never show. */
 @Composable
-private fun PinDots(length: Int, error: Boolean) {
+internal fun PinDots(length: Int, error: Boolean) {
     val description = stringResource(R.string.lock_digits_entered, length)
     val filled = MaterialTheme.colorScheme.primary
     val outline = if (error) GameDeskTokens.colors.danger else MaterialTheme.colorScheme.outline
@@ -159,7 +159,7 @@ private fun PinDots(length: Int, error: Boolean) {
 }
 
 @Composable
-private fun PinPad(enabled: Boolean, onDigit: (String) -> Unit, onDelete: () -> Unit, onClear: () -> Unit) {
+internal fun PinPad(enabled: Boolean, onDigit: (String) -> Unit, onDelete: () -> Unit, onClear: () -> Unit) {
     // Keypads read 1-2-3 from the left, in Arabic too.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(

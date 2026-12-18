@@ -26,6 +26,8 @@ import com.deeper.gamedesk.data.repo.SettingsRepository
 import com.deeper.gamedesk.data.repo.StaffRepository
 import com.deeper.gamedesk.data.repo.StationRepository
 import com.deeper.gamedesk.data.repo.SupplierRepository
+import com.deeper.gamedesk.data.auth.QuickAccess
+import com.deeper.gamedesk.data.auth.QuickAccessStore
 import com.deeper.gamedesk.data.sync.KeystoreSecretStore
 import com.deeper.gamedesk.data.sync.SyncManager
 import com.deeper.gamedesk.data.sync.SyncRoleProvider
@@ -89,6 +91,23 @@ class AppContainer(context: Context) {
         database, time, audit, credentials, settings, auth, pinLockout, syncRole, credentialLockout,
     )
 
+    /**
+     * Smart session + quick PIN. The session record is encrypted with a non-extractable Keystore
+     * key; quick-PIN verifiers are salted hashes. Nothing here is a second login system.
+     */
+    val quickAccess = QuickAccess(
+        database, time, audit, credentials, auth,
+        QuickAccessStore(
+            context.getSharedPreferences("quick_access", Context.MODE_PRIVATE),
+            KeystoreSecretStore("gamedesk_quick_session"),
+        ),
+        credentialLockout,
+    ).also { hooks ->
+        authentication.sessionHooks = hooks
+        staff.sessionHooks = hooks
+        backup.sessionHooks = hooks
+    }
+
     /** Optional same-Wi-Fi sync: primary hosts snapshots, mirror is read-only. */
     val sync = SyncManager(
         context = appContext,
@@ -106,7 +125,10 @@ class AppContainer(context: Context) {
         // (APP_RESTART) and requires a fresh sign-in; in legacy mode this
         // only refreshes the mode. The in-memory state starts signed out
         // either way, so nothing is ever auto-authenticated.
-        appScope.launch { authentication.onColdStart() }
+        appScope.launch {
+            authentication.onColdStart()
+            quickAccess.restore()
+        }
         // An enabled primary hosts its snapshot server while the process
         // lives; a mirror or unconfigured device starts nothing.
         appScope.launch { sync.startIfEnabled() }
