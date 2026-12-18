@@ -99,14 +99,14 @@ try {
         throw "The Cyber ProgramData directory still inherits permissions."
     }
     $allowedDataPrincipals = @(
-        "NT AUTHORITY\\SYSTEM",
-        "BUILTIN\\Administrators",
-        "NT SERVICE\\GameDeskCyberServer"
+        "NT AUTHORITY\SYSTEM",
+        "BUILTIN\Administrators",
+        "NT SERVICE\GameDeskCyberServer"
     )
     $unsafeDataPrincipals = @(
-        "BUILTIN\\Users",
+        "BUILTIN\Users",
         "Everyone",
-        "NT AUTHORITY\\Authenticated Users"
+        "NT AUTHORITY\Authenticated Users"
     )
     $allowedDataRules = @($dataRootAcl.Access | Where-Object {
         $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow
