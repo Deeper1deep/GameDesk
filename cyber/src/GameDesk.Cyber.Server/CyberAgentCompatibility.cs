@@ -5,6 +5,9 @@ public sealed record AgentCompatibilityRequest(string AgentVersion, string ApiVe
 public static class CyberAgentCompatibility
 {
     public const string SupportedApiVersion = "1";
+    public const string MinimumSupportedApiVersion = "1";
+    public const string SupportedApiVersionHeader = "X-GameDesk-Supported-Api-Version";
+    public const string MinimumApiVersionHeader = "X-GameDesk-Minimum-Api-Version";
     public const string AgentVersionHeader = "X-GameDesk-Agent-Version";
     public const string ApiVersionHeader = "X-GameDesk-Api-Version";
 
