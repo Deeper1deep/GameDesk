@@ -24,7 +24,9 @@ public sealed record SaveCyberGameInstallationRequest(
     string ExecutablePath,
     string? WorkingDirectory,
     string? Arguments,
-    bool IsEnabled);
+    bool IsEnabled,
+    bool CustomerDataIsolationVerified,
+    string? CustomerDataReviewNotes);
 
 public sealed record CyberGameInstallationView(
     Guid GameId,
@@ -33,6 +35,9 @@ public sealed record CyberGameInstallationView(
     string WorkingDirectory,
     string Arguments,
     bool IsEnabled,
+    bool CustomerDataIsolationVerified,
+    string CustomerDataReviewNotes,
+    DateTimeOffset? CustomerDataReviewedAtUtc,
     DateTimeOffset UpdatedAtUtc);
 
 public sealed record AgentGameOption(
@@ -47,7 +52,8 @@ public sealed record AgentGameLaunchGrant(
     string GameName,
     string ExecutablePath,
     string WorkingDirectory,
-    string Arguments);
+    string Arguments,
+    bool CustomerDataIsolationVerified);
 
 public sealed class CyberGameService(
     CyberDbContext database,
@@ -133,9 +139,15 @@ public sealed class CyberGameService(
             ? Path.GetDirectoryName(executable)!
             : ValidateWindowsDirectoryPath(request.WorkingDirectory);
         var arguments = request.Arguments?.Trim() ?? string.Empty;
+        var reviewNotes = request.CustomerDataReviewNotes?.Trim() ?? string.Empty;
 
         if (arguments.Length > 1024 || arguments.Any(char.IsControl))
             throw new ArgumentException("Launch arguments are too long or contain invalid characters.");
+
+        if (request.CustomerDataIsolationVerified &&
+            (reviewNotes.Length is < 30 or > 500 || reviewNotes.Any(char.IsControl)))
+            throw new ArgumentException(
+                "A verified game requires 30 to 500 characters describing where its saves, caches, and user data were checked.");
 
         var gameExists = await database.Games.AnyAsync(
             x => x.Id == gameId, cancellationToken);
@@ -161,6 +173,11 @@ public sealed class CyberGameService(
         installation.WorkingDirectory = workingDirectory;
         installation.Arguments = arguments;
         installation.IsEnabled = request.IsEnabled;
+        installation.CustomerDataIsolationVerified = request.CustomerDataIsolationVerified;
+        installation.CustomerDataReviewNotes = request.CustomerDataIsolationVerified ? reviewNotes : string.Empty;
+        installation.CustomerDataReviewedAtUtc = request.CustomerDataIsolationVerified
+            ? timeProvider.GetUtcNow()
+            : null;
         installation.UpdatedAtUtc = timeProvider.GetUtcNow();
 
         await database.SaveChangesAsync(cancellationToken);
@@ -190,7 +207,8 @@ public sealed class CyberGameService(
             return [];
 
         return await database.GameInstallations.AsNoTracking()
-            .Where(x => x.DeviceId == deviceId && x.IsEnabled && x.Game.IsEnabled)
+            .Where(x => x.DeviceId == deviceId && x.IsEnabled && x.Game.IsEnabled &&
+                        x.CustomerDataIsolationVerified)
             .OrderBy(x => x.Game.SortOrder)
             .ThenBy(x => x.Game.Name)
             .Select(x => new AgentGameOption(
@@ -219,7 +237,8 @@ public sealed class CyberGameService(
                 x => x.DeviceId == deviceId &&
                      x.GameId == gameId &&
                      x.IsEnabled &&
-                     x.Game.IsEnabled,
+                     x.Game.IsEnabled &&
+                     x.CustomerDataIsolationVerified,
                 cancellationToken);
 
         if (installation is null)
@@ -231,7 +250,8 @@ public sealed class CyberGameService(
             installation.Game.Name,
             installation.ExecutablePath,
             installation.WorkingDirectory,
-            installation.Arguments);
+            installation.Arguments,
+            installation.CustomerDataIsolationVerified);
     }
 
     private static void ValidateGame(SaveCyberGameRequest request)
@@ -275,5 +295,6 @@ public sealed class CyberGameService(
     private static CyberGameInstallationView ToInstallationView(CyberGameInstallation installation) =>
         new(installation.GameId, installation.DeviceId, installation.ExecutablePath,
             installation.WorkingDirectory, installation.Arguments, installation.IsEnabled,
-            installation.UpdatedAtUtc);
+            installation.CustomerDataIsolationVerified, installation.CustomerDataReviewNotes,
+            installation.CustomerDataReviewedAtUtc, installation.UpdatedAtUtc);
 }
