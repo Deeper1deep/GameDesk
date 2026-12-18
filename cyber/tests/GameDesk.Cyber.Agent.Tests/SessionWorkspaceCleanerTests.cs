@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.Extensions.Logging.Abstractions;
 using GameDesk.Cyber.Agent.Services;
 using Xunit;
@@ -27,6 +29,9 @@ public sealed class SessionWorkspaceCleanerTests
             await File.WriteAllTextAsync(outsideMarker, "This file is outside the GameDesk session workspace.");
 
             cleaner.EnsureWorkspace(deviceId);
+            AssertNoAuthenticatedUserAllowRules(workspace);
+            AssertNoAuthenticatedUserAllowRules(Path.GetDirectoryName(workspace)!);
+
             var sessionMarker = Path.Combine(workspace, "customer-session-marker.txt");
             await File.WriteAllTextAsync(sessionMarker, "temporary customer data");
 
@@ -91,6 +96,21 @@ public sealed class SessionWorkspaceCleanerTests
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static void AssertNoAuthenticatedUserAllowRules(string directory)
+    {
+        var security = new DirectoryInfo(directory).GetAccessControl(AccessControlSections.Access);
+        var rules = security.GetAccessRules(
+            includeExplicit: true,
+            includeInherited: true,
+            targetType: typeof(SecurityIdentifier));
+
+        Assert.DoesNotContain(
+            rules.Cast<FileSystemAccessRule>(),
+            rule => rule.IdentityReference is SecurityIdentifier sid &&
+                    sid.Value == "S-1-5-11" &&
+                    rule.AccessControlType == AccessControlType.Allow);
     }
 
     [Fact]
