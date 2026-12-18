@@ -84,6 +84,8 @@ public sealed class CyberGameDepotDeploymentResilienceTests
         var clock = new MutableTimeProvider(now);
         var seeded = await SeedAsync(database, now);
         var service = CreateService(database, clock);
+        await service.DeployReleaseAsync(
+            seeded.Game.Id, seeded.Release.Id, null, CancellationToken.None);
         var claimed = await service.ClaimNextDeploymentAsync(seeded.AvailableDevice.Id, CancellationToken.None);
         Assert.NotNull(claimed);
 
