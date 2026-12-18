@@ -240,13 +240,6 @@ public sealed class CyberSessionService(
             return ToView(replay);
         }
 
-        var shift = await database.Shifts.SingleOrDefaultAsync(
-            x => x.OpenShiftKey == 1, cancellationToken);
-        if (shift is null)
-            throw new SessionServiceException(
-                SessionServiceError.ShiftNotOpen,
-                "Open a cashier shift before starting a customer session.");
-
         var pricing = await database.PricingSettings.SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
         if (pricing is null || pricing.HourlyRateMinor <= 0)
             throw new SessionServiceException(SessionServiceError.PricingNotConfigured, "Configure an hourly rate before starting sessions.");
@@ -276,6 +269,13 @@ public sealed class CyberSessionService(
             cancellationToken);
         if (activeExists)
             throw new SessionServiceException(SessionServiceError.AlreadyActive, "This device already has an active session.");
+
+        var shift = await database.Shifts.SingleOrDefaultAsync(
+            x => x.OpenShiftKey == 1, cancellationToken);
+        if (shift is null)
+            throw new SessionServiceException(
+                SessionServiceError.ShiftNotOpen,
+                "Open a cashier shift before starting a customer session.");
 
         if (!Enum.TryParse<BucketMode>(pricing.RoundingMode, true, out var bucketMode))
             throw new InvalidOperationException("Stored pricing rounding mode is invalid.");
