@@ -108,6 +108,42 @@ public sealed class CyberCheckoutServiceTests
     }
 
     [Fact]
+    public async Task GetCurrentShiftTranslatesAndReturnsOpenShiftOnSqlite()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<CyberDbContext>()
+            .UseSqlite(connection)
+            .Options;
+        await using var database = new CyberDbContext(options);
+        await database.Database.EnsureCreatedAsync();
+
+        var cashier = new CyberUser
+        {
+            UserName = "owner",
+            NormalizedUserName = "OWNER",
+            DisplayName = "Shop Owner",
+            PasswordVerifier = "test-verifier",
+            Role = CyberUserRole.Owner
+        };
+        database.Users.Add(cashier);
+        await database.SaveChangesAsync();
+
+        var service = new CyberCheckoutService(database, TimeProvider.System);
+        var opened = await service.OpenShiftAsync(1250, cashier.Id, CancellationToken.None);
+        var current = await service.GetCurrentShiftAsync(CancellationToken.None);
+
+        Assert.True(current.IsOpen);
+        Assert.Equal(opened.ShiftId, current.ShiftId);
+        Assert.Equal(1250, current.OpeningFloatMinor);
+
+        await service.CloseShiftAsync(1250, cashier.Id, CancellationToken.None);
+        var closed = await service.GetCurrentShiftAsync(CancellationToken.None);
+        Assert.False(closed.IsOpen);
+        Assert.Null(closed.ShiftId);
+    }
+
+    [Fact]
     public async Task CheckoutCannotUseANewShiftDifferentFromTheSessionShift()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");

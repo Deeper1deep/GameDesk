@@ -200,10 +200,11 @@ public sealed class CyberCheckoutService(
 
     public async Task<CyberShiftView> GetCurrentShiftAsync(CancellationToken cancellationToken)
     {
+        // OpenShiftKey is protected by a unique index, so there can be at most one
+        // open shift. Avoid ordering by DateTimeOffset: SQLite cannot translate that
+        // ordering consistently, which made this endpoint fail at query translation.
         var shift = await database.Shifts.AsNoTracking()
-            .Where(x => x.OpenShiftKey == 1)
-            .OrderByDescending(x => x.OpenedAtUtc)
-            .FirstOrDefaultAsync(cancellationToken);
+            .SingleOrDefaultAsync(x => x.OpenShiftKey == 1, cancellationToken);
         return shift is null
             ? new CyberShiftView(null, false, null, null, 0, 0, 0, 0, null, null, null)
             : await BuildShiftViewAsync(shift, cancellationToken);
