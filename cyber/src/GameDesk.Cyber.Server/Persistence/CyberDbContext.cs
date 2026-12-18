@@ -125,11 +125,18 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
 
         modelBuilder.Entity<CyberGameInstallation>(entity =>
         {
-            entity.ToTable("CyberGameInstallations");
+            entity.ToTable("CyberGameInstallations", table =>
+            {
+                table.HasCheckConstraint(
+                    "CK_CyberGameInstallations_CustomerDataReview",
+                    "CustomerDataIsolationVerified = 0 OR (length(trim(CustomerDataReviewNotes)) >= 30 AND CustomerDataReviewedAtUtc IS NOT NULL)");
+            });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.ExecutablePath).HasMaxLength(1024).IsRequired();
             entity.Property(x => x.WorkingDirectory).HasMaxLength(1024).IsRequired();
             entity.Property(x => x.Arguments).HasMaxLength(1024).IsRequired();
+            entity.Property(x => x.CustomerDataReviewNotes).HasMaxLength(500).IsRequired();
+            entity.Property(x => x.CustomerDataIsolationVerified).HasDefaultValue(false);
             entity.HasOne(x => x.Game).WithMany(x => x.Installations)
                 .HasForeignKey(x => x.GameId).OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(x => x.Device).WithMany().HasForeignKey(x => x.DeviceId)
