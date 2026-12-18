@@ -115,7 +115,7 @@ Startup recovery reads only journal entries, validates the live account marker a
 checks the exact registered profile path and Windows loaded/reference state, and leaves
 ambiguous or reparse-point paths untouched. Unjournaled Windows accounts are never
 removed. If journal state is corrupt or unresolved, the local Launcher pipe blocks new
-game launches. The new journal code still requires a successful Windows CI run.
+game launches. The protected journal and journal-driven recovery passed Windows Cyber CI on commit `8493bfff01eca731de827024fd2893da04bc8c10` (2026-12-18), including the real LocalSystem disposable-session lifecycle test and the separate Windows profile cleanup probe.
 
 These automated tests run on Windows CI, but they are not a substitute for acceptance
 testing on the actual Windows 10/11 PCs and game titles used by a shop. The guarantee
