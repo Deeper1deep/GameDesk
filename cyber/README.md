@@ -91,14 +91,18 @@ before any live customer or payment data is used.
 The Windows test package includes offline backup and restore scripts for the Server's
 SQLite database and Game Depot.
 
-Run elevated PowerShell 7 on the Server PC:
+Run elevated PowerShell 7 on the Server PC. Recommended encrypted workflow:
 
 ```powershell
-.\Backup-Cyber.ps1 -DestinationRoot "E:\GameDeskBackups"
-.\Test-CyberBackup.ps1 -BackupPath "E:\GameDeskBackups\GameDeskCyber-<timestamp>-<id>"
-.\Restore-Cyber.ps1 -BackupPath "E:\GameDeskBackups\GameDeskCyber-<timestamp>-<id>" -RollbackRoot "E:\GameDeskBackups\RestoreRollback"
-.\Get-CyberDiagnostics.ps1 -OutputPath "E:\GameDeskBackups\Cyber-Diagnostics.json"
+.\Backup-CyberEncrypted.ps1 -DestinationRoot "E:\GameDeskEncryptedBackups"
+.\Test-CyberBackupEncrypted.ps1 -EncryptedBackupPath "E:\GameDeskEncryptedBackups\GameDeskCyber-<timestamp>-<id>.gdbak"
+.\Restore-CyberEncrypted.ps1 -EncryptedBackupPath "E:\GameDeskEncryptedBackups\GameDeskCyber-<timestamp>-<id>.gdbak" -RollbackEncryptedRoot "E:\GameDeskEncryptedBackups\RestoreRollbacks"
+.\Get-CyberDiagnostics.ps1 -OutputPath "E:\GameDeskEncryptedBackups\Cyber-Diagnostics.json"
 ```
+
+Encrypted backup creation asks for a password and confirmation. Verification and restore ask for that same password. The restore command verifies authentication and the SHA-256 manifest before stopping the Server; it creates a pre-restore rollback snapshot and re-encrypts that snapshot before cleanup. If rollback encryption fails, the protected plaintext snapshot is retained under ProgramData and the command warns rather than deleting it.
+
+The plaintext Backup-Cyber.ps1 / Test-CyberBackup.ps1 / Restore-Cyber.ps1 commands remain available for legacy controlled workflows; they do not encrypt their output.
 
 - Backup stops the Server service while copying the SQLite database (including any
   SQLite sidecar files) and the Game Depot. It restarts the service if it was running.
@@ -111,9 +115,11 @@ Run elevated PowerShell 7 on the Server PC:
   fails after changes begin, it attempts to put the pre-restore snapshot back.
 - The scripts are manual operations; they do not yet schedule recurring backups.
   Use a different physical disk or protected network backup target where practical.
-- **Backups are not encrypted by these scripts.** The database can contain sensitive
-  customer and business records. Store the destination on an encrypted volume or
-  other access-controlled storage and limit who can read it.
+**Encrypted backups are now supported.** For off-machine or removable-media copies, use the encrypted commands below. They create a chunked AES-256-GCM authenticated container, derive a 256-bit key with PBKDF2-HMAC-SHA-256 (600,000 iterations), and authenticate every data chunk, the header, and the terminal record. The existing SHA-256 manifest is checked after authenticated decryption; it provides an additional file inventory/integrity check, not the encryption itself.
+
+The encryption password must be at least 12 UTF-8 bytes. It is prompted as a SecureString, is never written to the backup, and cannot be recovered if lost. Keep it in a password manager or separate secure location, not beside the backup.
+
+Encrypted commands keep short-lived plaintext staging under %ProgramData%\\GameDeskCyberEncryptedBackupStaging with ACLs limited to LocalSystem and local Administrators. The plaintext temporary archive and staging folders are deleted after success, but this is not forensic secure erasure. If encryption or cleanup fails, a verified plaintext staging copy may be retained in that protected directory and must be handled deliberately.
 - The backup contains the Server database and Game Depot only. It does not include
   the TLS private key/certificate store, Agent DPAPI identities, client-PC data,
   customer Windows profiles, or session workspaces. After moving the Server to a
@@ -149,7 +155,7 @@ The following are **not complete** and must remain release blockers until implem
 - Additional failure-injection coverage for corrupt journal content, ACL tampering, interrupted writes, and every cleanup transition. The LocalSystem/Administrators-protected lifecycle journal and journal-driven recovery are implemented; the new Windows CI run must pass before treating this change as verified.
 - A signed MSI installer, safe upgrade/uninstall/rollback orchestration, and production signing.
 - Certificate lifecycle automation. The current LAN pilot uses a self-signed certificate and requires verified manual trust installation on Manager/Agent PCs when the certificate changes.
-- Encrypted backups. Current backup manifests and SHA-256 verification provide integrity checks, not confidentiality.
+- Scheduled encrypted backups, password/key rotation, and a documented lost-password recovery policy. Authenticated encrypted manual backup/verify/restore commands are now implemented; they require an independently stored password and are not yet scheduled or remotely monitored.
 - Physical Windows 10/11 acceptance on the shop's actual hardware and representative games, followed by a measured 50-client LAN/load test.
 - Android connected-mode integration and regression testing. The existing Android standalone app and its production update channel must remain unchanged until that separate phase is approved.
 - Refund workflows and a customer CRM/account-history module.
