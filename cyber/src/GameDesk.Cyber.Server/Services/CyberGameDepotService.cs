@@ -410,9 +410,11 @@ public sealed class CyberGameDepotService(
         CompleteCyberGameDeploymentRequest request,
         CancellationToken cancellationToken)
     {
-        var deployment = await database.GameDeployments.SingleOrDefaultAsync(
-            x => x.Id == deploymentId && x.DeviceId == deviceId,
-            cancellationToken);
+        var deployment = await database.GameDeployments
+            .Include(x => x.Release)
+            .SingleOrDefaultAsync(
+                x => x.Id == deploymentId && x.DeviceId == deviceId,
+                cancellationToken);
         if (deployment is null || deployment.Status != CyberGameDeploymentStatus.Downloading ||
             deployment.LeaseExpiresAtUtc is null || deployment.LeaseExpiresAtUtc <= timeProvider.GetUtcNow())
             return false;
@@ -424,6 +426,23 @@ public sealed class CyberGameDepotService(
         deployment.CompletedAtUtc = timeProvider.GetUtcNow();
         deployment.LeaseExpiresAtUtc = null;
         deployment.UpdatedAtUtc = deployment.CompletedAtUtc.Value;
+
+        if (request.Succeeded)
+        {
+            // A different package version can introduce new save/cache paths. The
+            // previous version's privacy approval must never authorize the new build.
+            var installation = await database.GameInstallations.SingleOrDefaultAsync(
+                x => x.DeviceId == deviceId && x.GameId == deployment.Release.GameId,
+                cancellationToken);
+            if (installation is not null)
+            {
+                installation.CustomerDataIsolationVerified = false;
+                installation.CustomerDataReviewNotes = string.Empty;
+                installation.CustomerDataReviewedAtUtc = null;
+                installation.UpdatedAtUtc = deployment.CompletedAtUtc.Value;
+            }
+        }
+
         await database.SaveChangesAsync(cancellationToken);
         return true;
     }
