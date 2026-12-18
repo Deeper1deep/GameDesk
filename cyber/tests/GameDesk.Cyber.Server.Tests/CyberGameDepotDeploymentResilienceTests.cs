@@ -84,18 +84,18 @@ public sealed class CyberGameDepotDeploymentResilienceTests
         var clock = new MutableTimeProvider(now);
         var seeded = await SeedAsync(database, now);
         var service = CreateService(database, clock);
-        var claimed = await service.ClaimNextDeploymentAsync(seeded.HungDevice.Id, CancellationToken.None);
+        var claimed = await service.ClaimNextDeploymentAsync(seeded.AvailableDevice.Id, CancellationToken.None);
         Assert.NotNull(claimed);
 
         clock.Advance(TimeSpan.FromMinutes(10));
         Assert.True(await service.RenewDeploymentLeaseAsync(
-            seeded.HungDevice.Id, claimed!.DeploymentId, CancellationToken.None));
+            seeded.AvailableDevice.Id, claimed!.DeploymentId, CancellationToken.None));
         var firstRenewal = await database.GameDeployments.SingleAsync(x => x.Id == claimed.DeploymentId);
         Assert.Equal(now.AddMinutes(25), firstRenewal.LeaseExpiresAtUtc);
 
         clock.Advance(TimeSpan.FromMinutes(10));
         Assert.True(await service.RenewDeploymentLeaseAsync(
-            seeded.HungDevice.Id, claimed.DeploymentId, CancellationToken.None));
+            seeded.AvailableDevice.Id, claimed.DeploymentId, CancellationToken.None));
         var secondRenewal = await database.GameDeployments.SingleAsync(x => x.Id == claimed.DeploymentId);
         Assert.Equal(now.AddMinutes(35), secondRenewal.LeaseExpiresAtUtc);
     }
