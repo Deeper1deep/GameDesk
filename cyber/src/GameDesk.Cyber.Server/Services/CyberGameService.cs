@@ -71,7 +71,7 @@ public sealed class CyberGameService(
 
         return games.Select(x => new CyberGameCatalogItem(
             x.Id, x.Name, x.Description, x.Category, x.SortOrder, x.IsEnabled,
-            x.Installations.Count(i => i.IsEnabled))).ToList();
+            x.Installations.Count(i => i.IsEnabled && i.CustomerDataIsolationVerified))).ToList();
     }
 
     public async Task<CyberGameCatalogItem> CreateAsync(
@@ -125,7 +125,7 @@ public sealed class CyberGameService(
         game.UpdatedAtUtc = timeProvider.GetUtcNow();
 
         await database.SaveChangesAsync(cancellationToken);
-        return ToCatalogItem(game, game.Installations.Count(x => x.IsEnabled));
+        return ToCatalogItem(game, game.Installations.Count(x => x.IsEnabled && x.CustomerDataIsolationVerified));
     }
 
     public async Task<CyberGameInstallationView?> SaveInstallationAsync(
