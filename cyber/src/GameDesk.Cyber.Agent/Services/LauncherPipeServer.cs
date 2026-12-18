@@ -4,6 +4,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
+using GameDesk.Cyber.Domain.Launching;
 
 namespace GameDesk.Cyber.Agent.Services;
 
@@ -96,7 +97,7 @@ public sealed class LauncherPipeServer(
         };
 
         using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        requestTimeout.CancelAfter(TimeSpan.FromSeconds(45));
+        requestTimeout.CancelAfter(CyberLaunchTimeout.Default);
         var line = await reader.ReadLineAsync(requestTimeout.Token);
         if (string.IsNullOrWhiteSpace(line) || line.Length > 4096)
         {
