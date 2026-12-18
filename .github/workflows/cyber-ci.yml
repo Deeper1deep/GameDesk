@@ -45,6 +45,17 @@ jobs:
         shell: pwsh
         run: ./cyber/package/Test-ServerServiceInstall.ps1
 
+      - name: Discover AppLocker kiosk readiness without changing Windows policy
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:RUNNER_TEMP "gamedesk-applocker-readiness.json"
+          ./cyber/package/Test-CyberAppLockerReadiness.ps1 -OutputPath $report | Out-Null
+          $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
+          if ($result.safety.mode -ne "ReadOnly" -or $result.safety.changedAppLockerPolicy -or $result.safety.changedApplicationIdentityService) {
+            throw "AppLocker readiness discovery violated its read-only contract."
+          }
+          Write-Host "AppLocker readiness report generated. Unknown=$($result.summary.unknown); Warnings=$($result.summary.warnings)"
+
       - name: Restore Windows Manager
         working-directory: cyber
         run: dotnet restore src/GameDesk.Cyber.Manager/GameDesk.Cyber.Manager.csproj
