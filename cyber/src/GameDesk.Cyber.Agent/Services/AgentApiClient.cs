@@ -80,7 +80,8 @@ public sealed record AgentGameLaunchGrant(
     string GameName,
     string ExecutablePath,
     string WorkingDirectory,
-    string Arguments);
+    string Arguments,
+    bool CustomerDataIsolationVerified);
 
 public sealed record DeviceHeartbeatRequest(
     bool HasActiveSession,
