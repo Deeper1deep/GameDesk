@@ -302,7 +302,7 @@ public sealed class DisposableCustomerSessionRunnerTests
 
         const string gameDeskComment = "Temporary GameDesk Cyber customer session account";
         var markedAccount = CreateLocalTestUser(gameDeskComment);
-        var unrelatedAccount = CreateLocalTestUser("Not a GameDesk account", "SHOP_");
+        var unrelatedAccount = CreateLocalTestUser("Not a GameDesk account", "GDC_");
         var recoveryRoot = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "GameDeskCyberDisposableSessionRecoveryTests",
@@ -311,8 +311,6 @@ public sealed class DisposableCustomerSessionRunnerTests
         var runner = new DisposableCustomerSessionRunner(
             NullLogger<DisposableCustomerSessionRunner>.Instance,
             journal);
-        var recoveryDeviceId = Guid.NewGuid();
-        var recoverySessionId = Guid.NewGuid();
         LoadedTestProfile? loadedProfile = null;
         string? markedAccountSid = null;
         string? markedProfilePath = null;
@@ -323,26 +321,22 @@ public sealed class DisposableCustomerSessionRunnerTests
             markedProfilePath = loadedProfile.ProfilePath;
             Array.Clear(markedAccount.Password);
             markedAccountSid = GetAccountSidForTest(markedAccount.Name);
-            journal.Upsert(new CustomerProfileJournalEntry(
-                recoveryDeviceId,
-                recoverySessionId,
-                markedAccount.Name,
-                markedAccountSid,
-                LogonSid: null,
-                InteractiveSessionId: null,
-                ProfilePath: markedProfilePath,
-                LifecycleState: "ProfileLoaded",
-                UpdatedAtUtc: DateTimeOffset.UtcNow));
 
             using (var registration = Registry.LocalMachine.OpenSubKey(
                        @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + markedAccountSid))
                 Assert.NotNull(registration);
 
-            // A live/loaded customer profile must never be removed by recovery.
+            // Simulate an upgrade from a version that created marked GDC_ accounts
+            // but did not write a customer-profile journal.
             var liveRecoveryCount = await runner.RecoverAbandonedCustomerProfilesAsync();
             Assert.Equal(0, liveRecoveryCount);
             Assert.True(Directory.Exists(loadedProfile.ProfilePath));
             Assert.True(AccountExists(markedAccount.Name));
+            var migrated = Assert.Single(journal.ReadAll().Where(entry => string.Equals(entry.AccountName, markedAccount.Name, StringComparison.OrdinalIgnoreCase)));
+            Assert.Equal(markedAccount.Name, migrated.AccountName);
+            Assert.Equal(markedAccountSid, migrated.Sid);
+            Assert.Equal("RecoveryPending", migrated.LifecycleState);
+            Assert.DoesNotContain(journal.ReadAll(), entry => string.Equals(entry.AccountName, unrelatedAccount.Name, StringComparison.OrdinalIgnoreCase));
 
             // Once the profile is safely unloaded, the same marked orphan is eligible.
             var abandonedProfilePath = loadedProfile.ProfilePath;
@@ -359,7 +353,7 @@ public sealed class DisposableCustomerSessionRunnerTests
             Assert.False(AccountExists(markedAccount.Name),
                 "The marked orphaned GameDesk account must be removed.");
             Assert.True(AccountExists(unrelatedAccount.Name),
-                "Recovery must not remove an unrelated local Windows account.");
+                "Recovery must not remove a GDC_-prefixed account without the exact GameDesk ownership marker.");
             Assert.Empty(journal.ReadAll());
         }
         finally

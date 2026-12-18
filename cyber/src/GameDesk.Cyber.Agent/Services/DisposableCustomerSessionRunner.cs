@@ -60,17 +60,17 @@ public sealed class DisposableCustomerSessionRunner(
             gate.Wait();
             try
             {
-                var entries = journal.ReadAll();
+                var entries = journal.ReadAll().ToList();
                 var journaledNames = entries
                     .Select(entry => entry.AccountName)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var reservedAccounts = EnumerateReservedCustomerAccounts()
+                var managedAccounts = EnumerateReservedCustomerAccounts()
+                    .Where(IsGameDeskManagedCustomerAccount)
                     .ToDictionary(account => account.Name, account => account.Comment, StringComparer.OrdinalIgnoreCase);
 
-                // A temporary-looking local account without a matching journal entry
-                // means recovery ownership was lost or modified. Never delete it by
-                // guessing, but do keep the local game-launch pipe closed.
-                if (reservedAccounts.Keys.Any(accountName => !journaledNames.Contains(accountName)))
+                // A GDC_ prefix alone is not proof of ownership. Only the exact
+                // GameDesk account marker identifies disposable accounts created by this Agent.
+                if (managedAccounts.Keys.Any(accountName => !journaledNames.Contains(accountName)))
                     return true;
 
                 return entries.Any(entry =>
@@ -78,7 +78,7 @@ public sealed class DisposableCustomerSessionRunner(
                     entry.DeviceId != customerProfile.DeviceId ||
                     entry.SessionId != customerProfile.SessionId ||
                     entry.LifecycleState is not ("ProfileLoaded" or "Active") ||
-                    !reservedAccounts.TryGetValue(entry.AccountName, out var accountComment) ||
+                    !managedAccounts.TryGetValue(entry.AccountName, out var accountComment) ||
                     !string.Equals(accountComment, DisposableAccountComment, StringComparison.Ordinal) ||
                     !string.Equals(TryGetAccountSidByName(entry.AccountName), entry.Sid, StringComparison.Ordinal));
             }
@@ -127,8 +127,8 @@ public sealed class DisposableCustomerSessionRunner(
     }
 
     /// <summary>
-    /// Recovers only disposable accounts recorded in the protected lifecycle journal.
-    /// Unjournaled Windows accounts are never removed by this method.
+    /// Migrates marked legacy disposable accounts into the protected journal, then
+    /// recovers only accounts whose ownership and unloaded profile can be verified.
     /// </summary>
     public async Task<int> RecoverAbandonedCustomerProfilesAsync(CancellationToken cancellationToken = default)
     {
@@ -151,13 +151,68 @@ public sealed class DisposableCustomerSessionRunner(
     private int RecoverAbandonedCustomerProfilesCore(CancellationToken cancellationToken)
     {
         var profilesDirectory = GetProfilesDirectory();
-        var markedAccounts = EnumerateReservedCustomerAccounts()
+        var discoveredAccounts = EnumerateReservedCustomerAccounts();
+        var markedAccounts = discoveredAccounts
             .ToDictionary(x => x.Name, x => x.Comment, StringComparer.OrdinalIgnoreCase);
-        var entries = journal.ReadAll();
+        var entries = journal.ReadAll().ToList();
         var journaledNames = entries
             .Select(entry => entry.AccountName)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var unjournaledAccounts = markedAccounts.Keys
+
+        // Older Agent releases created GDC_ accounts before the protected journal
+        // existed. Migrate only accounts carrying our exact ownership marker.
+        // Prefix-only matches may be legitimate local accounts and are ignored.
+        var legacyAccounts = discoveredAccounts
+            .Where(IsGameDeskManagedCustomerAccount)
+            .Where(account => !journaledNames.Contains(account.Name))
+            .ToArray();
+        foreach (var legacyAccount in legacyAccounts)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var sid = TryGetAccountSidByName(legacyAccount.Name);
+            if (string.IsNullOrWhiteSpace(sid) ||
+                !Regex.IsMatch(sid, @"^S-1-5-21-(\d+-){2}\d+-\d+$", RegexOptions.CultureInvariant))
+            {
+                logger.LogWarning("Skipped legacy GameDesk account {AccountName}: its local SID could not be verified.", legacyAccount.Name);
+                continue;
+            }
+
+            var hasRegisteredProfile = TryGetRegisteredProfilePath(sid, out var registeredProfilePath);
+            if (hasRegisteredProfile && string.IsNullOrWhiteSpace(registeredProfilePath))
+            {
+                logger.LogWarning("Skipped legacy GameDesk account {AccountName}: Windows returned an invalid registered profile path.", legacyAccount.Name);
+                continue;
+            }
+
+            var profilePath = hasRegisteredProfile
+                ? registeredProfilePath!
+                : Path.Combine(profilesDirectory, legacyAccount.Name);
+            profilePath = Path.GetFullPath(profilePath);
+            if (!IsPathWithin(profilePath, profilesDirectory))
+            {
+                logger.LogWarning("Skipped legacy GameDesk account {AccountName}: its profile path is outside the Windows profiles directory.", legacyAccount.Name);
+                continue;
+            }
+
+            var migratedEntry = new CustomerProfileJournalEntry(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                legacyAccount.Name,
+                sid,
+                LogonSid: null,
+                InteractiveSessionId: null,
+                ProfilePath: profilePath,
+                LifecycleState: "RecoveryPending",
+                UpdatedAtUtc: DateTimeOffset.UtcNow);
+            journal.Upsert(migratedEntry);
+            entries.Add(migratedEntry);
+            journaledNames.Add(legacyAccount.Name);
+            logger.LogInformation("Migrated legacy GameDesk customer account {AccountName} into the protected recovery journal.", legacyAccount.Name);
+        }
+
+        var unjournaledAccounts = discoveredAccounts
+            .Where(IsGameDeskManagedCustomerAccount)
+            .Select(account => account.Name)
             .Where(accountName => !journaledNames.Contains(accountName))
             .ToArray();
         if (unjournaledAccounts.Length > 0)
@@ -1508,6 +1563,10 @@ public sealed class DisposableCustomerSessionRunner(
         name is { Length: 16 } &&
         name.StartsWith("GDC_", StringComparison.Ordinal) &&
         name.AsSpan(4).ToString().All(Uri.IsHexDigit);
+
+    private static bool IsGameDeskManagedCustomerAccount((string Name, string Comment) account) =>
+        IsDisposableCustomerAccountName(account.Name) &&
+        string.Equals(account.Comment, DisposableAccountComment, StringComparison.Ordinal);
 
     private static string GetProfilesDirectory()
     {
