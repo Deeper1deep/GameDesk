@@ -1,4 +1,5 @@
 using GameDesk.Cyber.Server.Domain;
+using GameDesk.Cyber.Domain.Sessions;
 using GameDesk.Cyber.Server.Persistence;
 using GameDesk.Cyber.Server.Services;
 using Microsoft.Data.Sqlite;
@@ -183,6 +184,97 @@ public sealed class CyberGameServiceCustomerDataReviewTests
         });
 
         await Assert.ThrowsAsync<DbUpdateException>(() => database.SaveChangesAsync());
+    }
+
+    [Fact]
+    public async Task AvailableGamesAndLaunchGrantsExcludeUnreviewedInstallations()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<CyberDbContext>().UseSqlite(connection).Options;
+        await using var database = new CyberDbContext(options);
+        await database.Database.EnsureCreatedAsync();
+
+        var now = DateTimeOffset.UtcNow;
+        var timeSource = new FixedTimeSource(now.ToUnixTimeMilliseconds(), 50_000, 7);
+        var device = new CyberDevice
+        {
+            DeviceCode = "LAUNCH-REVIEW-TEST",
+            DisplayName = "Launch Review PC",
+            MachineName = "LAUNCH-REVIEW-TEST",
+            OperatingSystem = "Windows",
+            AgentVersion = "test",
+            LauncherVersion = "test",
+            SessionCleanupPending = false
+        };
+        var reviewedGame = new CyberGame
+        {
+            Name = "Reviewed Game",
+            Description = "Approved title",
+            Category = "Test",
+            IsEnabled = true
+        };
+        var unreviewedGame = new CyberGame
+        {
+            Name = "Unreviewed Game",
+            Description = "Blocked title",
+            Category = "Test",
+            IsEnabled = true
+        };
+        database.Devices.Add(device);
+        database.Games.AddRange(reviewedGame, unreviewedGame);
+        database.Sessions.Add(new CyberSession
+        {
+            Device = device,
+            Status = CyberSessionStatus.Running,
+            StartedAtUtc = now,
+            LastResumedAtUtc = now,
+            AccumulatedActiveMilliseconds = 0,
+            HourlyRateMinor = 100,
+            MinimumChargeMinor = 0,
+            RoundingBucketMilliseconds = 60_000,
+            RoundingMode = "Nearest",
+            RunningSinceWallMilliseconds = timeSource.WallMilliseconds,
+            RunningSinceMonotonicMilliseconds = timeSource.MonotonicMilliseconds,
+            RunningSinceBootId = timeSource.BootId
+        });
+        database.GameInstallations.AddRange(
+            new CyberGameInstallation
+            {
+                Device = device,
+                Game = reviewedGame,
+                ExecutablePath = Path.Combine(Environment.SystemDirectory, "notepad.exe"),
+                WorkingDirectory = Environment.SystemDirectory,
+                CustomerDataIsolationVerified = true,
+                CustomerDataReviewNotes =
+                    "Checked user profile, LocalAppData and HKCU; no shared machine-wide save/cache paths observed.",
+                CustomerDataReviewedAtUtc = now
+            },
+            new CyberGameInstallation
+            {
+                Device = device,
+                Game = unreviewedGame,
+                ExecutablePath = Path.Combine(Environment.SystemDirectory, "write.exe"),
+                WorkingDirectory = Environment.SystemDirectory,
+                CustomerDataIsolationVerified = false
+            });
+        await database.SaveChangesAsync();
+
+        var sessions = new CyberSessionService(database, timeSource, TimeProvider.System);
+        var service = new CyberGameService(database, sessions, TimeProvider.System);
+
+        var available = await service.GetAvailableGamesForDeviceAsync(device.Id, CancellationToken.None);
+        var onlyAvailable = Assert.Single(available);
+        Assert.Equal(reviewedGame.Id, onlyAvailable.GameId);
+
+        var reviewedGrant = await service.AuthorizeLaunchAsync(
+            device.Id, reviewedGame.Id, CancellationToken.None);
+        Assert.NotNull(reviewedGrant);
+        Assert.True(reviewedGrant.CustomerDataIsolationVerified);
+
+        var blockedGrant = await service.AuthorizeLaunchAsync(
+            device.Id, unreviewedGame.Id, CancellationToken.None);
+        Assert.Null(blockedGrant);
     }
 
     private static async Task<(CyberDevice Device, CyberGame Game)> SeedGameAndDeviceAsync(
