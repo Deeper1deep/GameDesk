@@ -11,7 +11,6 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
 {
     private static readonly object AccessLock = new();
     private static readonly HashSet<string> PreparedSharedRoots = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> WritableDirectories = new(StringComparer.OrdinalIgnoreCase);
     public static string GetWorkspaceDirectory(Guid deviceId)
     {
         if (deviceId == Guid.Empty)
@@ -41,14 +40,11 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
         if ((attributes & FileAttributes.ReparsePoint) != 0)
             throw new IOException("The session workspace root cannot be a symbolic link or junction.");
 
+        // The customer game writes to its disposable Windows profile. The
+        // ProgramData workspace is Agent-owned recovery/cleanup storage and must
+        // not be writable by every local authenticated user.
         lock (AccessLock)
-        {
-            if (WritableDirectories.Contains(path))
-                return;
-
-            EnsureDirectoryAccess(path, "M");
-            WritableDirectories.Add(path);
-        }
+            EnsureRestrictedDirectoryAccess(path);
     }
 
     private static void EnsureSharedRoot(string sharedRoot)
@@ -85,8 +81,7 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
                 "/inheritance:r",
                 "/grant:r",
                 "*S-1-5-18:(OI)(CI)F",
-                "*S-1-5-32-544:(OI)(CI)F",
-                "*S-1-5-11:(OI)(CI)RX"
+                "*S-1-5-32-544:(OI)(CI)F"
             }
         }) ?? throw new IOException("Windows could not start icacls to secure the session data root.");
 
@@ -100,7 +95,7 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
             throw new IOException("Windows could not apply the restricted session data root ACL.");
     }
 
-    private static void EnsureDirectoryAccess(string path, string rights)
+    private static void EnsureRestrictedDirectoryAccess(string path)
     {
         var icaclsPath = Path.Combine(Environment.SystemDirectory, "icacls.exe");
         using var process = Process.Start(new ProcessStartInfo
@@ -111,19 +106,21 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
             ArgumentList =
             {
                 path,
-                "/grant",
-                $"*S-1-5-11:(OI)(CI){rights}"
+                "/inheritance:r",
+                "/grant:r",
+                "*S-1-5-18:(OI)(CI)F",
+                "*S-1-5-32-544:(OI)(CI)F"
             }
-        }) ?? throw new IOException("Windows could not start icacls to provision the session workspace.");
+        }) ?? throw new IOException("Windows could not start icacls to restrict the session workspace.");
 
         if (!process.WaitForExit(10_000))
         {
             process.Kill(entireProcessTree: true);
-            throw new IOException("Windows timed out while provisioning session workspace permissions.");
+            throw new IOException("Windows timed out while restricting session workspace permissions.");
         }
 
         if (process.ExitCode != 0)
-            throw new IOException("Windows could not apply the required session workspace permissions.");
+            throw new IOException("Windows could not restrict the session workspace to Agent and administrator access.");
     }
 
     public Task ClearAsync(Guid deviceId, CancellationToken cancellationToken)
@@ -136,22 +133,21 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
         if ((attributes & FileAttributes.ReparsePoint) != 0)
             throw new IOException("The session workspace root cannot be a symbolic link or junction.");
 
+        // Revoke all interactive-user access before enumerating or deleting entries.
+        // This prevents a customer process from racing cleanup by replacing a child
+        // directory with a junction while the service is walking the workspace.
+        lock (AccessLock)
+            EnsureRestrictedDirectoryAccess(root);
+
         foreach (var entry in Directory.EnumerateFileSystemEntries(root))
         {
             cancellationToken.ThrowIfCancellationRequested();
             DeleteEntryWithoutFollowingLinks(entry);
         }
 
-        // Recreate the empty directory so the temporary Modify ACL is removed.
-        // It inherits only the shared parent's read/traverse permission while idle.
-        Directory.Delete(root, recursive: false);
-        Directory.CreateDirectory(root);
-
-        lock (AccessLock)
-            WritableDirectories.Remove(root);
-
+        // Keep the empty directory with its restricted LocalSystem/Administrators ACL.
         logger.LogInformation(
-            "Cleared and locked the GameDesk-managed session workspace for device {DeviceId}.",
+            "Cleared and locked the Agent-owned session workspace for device {DeviceId}.",
             deviceId);
         return Task.CompletedTask;
     }
