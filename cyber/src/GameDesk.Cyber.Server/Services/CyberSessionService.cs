@@ -170,12 +170,9 @@ public sealed class CyberSessionService(
                     continue;
 
                 var effectiveLimit = checked(baseLimit.Value + session.ExtraPurchasedMilliseconds);
-                // Keep a short extension window after the displayed countdown reaches
-                // zero. The extension endpoint can then renew the still-running session
-                // instead of racing this worker and losing to an automatic close.
-                const long extensionGraceMilliseconds = 60_000;
-                var expiryThreshold = checked(effectiveLimit + extensionGraceMilliseconds);
-                if (effectiveLimit <= 0 || activeMilliseconds < expiryThreshold)
+                // Expire at the purchased limit. The extension endpoint can revive
+                // an automatically expired session during its short grace window.
+                if (effectiveLimit <= 0 || activeMilliseconds < effectiveLimit)
                     continue;
 
                 // Cap billing at the effective purchased limit, not the original plan.
@@ -378,11 +375,49 @@ public sealed class CyberSessionService(
             return ToView(session);
         }
 
-        if (session.Status is not (CyberSessionStatus.Running or CyberSessionStatus.Paused))
+        const long extensionGraceMilliseconds = 60_000;
+        var renewingJustExpiredSession = false;
+        long activeMilliseconds;
+        if (session.Status is CyberSessionStatus.Running or CyberSessionStatus.Paused)
+        {
+            var state = ToClockState(session);
+            activeMilliseconds = SessionClock.ActiveMilliseconds(state, timeSource);
+        }
+        else if (session.Status == CyberSessionStatus.Completed &&
+                 session.Device.SessionCleanupPending &&
+                 session.EndedAtUtc is { } endedAt &&
+                 timeProvider.GetUtcNow() - endedAt <= TimeSpan.FromMilliseconds(extensionGraceMilliseconds) &&
+                 await database.SessionEvents.AnyAsync(
+                     x => x.SessionId == session.Id && x.EventType == "Expired",
+                     cancellationToken))
+        {
+            // The expiry worker must still close prepaid sessions at zero. A cashier
+            // can renew one during the grace window, provided cleanup has not completed.
+            renewingJustExpiredSession = true;
+            activeMilliseconds = session.AccumulatedActiveMilliseconds;
+        }
+        else
+        {
             throw new SessionServiceException(SessionServiceError.InvalidState, "This session has already ended and can no longer be extended.");
+        }
 
-        var state = ToClockState(session);
-        var activeMilliseconds = SessionClock.ActiveMilliseconds(state, timeSource);
+        if (renewingJustExpiredSession)
+        {
+            session.Status = CyberSessionStatus.Running;
+            session.EndedAtUtc = null;
+            session.FinalPlayChargeMinor = null;
+            session.RunningSinceWallMilliseconds = timeSource.WallMilliseconds;
+            session.RunningSinceMonotonicMilliseconds = timeSource.MonotonicMilliseconds;
+            session.RunningSinceBootId = timeSource.BootId;
+            session.Device.SessionCleanupPending = false;
+            session.Device.SessionCleanupPendingSinceUtc = null;
+            session.Device.SessionCleanupStalledAtUtc = null;
+            session.Device.SessionCleanupLastError = null;
+            session.Device.SessionCleanupOverrideAtUtc = null;
+            session.Device.SessionCleanupOverrideReason = null;
+            if (session.Device.Status == CyberDeviceStatus.Online)
+                session.Device.Status = CyberDeviceStatus.Busy;
+        }
         if (session.PlannedDurationMilliseconds is null &&
             session.ExtraPurchasedMilliseconds == 0 &&
             session.ExtensionBaseActiveMilliseconds is null)
