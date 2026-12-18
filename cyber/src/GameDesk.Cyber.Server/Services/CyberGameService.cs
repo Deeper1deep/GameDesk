@@ -144,11 +144,6 @@ public sealed class CyberGameService(
         if (arguments.Length > 1024 || arguments.Any(char.IsControl))
             throw new ArgumentException("Launch arguments are too long or contain invalid characters.");
 
-        if (request.CustomerDataIsolationVerified &&
-            (reviewNotes.Length is < 30 or > 500 || reviewNotes.Any(char.IsControl)))
-            throw new ArgumentException(
-                "A verified game requires 30 to 500 characters describing where its saves, caches, and user data were checked.");
-
         var gameExists = await database.Games.AnyAsync(
             x => x.Id == gameId, cancellationToken);
         var deviceExists = await database.Devices.AnyAsync(
@@ -158,6 +153,11 @@ public sealed class CyberGameService(
 
         var installation = await database.GameInstallations.SingleOrDefaultAsync(
             x => x.GameId == gameId && x.DeviceId == deviceId, cancellationToken);
+
+        var launchConfigurationChanged = installation is null ||
+            !string.Equals(installation.ExecutablePath, executable, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(installation.WorkingDirectory, workingDirectory, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(installation.Arguments, arguments, StringComparison.Ordinal);
 
         if (installation is null)
         {
@@ -169,15 +169,22 @@ public sealed class CyberGameService(
             database.GameInstallations.Add(installation);
         }
 
+        // A changed executable, working directory, or argument list can alter where
+        // a title writes saves/caches. Require a second, explicit review after those
+        // settings are saved; a previously checked box must not carry forward.
+        var reviewVerified = request.CustomerDataIsolationVerified && !launchConfigurationChanged;
+        if (reviewVerified &&
+            (reviewNotes.Length is < 30 or > 500 || reviewNotes.Any(char.IsControl)))
+            throw new ArgumentException(
+                "A verified game requires 30 to 500 characters describing where its saves, caches, and user data were checked.");
+
         installation.ExecutablePath = executable;
         installation.WorkingDirectory = workingDirectory;
         installation.Arguments = arguments;
         installation.IsEnabled = request.IsEnabled;
-        installation.CustomerDataIsolationVerified = request.CustomerDataIsolationVerified;
-        installation.CustomerDataReviewNotes = request.CustomerDataIsolationVerified ? reviewNotes : string.Empty;
-        installation.CustomerDataReviewedAtUtc = request.CustomerDataIsolationVerified
-            ? timeProvider.GetUtcNow()
-            : null;
+        installation.CustomerDataIsolationVerified = reviewVerified;
+        installation.CustomerDataReviewNotes = reviewVerified ? reviewNotes : string.Empty;
+        installation.CustomerDataReviewedAtUtc = reviewVerified ? timeProvider.GetUtcNow() : null;
         installation.UpdatedAtUtc = timeProvider.GetUtcNow();
 
         await database.SaveChangesAsync(cancellationToken);
