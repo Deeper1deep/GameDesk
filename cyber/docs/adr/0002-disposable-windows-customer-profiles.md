@@ -1,19 +1,19 @@
 # ADR 0002 — Disposable Windows customer profiles
 
-- **Status:** Core implementation present; Windows CI integration passed; physical acceptance, durable journal, and game-compatibility work remain
+- **Status:** Durable profile lifecycle journal implemented; new Windows CI validation and physical acceptance remain
 - **Date:** 2026-12-17
 - **Scope:** Windows Cyber client PCs
 - **Supersedes:** The assumption that a per-device workspace is sufficient to erase customer data
 
 ## Context
 
-The original GameDesk workspace cleanup was not sufficient to remove customer-specific Windows profile data. The current Agent now provisions a new local standard account/profile for each paid session, loads that profile, and launches the approved game under that user's token in the active interactive Windows session. The process is created suspended, assigned to an Agent-owned kill-on-close Job Object, and resumed only after successful containment.
+The original GameDesk workspace cleanup was not sufficient to remove customer-specific Windows profile data. The Agent provisions a unique local standard account/profile for each paid session, loads the profile, and launches the approved game under that user's token in the active interactive Windows session. The process is created suspended, assigned to an Agent-owned kill-on-close Job Object, and resumed only after successful containment.
 
-On expiry or cleanup, the Agent terminates the contained process tree before unloading and deleting the profile, then removes the temporary local account after profile deletion is verified. The separate GameDesk ProgramData workspace is still cleared as supplemental cleanup. Startup recovery validates a reserved GameDesk account marker, account SID, exact expected profile path, and Windows profile state before deleting any abandoned profile/account.
+On expiry or cleanup, the Agent stops the contained process tree before unloading and deleting the profile, then removes the temporary local account after profile deletion is verified. The separate GameDesk ProgramData workspace remains supplemental cleanup. A protected journal is written before account creation and updated across account creation, profile load, active use, unload, profile deletion, and account removal. It stores only device/session IDs, account name, account/logon SIDs, exact profile path, interactive session ID, lifecycle state, and timestamps; it never stores passwords, tokens, or customer content. Directory and file ACLs are restricted to LocalSystem and local Administrators, and writes are flushed and atomically replaced.
 
-Windows CI passed a real disposable-account/profile and game-process lifecycle integration test on commit `407438da09e3fe867779e07bbbc1e07bcedc8cbd` on 2026-12-17. This automated result does not replace physical acceptance on supported Windows editions and the actual game titles used by a shop.
+Startup recovery uses only journaled entries, validates the account marker and SID, checks the exact registered Windows profile path and loaded/reference status, and refuses ambiguous or reparse-point paths. The Launcher pipe blocks game launches while any previous journal entry remains unresolved or the journal is corrupt. This new journal implementation is awaiting its own Windows CI validation. The earlier disposable-account/profile lifecycle test passed on commit `407438da09e3fe867779e07bbbc1e07bcedc8cbd` on 2026-12-17, but that result does not validate the new journal code or replace physical acceptance.
 
-Two requirements remain open: the current recovery scan does not yet persist the full ACL-protected lifecycle journal specified below, and games can write data outside their user profile into machine-wide/shared locations. The project must not claim universal customer-data deletion until those game-specific paths are assessed and physical acceptance is complete.
+Games may still write data outside their user profile into machine-wide/shared locations. The project must not claim universal customer-data deletion until those game-specific paths are assessed and physical acceptance is complete.
 
 ## Decision
 
@@ -56,9 +56,9 @@ The service must not report cleanup success just because the GameDesk workspace 
 
 ### 4. Crash recovery and ownership
 
-The Agent will keep a durable, ACL-protected journal under a GameDesk-owned ProgramData location. The journal stores only the device/session IDs, reserved account name, SID, profile path returned by Windows, lifecycle state, and timestamps. It must not contain the generated password, access tokens, or customer content.
+The Agent keeps a durable, ACL-protected journal under a GameDesk-owned ProgramData location. It stores only device/session IDs, the reserved account name, account SID, logon SID, exact profile path, interactive session ID, lifecycle state, and timestamps. It never stores the generated password, access tokens, or customer content. The journal directory and file DACLs are restricted to LocalSystem and local Administrators. Updates are written to a temporary file with write-through and an explicit disk flush, then atomically replace the prior journal.
 
-On service startup, the Agent reconciles only accounts whose names match the reserved GameDesk prefix **and** whose SID is present in its own valid journal. It must terminate any surviving GameDesk-owned process job when possible, verify the user is no longer logged on/profile-loaded, then complete profile/account deletion. It must never enumerate and delete arbitrary Windows accounts or profiles based on folder name alone.
+On startup, the Agent reconciles only identities present in the journal. For an existing account it verifies the reserved GameDesk account marker and local SID; it checks the exact profile path against Windows' ProfileList registration, rejects reparse points, and refuses profiles that are still loaded or referenced. Unjournaled accounts are never deleted. A corrupt or inaccessible journal, or an entry that cannot be resolved safely, keeps the Launcher pipe closed to new game launches until recovery succeeds.
 
 ### 5. Shared and game-install data are handled explicitly
 
@@ -144,14 +144,14 @@ The feature is not complete until Windows integration tests and physical tests d
 - Loading the disposable profile and creating the approved game process under its token.
 - Suspended process creation, Agent-owned kill-on-close Job Object assignment, then process resume.
 - Session teardown that terminates the contained process tree before profile unload/deletion and account removal.
-- Startup recovery that verifies the reserved account marker, SID, exact expected profile path, and Windows profile state before cleanup.
+- Startup recovery driven exclusively by the protected journal, with account-marker/SID/path/loaded-state checks and a local launch gate for unresolved entries.
 - Failure reporting and server-side cleanup-pending behavior that blocks a new session until cleanup is resolved.
 
-The latest Windows CI run passed on 2026-12-17. It does not establish physical game compatibility or support for every Windows edition.
+The previous Windows CI run passed on 2026-12-17 before the journal integration. The latest journal code requires its own successful Windows CI run. Neither result establishes physical game compatibility or support for every Windows edition.
 
 ### Still required
 
-- Replace marker-based startup discovery with the complete ACL-protected durable lifecycle journal described in Decision section 4.
+- Add failure-injection tests for corrupt journal content, ACL tampering, interrupted atomic replacement, and interruptions at each account/profile cleanup transition.
 - Add and verify the remaining failure-path tests: interrupted provisioning, expiry during launch, locked files, failed unload, failed deletion, service shutdown/restart, and duplicate cleanup events.
 - Review each supported game/launcher for machine-wide and shared writable paths; exclude titles whose data cannot be safely isolated.
 - Complete real Windows PC acceptance, including a second-customer privacy check.
