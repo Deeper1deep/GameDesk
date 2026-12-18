@@ -94,6 +94,13 @@ public sealed record DeviceHeartbeatRequest(
 
 public sealed record AgentCompatibilityRequest(string AgentVersion, string ApiVersion);
 
+public sealed record AgentCompatibilityResult(
+    bool Compatible,
+    string AgentVersion,
+    string AgentApiVersion,
+    string ServerVersion,
+    string ServerApiVersion);
+
 public sealed class AgentApiClient(HttpClient http) : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -122,7 +129,7 @@ public sealed class AgentApiClient(HttpClient http) : IDisposable
         }
     }
 
-    public async Task NegotiateCompatibilityAsync(
+    public async Task<AgentCompatibilityResult> NegotiateCompatibilityAsync(
         string agentVersion,
         string apiVersion,
         CancellationToken cancellationToken)
@@ -134,11 +141,10 @@ public sealed class AgentApiClient(HttpClient http) : IDisposable
             cancellationToken);
         await EnsureSuccessAsync(response, cancellationToken);
 
-        using var document = await response.Content.ReadFromJsonAsync<JsonDocument>(
+        var result = await response.Content.ReadFromJsonAsync<AgentCompatibilityResult>(
             JsonOptions, cancellationToken)
             ?? throw new InvalidOperationException("The server returned an empty compatibility response.");
-        if (!document.RootElement.TryGetProperty("compatible", out var compatible) ||
-            compatible.ValueKind != JsonValueKind.True)
+        if (!result.Compatible)
         {
             throw new InvalidOperationException(
                 "The server did not confirm Agent/API compatibility. Update the Agent or install a compatible server.");
@@ -146,6 +152,7 @@ public sealed class AgentApiClient(HttpClient http) : IDisposable
 
         SetCompatibilityHeaders(http, agentVersion, apiVersion);
         SetCompatibilityHeaders(downloadHttp, agentVersion, apiVersion);
+        return result;
     }
 
     private static void SetCompatibilityHeaders(HttpClient client, string agentVersion, string apiVersion)

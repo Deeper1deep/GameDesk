@@ -38,10 +38,16 @@ public sealed class AgentWorker(
         try
         {
             api.ConfigureServer(settings.GetServerUri());
-            await api.NegotiateCompatibilityAsync(
+            var compatibility = await api.NegotiateCompatibilityAsync(
                 settings.AgentVersion,
                 AgentOptions.SupportedApiVersion,
                 stoppingToken);
+            logger.LogInformation(
+                "GameDesk Cyber Agent {AgentVersion} negotiated API {AgentApiVersion} with server {ServerVersion} API {ServerApiVersion}.",
+                compatibility.AgentVersion,
+                compatibility.AgentApiVersion,
+                compatibility.ServerVersion,
+                compatibility.ServerApiVersion);
         }
         catch (Exception exception)
         {
