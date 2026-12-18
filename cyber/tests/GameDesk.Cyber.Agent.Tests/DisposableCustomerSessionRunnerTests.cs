@@ -11,13 +11,13 @@ namespace GameDesk.Cyber.Agent.Tests;
 public sealed class DisposableCustomerSessionRunnerTests
 {
     [Fact]
-    public async Task UnjournaledReservedTemporaryAccountBlocksRecoveryAndIsNeverDeleted()
+    public async Task UnjournaledMarkedLegacyAccountIsMigratedAndCleanedUp()
     {
         Assert.True(OperatingSystem.IsWindows(), "The local account recovery guard requires Windows.");
         var account = CreateLocalTestUser("Temporary GameDesk Cyber customer session account");
         var journalRoot = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "GameDeskCyberUnjournaledAccountTests",
+            "GameDeskCyberLegacyMigrationTests",
             Guid.NewGuid().ToString("N"));
         var journal = new CustomerProfileJournal(journalRoot);
         var runner = new DisposableCustomerSessionRunner(
@@ -27,19 +27,18 @@ public sealed class DisposableCustomerSessionRunnerTests
         try
         {
             Assert.True(runner.HasPendingCustomerProfileRecovery);
-            await Assert.ThrowsAsync<InvalidDataException>(
-                () => runner.RecoverAbandonedCustomerProfilesAsync());
-            Assert.True(AccountExists(account.Name),
-                "An unjournaled reserved account must be retained for manual recovery.");
+            var recovered = await runner.RecoverAbandonedCustomerProfilesAsync();
+
+            Assert.Equal(1, recovered);
+            Assert.False(AccountExists(account.Name),
+                "A marked legacy account with no active Windows profile must be cleaned up.");
             Assert.Empty(journal.ReadAll());
+            Assert.False(runner.HasPendingCustomerProfileRecovery);
         }
         finally
         {
-            // Dispose may retry recovery; this test intentionally leaves an unjournaled
-            // account in place to verify the guard, so retain the account until assertions
-            // are complete and then remove this exact test-owned account explicitly.
             try { await runner.DisposeAsync(); }
-            catch (InvalidDataException) { }
+            catch { /* Preserve the original assertion or native failure. */ }
             Array.Clear(account.Password);
             if (AccountExists(account.Name))
                 NetUserDel(null, account.Name);
