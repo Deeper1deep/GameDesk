@@ -11,6 +11,45 @@ namespace GameDesk.Cyber.Agent.Tests;
 public sealed class DisposableCustomerSessionRunnerTests
 {
     [Fact]
+    public async Task UnjournaledReservedTemporaryAccountBlocksRecoveryAndIsNeverDeleted()
+    {
+        Assert.True(OperatingSystem.IsWindows(), "The local account recovery guard requires Windows.");
+        var account = CreateLocalTestUser("Temporary GameDesk Cyber customer session account");
+        var journalRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "GameDeskCyberUnjournaledAccountTests",
+            Guid.NewGuid().ToString("N"));
+        var journal = new CustomerProfileJournal(journalRoot);
+        var runner = new DisposableCustomerSessionRunner(
+            NullLogger<DisposableCustomerSessionRunner>.Instance,
+            journal);
+
+        try
+        {
+            Assert.True(runner.HasPendingCustomerProfileRecovery);
+            await Assert.ThrowsAsync<InvalidDataException>(
+                () => runner.RecoverAbandonedCustomerProfilesAsync());
+            Assert.True(AccountExists(account.Name),
+                "An unjournaled reserved account must be retained for manual recovery.");
+            Assert.Empty(journal.ReadAll());
+        }
+        finally
+        {
+            await runner.DisposeAsync();
+            Array.Clear(account.Password);
+            if (AccountExists(account.Name))
+                NetUserDel(null, account.Name);
+            try
+            {
+                if (Directory.Exists(journalRoot))
+                    Directory.Delete(journalRoot, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
     public void CustomerProfileJournalPersistsLifecycleUpdatesAndRejectsCorruptContent()
     {
         Assert.True(OperatingSystem.IsWindows(), "The protected journal requires Windows ACLs.");
