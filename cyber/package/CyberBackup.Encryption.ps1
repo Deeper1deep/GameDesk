@@ -132,6 +132,40 @@ function New-CyberBackupAssociatedData {
     return ,$associatedData
 }
 
+function Assert-CyberBackupPrivateDirectory {
+    param([Parameter(Mandatory = $true)][string]$Path)
+
+    $fullPath = [IO.Path]::GetFullPath($Path)
+    if (-not (Test-Path -LiteralPath $fullPath -PathType Container)) {
+        throw "Private encrypted-backup staging directory does not exist: $fullPath"
+    }
+    $item = Get-Item -LiteralPath $fullPath -Force
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw "Private encrypted-backup staging directory cannot be a reparse point."
+    }
+
+    $writeRights = [int](
+        [System.Security.AccessControl.FileSystemRights]::WriteData -bor
+        [System.Security.AccessControl.FileSystemRights]::AppendData -bor
+        [System.Security.AccessControl.FileSystemRights]::CreateFiles -bor
+        [System.Security.AccessControl.FileSystemRights]::CreateDirectories -bor
+        [System.Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+        [System.Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
+        [System.Security.AccessControl.FileSystemRights]::Delete -bor
+        [System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+        [System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+        [System.Security.AccessControl.FileSystemRights]::TakeOwnership
+    )
+    $acl = Get-Acl -LiteralPath $fullPath
+    foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
+        if ($rule.IdentityReference.Value -notin @("S-1-5-11", "S-1-5-32-545", "S-1-1-0")) { continue }
+        if (([int]$rule.FileSystemRights -band $writeRights) -ne 0) {
+            throw "Untrusted local users can write to the plaintext encrypted-backup staging directory."
+        }
+    }
+}
+
 function Protect-CyberBackupFile {
     [CmdletBinding()]
     param(
@@ -263,6 +297,7 @@ function Expand-CyberBackupFile {
 
     $inputStream = $null
     $outputStream = $null
+    $reader = $null
     $aes = $null
     $key = $null
     $completed = $false
@@ -371,6 +406,7 @@ function Expand-CyberBackupFile {
     }
     finally {
         if ($null -ne $outputStream) { $outputStream.Dispose() }
+        if ($null -ne $reader) { $reader.Dispose() }
         if ($null -ne $inputStream) { $inputStream.Dispose() }
         if ($null -ne $aes) { $aes.Dispose() }
         if ($null -ne $key -and $key.Length -gt 0) {
@@ -399,10 +435,7 @@ function Protect-CyberBackupDirectory {
     if (-not (Test-Path -LiteralPath $temporaryRootFull -PathType Container)) {
         throw "Private encrypted-backup staging root does not exist: $temporaryRootFull"
     }
-    $stagingItem = Get-Item -LiteralPath $temporaryRootFull -Force
-    if (($stagingItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw "Private encrypted-backup staging root cannot be a reparse point."
-    }
+    Assert-CyberBackupPrivateDirectory -Path $temporaryRootFull
     if (-not (Test-Path -LiteralPath $backupFull -PathType Container)) {
         throw "Backup folder not found: $backupFull"
     }
