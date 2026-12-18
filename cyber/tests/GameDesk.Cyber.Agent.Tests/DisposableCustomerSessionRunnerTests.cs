@@ -124,6 +124,12 @@ public sealed class DisposableCustomerSessionRunnerTests
             Assert.Equal(deviceId, activeJournalEntry.DeviceId);
             Assert.Equal(sessionId, activeJournalEntry.SessionId);
             Assert.False(string.IsNullOrWhiteSpace(activeJournalEntry.Sid));
+            Assert.False(runner.HasPendingCustomerProfileRecovery);
+
+            // A profile may still exist in memory after a failed partial teardown.
+            // Its lifecycle state, not merely its matching IDs, must keep the pipe closed.
+            journal.Upsert(activeJournalEntry with { LifecycleState = "CleanupPending" });
+            Assert.True(runner.HasPendingCustomerProfileRecovery);
 
             try
             {
