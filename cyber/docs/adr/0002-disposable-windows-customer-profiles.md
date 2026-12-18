@@ -168,3 +168,8 @@ The logical deletion guarantee applies to the disposable local user profile and 
 - [Windows interactive services guidance](https://learn.microsoft.com/en-us/windows/desktop/Services/interactive-services)
 - [Assigned Access overview and supported editions](https://learn.microsoft.com/en-us/windows/configuration/kiosk-single-app)
 - [Shell Launcher overview and supported editions](https://learn.microsoft.com/en-us/windows/configuration/kiosk-shelllauncher)
+
+
+## Per-game privacy review procedure
+
+Use [GAME_DATA_PRIVACY_REVIEW.md](../GAME_DATA_PRIVACY_REVIEW.md) for every game build and PC installation before marking its customer-data isolation review as verified. The checklist requires an exact writable-data inventory, disposable-account and second-customer tests, session-expiry cleanup verification, and confirmation that shared business data and game binaries remain intact. The existing server review flag is an operator attestation; it is not automatic runtime monitoring of file or registry writes. A title with unresolved shared writes must remain blocked from privacy-enforced sessions.
