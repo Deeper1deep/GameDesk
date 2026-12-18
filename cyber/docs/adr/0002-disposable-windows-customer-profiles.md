@@ -1,17 +1,19 @@
 # ADR 0002 — Disposable Windows customer profiles
 
-- **Status:** Accepted design; implementation not started
+- **Status:** Core implementation present; Windows CI integration passed; physical acceptance, durable journal, and game-compatibility work remain
 - **Date:** 2026-12-17
 - **Scope:** Windows Cyber client PCs
 - **Supersedes:** The assumption that a per-device workspace is sufficient to erase customer data
 
 ## Context
 
-The current Agent runs as LocalSystem. The WPF Launcher and games run in whichever interactive Windows account starts the Launcher. GameDesk redirects `TEMP`, `TMP`, `XDG_CACHE_HOME`, and `GAMEDESK_SESSION_DATA` to a device workspace under ProgramData, then clears that workspace after a session ends.
+The original GameDesk workspace cleanup was not sufficient to remove customer-specific Windows profile data. The current Agent now provisions a new local standard account/profile for each paid session, loads that profile, and launches the approved game under that user's token in the active interactive Windows session. The process is created suspended, assigned to an Agent-owned kill-on-close Job Object, and resumed only after successful containment.
 
-That is useful hygiene, but it is not complete customer isolation. Games and launchers can also write to the interactive account's `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%`, user registry hive, browser data, Recent items, and other per-user locations. Clearing the GameDesk workspace does not remove those files. Deleting the shop owner's Windows profile would be unsafe and is explicitly prohibited.
+On expiry or cleanup, the Agent terminates the contained process tree before unloading and deleting the profile, then removes the temporary local account after profile deletion is verified. The separate GameDesk ProgramData workspace is still cleared as supplemental cleanup. Startup recovery validates a reserved GameDesk account marker, account SID, exact expected profile path, and Windows profile state before deleting any abandoned profile/account.
 
-The existing named pipe grants access to the Interactive SID and the Launcher launches games in its own logon context. Therefore the current implementation cannot truthfully promise that all local customer profile data is removed at expiry.
+Windows CI passed a real disposable-account/profile and game-process lifecycle integration test on commit `407438da09e3fe867779e07bbbc1e07bcedc8cbd` on 2026-12-17. This automated result does not replace physical acceptance on supported Windows editions and the actual game titles used by a shop.
+
+Two requirements remain open: the current recovery scan does not yet persist the full ACL-protected lifecycle journal specified below, and games can write data outside their user profile into machine-wide/shared locations. The project must not claim universal customer-data deletion until those game-specific paths are assessed and physical acceptance is complete.
 
 ## Decision
 
@@ -133,6 +135,29 @@ The feature is not complete until Windows integration tests and physical tests d
 - Game installation directories and owner/staff/business data are unchanged.
 - The service never deletes arbitrary profile paths or non-GameDesk accounts.
 - The expiry path does not depend on an arbitrary sleep or a Launcher polling interval.
+
+## Implementation status — December 18, 2026
+
+### Implemented and covered by Windows CI
+
+- Disposable local standard account/profile provisioning for a paid session.
+- Loading the disposable profile and creating the approved game process under its token.
+- Suspended process creation, Agent-owned kill-on-close Job Object assignment, then process resume.
+- Session teardown that terminates the contained process tree before profile unload/deletion and account removal.
+- Startup recovery that verifies the reserved account marker, SID, exact expected profile path, and Windows profile state before cleanup.
+- Failure reporting and server-side cleanup-pending behavior that blocks a new session until cleanup is resolved.
+
+The latest Windows CI run passed on 2026-12-17. It does not establish physical game compatibility or support for every Windows edition.
+
+### Still required
+
+- Replace marker-based startup discovery with the complete ACL-protected durable lifecycle journal described in Decision section 4.
+- Add and verify the remaining failure-path tests: interrupted provisioning, expiry during launch, locked files, failed unload, failed deletion, service shutdown/restart, and duplicate cleanup events.
+- Review each supported game/launcher for machine-wide and shared writable paths; exclude titles whose data cannot be safely isolated.
+- Complete real Windows PC acceptance, including a second-customer privacy check.
+- Implement kiosk lockdown only as a separate phase, with edition detection, administrator recovery, and tested rollback.
+
+The logical deletion guarantee applies to the disposable local user profile and its user registry hive. It does not promise forensic secure erasure, deletion of cloud data, or cleanup of data intentionally written outside the disposable profile.
 
 ## Windows API and platform references
 
