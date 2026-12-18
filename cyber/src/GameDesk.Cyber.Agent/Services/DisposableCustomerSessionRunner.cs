@@ -319,6 +319,9 @@ public sealed class DisposableCustomerSessionRunner(
             throw new PlatformNotSupportedException("Disposable Windows customer sessions are available only on Windows.");
         if (deviceId == Guid.Empty || grant.SessionId == Guid.Empty || grant.GameId == Guid.Empty)
             throw new ArgumentException("The authorized game grant is missing its session or game identity.", nameof(grant));
+        if (!grant.CustomerDataIsolationVerified)
+            throw new InvalidOperationException(
+                "This game is blocked until its customer save and cache locations have passed the required privacy review.");
         if (!Path.IsPathFullyQualified(grant.ExecutablePath) ||
             !string.Equals(Path.GetExtension(grant.ExecutablePath), ".exe", StringComparison.OrdinalIgnoreCase) ||
             !File.Exists(grant.ExecutablePath))
