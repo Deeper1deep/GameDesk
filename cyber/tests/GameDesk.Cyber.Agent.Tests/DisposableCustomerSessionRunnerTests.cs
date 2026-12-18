@@ -35,7 +35,11 @@ public sealed class DisposableCustomerSessionRunnerTests
         }
         finally
         {
-            await runner.DisposeAsync();
+            // Dispose may retry recovery; this test intentionally leaves an unjournaled
+            // account in place to verify the guard, so retain the account until assertions
+            // are complete and then remove this exact test-owned account explicitly.
+            try { await runner.DisposeAsync(); }
+            catch (InvalidDataException) { }
             Array.Clear(account.Password);
             if (AccountExists(account.Name))
                 NetUserDel(null, account.Name);
