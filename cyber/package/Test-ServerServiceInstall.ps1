@@ -93,6 +93,35 @@ try {
     }
     if (-not $ready) { throw "The installed Windows Service did not become healthy over HTTPS." }
 
+    # Verify the ProgramData root no longer inherits broad local-user access.
+    $dataRootAcl = Get-Acl -LiteralPath $dataRoot
+    if ($dataRootAcl.AreAccessRulesProtected -ne $true) {
+        throw "The Cyber ProgramData directory still inherits permissions."
+    }
+    $allowedDataPrincipals = @(
+        "NT AUTHORITY\\SYSTEM",
+        "BUILTIN\\Administrators",
+        "NT SERVICE\\GameDeskCyberServer"
+    )
+    $unsafeDataPrincipals = @(
+        "BUILTIN\\Users",
+        "Everyone",
+        "NT AUTHORITY\\Authenticated Users"
+    )
+    $allowedDataRules = @($dataRootAcl.Access | Where-Object {
+        $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow
+    })
+    foreach ($unsafePrincipal in $unsafeDataPrincipals) {
+        if ($allowedDataRules | Where-Object { $_.IdentityReference.Value -eq $unsafePrincipal }) {
+            throw "The Cyber ProgramData directory still grants access to $unsafePrincipal."
+        }
+    }
+    foreach ($requiredPrincipal in $allowedDataPrincipals) {
+        if (-not ($allowedDataRules | Where-Object { $_.IdentityReference.Value -eq $requiredPrincipal })) {
+            throw "The Cyber ProgramData directory is missing the required $requiredPrincipal ACL."
+        }
+    }
+
     $firewall = Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction Stop
     if ($firewall.Direction -ne "Inbound" -or $firewall.Action -ne "Allow") {
         throw "The installer firewall rule has an unexpected direction or action."
