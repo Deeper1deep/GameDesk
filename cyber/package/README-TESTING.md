@@ -106,11 +106,16 @@ administrator, writes markers under AppData/Temp/HKCU, verifies the account cann
 the protected game-install directory, and then checks that session teardown removes the
 profile, hive, and account while leaving the game installation unchanged.
 
-The Agent performs a startup recovery scan for abandoned accounts only when both the
-GameDesk account name and account comment match its temporary-account marker. For each
-candidate it verifies the local SID and exact expected profile path. Windows profiles
-reported as loaded, special, referenced, or path-mismatched are left untouched. The
-recovery scan is retried while the PC is idle.
+The Agent writes a durable customer-profile journal before creating each temporary
+account. It stores device/session IDs, account name, account SID, logon SID, exact profile
+path, interactive session ID, lifecycle state, and timestamps, never passwords, tokens,
+or customer content. Its directory and file ACLs are restricted to LocalSystem and local
+Administrators. Journal updates use flushed temporary files and atomic replacement.
+Startup recovery reads only journal entries, validates the live account marker and SID,
+checks the exact registered profile path and Windows loaded/reference state, and leaves
+ambiguous or reparse-point paths untouched. Unjournaled Windows accounts are never
+removed. If journal state is corrupt or unresolved, the local Launcher pipe blocks new
+game launches. The new journal code still requires a successful Windows CI run.
 
 These automated tests run on Windows CI, but they are not a substitute for acceptance
 testing on the actual Windows 10/11 PCs and game titles used by a shop. The guarantee
