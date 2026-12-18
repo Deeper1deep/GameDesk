@@ -7,7 +7,7 @@ param(
     [string]$ServiceName = "GameDeskCyberServer",
     [string]$DatabasePath = (Join-Path $env:ProgramData "GameDesk\Cyber\gamedesk-cyber.db"),
     [string]$GameDepotPath = (Join-Path $env:ProgramData "GameDesk\Cyber\GameDepot"),
-    [string]$RollbackEncryptedRoot = (Join-Path (Split-Path -Parent $EncryptedBackupPath) "GameDeskCyber-Encrypted-Restore-Rollbacks")
+    [string]$RollbackEncryptedRoot
 )
 
 $ErrorActionPreference = "Stop"
@@ -26,10 +26,20 @@ if ((Get-Item -LiteralPath $encryptedFull -Force).Attributes -band [IO.FileAttri
     throw "Encrypted backup source cannot be a reparse point."
 }
 
+$encryptedSourceParent = Split-Path -Parent $encryptedFull
+if ([string]::IsNullOrWhiteSpace($RollbackEncryptedRoot)) {
+    $RollbackEncryptedRoot = Join-Path $encryptedSourceParent "GameDeskCyber-Encrypted-Restore-Rollbacks"
+}
 $encryptedRootFull = [IO.Path]::GetFullPath($RollbackEncryptedRoot)
 $dataRoot = [IO.Path]::GetFullPath((Join-Path $env:ProgramData "GameDesk\Cyber"))
 $databaseDirectory = [IO.Path]::GetFullPath((Split-Path -Parent $DatabasePath))
 $gameDepotFull = [IO.Path]::GetFullPath($GameDepotPath)
+if (Test-CyberPathIsBelow -Candidate $encryptedFull -Parent $dataRoot) {
+    throw "Encrypted restore source must not be stored inside the live Cyber data directory."
+}
+if (Test-CyberPathIsBelow -Candidate $encryptedFull -Parent $gameDepotFull) {
+    throw "Encrypted restore source must not be stored inside the active Game Depot."
+}
 foreach ($protectedPath in @($dataRoot, $databaseDirectory, $gameDepotFull)) {
     if ([string]::Equals($encryptedRootFull, $protectedPath, [StringComparison]::OrdinalIgnoreCase) -or
         (Test-CyberPathIsBelow -Candidate $encryptedRootFull -Parent $protectedPath) -or
