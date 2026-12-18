@@ -496,6 +496,18 @@ jobs:
             } | ConvertTo-Json -Compress
             Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/settings/pricing" -Headers $managerHeaders -ContentType "application/json" -Body $pricingBody | Out-Null
 
+            # Session start now requires an open cashier shift. Establish one explicitly
+            # for the end-to-end lifecycle, checkout, and multi-device stress scenarios.
+            $shiftBody = @{ openingFloatMinor = 0 } | ConvertTo-Json -Compress
+            $openedShift = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/shifts/open" -Headers $managerHeaders -ContentType "application/json" -Body $shiftBody
+            if ($null -eq $openedShift -or $openedShift.isOpen -ne $true) {
+              throw "The smoke test could not establish its cashier shift before starting customer sessions."
+            }
+            $currentShift = Invoke-RestMethod -Uri "$baseUrl/api/v1/shifts/current" -Headers $managerHeaders
+            if ($null -eq $currentShift -or $currentShift.isOpen -ne $true -or $currentShift.shiftId -ne $openedShift.shiftId) {
+              throw "The server did not report the newly opened cashier shift as current."
+            }
+
             # A configured PC still cannot accept a customer until first-run cleanup is acknowledged.
             $cleanupGateBody = @{
               deviceId = $device.deviceId
