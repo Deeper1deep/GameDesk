@@ -379,7 +379,7 @@ public sealed class CyberSessionService(
         }
 
         if (session.Status is not (CyberSessionStatus.Running or CyberSessionStatus.Paused))
-            throw new SessionServiceException(SessionServiceError.InvalidState, "Only an active session can be extended.");
+            throw new SessionServiceException(SessionServiceError.InvalidState, "This session has already ended and can no longer be extended.");
 
         var state = ToClockState(session);
         var activeMilliseconds = SessionClock.ActiveMilliseconds(state, timeSource);
