@@ -61,10 +61,26 @@ public sealed class DisposableCustomerSessionRunner(
             try
             {
                 var entries = journal.ReadAll();
-                return entries.Any(entry => customerProfile is null ||
+                var journaledNames = entries
+                    .Select(entry => entry.AccountName)
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var reservedAccounts = EnumerateReservedCustomerAccounts()
+                    .ToDictionary(account => account.Name, account => account.Comment, StringComparer.OrdinalIgnoreCase);
+
+                // A temporary-looking local account without a matching journal entry
+                // means recovery ownership was lost or modified. Never delete it by
+                // guessing, but do keep the local game-launch pipe closed.
+                if (reservedAccounts.Keys.Any(accountName => !journaledNames.Contains(accountName)))
+                    return true;
+
+                return entries.Any(entry =>
+                    customerProfile is null ||
                     entry.DeviceId != customerProfile.DeviceId ||
                     entry.SessionId != customerProfile.SessionId ||
-                    entry.LifecycleState is not ("ProfileLoaded" or "Active"));
+                    entry.LifecycleState is not ("ProfileLoaded" or "Active") ||
+                    !reservedAccounts.TryGetValue(entry.AccountName, out var accountComment) ||
+                    !string.Equals(accountComment, DisposableAccountComment, StringComparison.Ordinal) ||
+                    !string.Equals(TryGetAccountSidByName(entry.AccountName), entry.Sid, StringComparison.Ordinal));
             }
             finally { gate.Release(); }
         }
@@ -135,9 +151,23 @@ public sealed class DisposableCustomerSessionRunner(
     private int RecoverAbandonedCustomerProfilesCore(CancellationToken cancellationToken)
     {
         var profilesDirectory = GetProfilesDirectory();
-        var markedAccounts = EnumerateDisposableCustomerAccounts()
+        var markedAccounts = EnumerateReservedCustomerAccounts()
             .ToDictionary(x => x.Name, x => x.Comment, StringComparer.OrdinalIgnoreCase);
         var entries = journal.ReadAll();
+        var journaledNames = entries
+            .Select(entry => entry.AccountName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var unjournaledAccounts = markedAccounts.Keys
+            .Where(accountName => !journaledNames.Contains(accountName))
+            .ToArray();
+        if (unjournaledAccounts.Length > 0)
+        {
+            logger.LogCritical(
+                "Found {Count} reserved temporary Windows account(s) without matching recovery journal records. No account was deleted.",
+                unjournaledAccounts.Length);
+            throw new InvalidDataException("A reserved temporary Windows account exists without a matching customer profile journal entry.");
+        }
+
         var recovered = 0;
 
         foreach (var entry in entries)
@@ -1423,7 +1453,7 @@ public sealed class DisposableCustomerSessionRunner(
         }
     }
 
-    private static IReadOnlyList<(string Name, string Comment)> EnumerateDisposableCustomerAccounts()
+    private static IReadOnlyList<(string Name, string Comment)> EnumerateReservedCustomerAccounts()
     {
         var matches = new List<(string Name, string Comment)>();
         uint resumeHandle = 0;
@@ -1453,8 +1483,7 @@ public sealed class DisposableCustomerSessionRunner(
                     var name = Marshal.PtrToStringUni(account.Name);
                     var comment = Marshal.PtrToStringUni(account.Comment) ?? string.Empty;
 
-                    if (IsDisposableCustomerAccountName(name) &&
-                        string.Equals(comment, DisposableAccountComment, StringComparison.Ordinal))
+                    if (IsDisposableCustomerAccountName(name))
                         matches.Add((name!, comment));
                 }
             }
