@@ -113,8 +113,11 @@ Invoke-Sc failureflag $serviceName 1
 # Grant the dedicated service SID access only to its data root and certificate private key.
 $dataRoot = Join-Path $env:ProgramData "GameDesk\Cyber"
 New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
-& icacls.exe $dataRoot /grant "$($serviceSid):(OI)(CI)M" /T /C | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "Could not grant the server service access to its data directory." }
+# Remove inherited permissions (including BUILTIN\\Users:Read) and replace all
+# explicit grants with only SYSTEM, local Administrators, and this service SID.
+# Well-known SIDs avoid localized group-name differences on non-English Windows.
+& icacls.exe $dataRoot /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "$($serviceSid):(OI)(CI)M" /T /C | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Could not restrict the server service data directory ACL." }
 & icacls.exe $privateKeyPath /grant "$($serviceSid):R" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Could not grant the server service access to its TLS private key." }
 
