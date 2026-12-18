@@ -379,8 +379,21 @@ jobs:
               workingDirectory = "C:\GameDeskTest\Game"
               arguments = "-ci"
               isEnabled = $true
+              customerDataIsolationVerified = $false
+              customerDataReviewNotes = ""
             } | ConvertTo-Json -Compress
             Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/devices/$($device.deviceId)/games/$($game.gameId)/installation" -Headers $managerHeaders -ContentType "application/json" -Body $installationBody | Out-Null
+
+            # The first save establishes launch paths and must remain unreviewed.
+            $installationReviewBody = @{
+              executablePath = "C:\GameDeskTest\Game\game.exe"
+              workingDirectory = "C:\GameDeskTest\Game"
+              arguments = "-ci"
+              isEnabled = $true
+              customerDataIsolationVerified = $true
+              customerDataReviewNotes = "CI review: customer saves and caches are under the disposable profile; no shared paths."
+            } | ConvertTo-Json -Compress
+            Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/devices/$($device.deviceId)/games/$($game.gameId)/installation" -Headers $managerHeaders -ContentType "application/json" -Body $installationReviewBody | Out-Null
 
             # Give the actual Agent a real local game directory and installation record.
             $agentGameRoot = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Agent-Game"
@@ -391,8 +404,20 @@ jobs:
               workingDirectory = $agentGameRoot
               arguments = "-ci"
               isEnabled = $true
+              customerDataIsolationVerified = $false
+              customerDataReviewNotes = ""
             } | ConvertTo-Json -Compress
             Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/devices/$($realAgentDevice.id)/games/$($game.gameId)/installation" -Headers $managerHeaders -ContentType "application/json" -Body $agentInstallationBody | Out-Null
+
+            $agentInstallationReviewBody = @{
+              executablePath = (Join-Path $agentGameRoot "game.exe")
+              workingDirectory = $agentGameRoot
+              arguments = "-ci"
+              isEnabled = $true
+              customerDataIsolationVerified = $true
+              customerDataReviewNotes = "CI review: customer saves and caches are under the disposable profile; no shared paths."
+            } | ConvertTo-Json -Compress
+            Invoke-RestMethod -Method Put -Uri "$baseUrl/api/v1/devices/$($realAgentDevice.id)/games/$($game.gameId)/installation" -Headers $managerHeaders -ContentType "application/json" -Body $agentInstallationReviewBody | Out-Null
 
             $deviceHeaders = @{ Authorization = "Bearer $($device.deviceCredential)" }
             $heartbeatBody = @{
@@ -516,6 +541,11 @@ jobs:
             if ((Get-Content -LiteralPath (Join-Path $agentGameRoot "game.exe") -Raw).Trim() -ne "new-ci-game-build") {
               throw "The actual Windows Agent did not replace the local game file with the verified release."
             }
+            $realAgentInstallations = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices/$($realAgentDevice.id)/games/installations" -Headers $managerHeaders
+            $realAgentGameInstall = $realAgentInstallations | Where-Object { $_.gameId -eq $game.gameId } | Select-Object -First 1
+            if ($null -eq $realAgentGameInstall -or $realAgentGameInstall.customerDataIsolationVerified) {
+              throw "A successful Game Depot update did not revoke the privacy approval for the previous game build."
+            }
 
             $startKey = [guid]::NewGuid().ToString()
             $startBody = @{
@@ -533,7 +563,8 @@ jobs:
             $launchGrant = Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/agent/games/$($game.gameId)/launch" -Headers $deviceHeaders
             if ($launchGrant.gameId -ne $game.gameId -or
                 $launchGrant.sessionId -ne $started.sessionId -or
-                $launchGrant.executablePath -ne "C:\GameDeskTest\Game\game.exe") {
+                $launchGrant.executablePath -ne "C:\GameDeskTest\Game\game.exe" -or
+                -not $launchGrant.customerDataIsolationVerified) {
               throw "The server did not issue a valid launch grant for the active game session."
             }
 
