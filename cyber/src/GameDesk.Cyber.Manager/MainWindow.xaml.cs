@@ -33,6 +33,13 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        var configuredLoopbackPort = Environment.GetEnvironmentVariable("GameDesk__Cyber__Network__Port");
+        var defaultPort = int.TryParse(configuredLoopbackPort, out var parsedPort) && parsedPort is >= 1024 and <= 65535
+            ? parsedPort
+            : 5180;
+        var defaultServerUrl = $"http://127.0.0.1:{defaultPort}";
+        ServerUrlBox.Text = defaultServerUrl;
+        SetupServerUrlBox.Text = defaultServerUrl;
         DevicesGrid.ItemsSource = _devices;
         SessionsGrid.ItemsSource = _sessions;
         UnpaidSessionsGrid.ItemsSource = _unpaidSessions;

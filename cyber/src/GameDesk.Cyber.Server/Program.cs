@@ -51,13 +51,7 @@ if (!string.IsNullOrWhiteSpace(configuredNetworkMode) &&
     throw new InvalidOperationException("GameDesk Cyber network mode must be 'Loopback' or 'Lan'.");
 }
 
-var networkPort = 5180;
-if (lanNetworkMode &&
-    (!int.TryParse(builder.Configuration["Cyber:Network:Port"], out networkPort) ||
-     networkPort is < 1024 or > 65535))
-{
-    throw new InvalidOperationException("LAN mode requires a valid TCP port between 1024 and 65535.");
-}
+var networkPort = CyberNetworkOptions.FromConfiguration(builder.Configuration).SafePort;
 
 var lanServerCertificate = lanNetworkMode
     ? LoadLanServerCertificate(builder.Configuration["Cyber:Tls:CertificateThumbprint"] ?? string.Empty)
@@ -75,7 +69,7 @@ builder.WebHost.ConfigureKestrel(options =>
     else
     {
         // Safe default for development and first-run setup.
-        options.ListenLocalhost(5180);
+        options.ListenLocalhost(networkPort);
     }
 });
 builder.Services.Configure<FormOptions>(options => options.MultipartBodyLengthLimit = maximumUploadBytes);
@@ -85,6 +79,7 @@ var connectionString = !string.IsNullOrWhiteSpace(configuredConnectionString)
     ? configuredConnectionString
     : $"Data Source={defaultDatabasePath};Foreign Keys=True;Pooling=True";
 
+builder.Services.AddSingleton(CyberNetworkOptions.FromConfiguration(builder.Configuration));
 builder.Services.AddProblemDetails();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddDbContext<CyberDbContext>(options => options.UseSqlite(connectionString));

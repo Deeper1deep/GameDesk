@@ -1,6 +1,12 @@
 # Configure and run the GameDesk Cyber Agent for a same-PC local demo.
 # This does not install a Windows service. Run it as the same Windows account that
 # will own the Agent identity because the device credential is protected with DPAPI CurrentUser.
+[CmdletBinding()]
+param(
+    [ValidateRange(1024, 65535)]
+    [int]$LoopbackPort = 5180
+)
+
 $ErrorActionPreference = "Stop"
 
 $agentDirectory = Join-Path $PSScriptRoot "Agent"
@@ -19,7 +25,7 @@ if ($pairingCode -notmatch '^\d{6}$') {
     throw "The pairing code must contain exactly six digits."
 }
 
-$defaultServerUrl = "http://127.0.0.1:5180"
+$defaultServerUrl = "http://127.0.0.1:$LoopbackPort"
 $serverInput = Read-Host "Server URL [$defaultServerUrl]"
 $serverUrl = if ([string]::IsNullOrWhiteSpace($serverInput)) { $defaultServerUrl } else { $serverInput.Trim() }
 
