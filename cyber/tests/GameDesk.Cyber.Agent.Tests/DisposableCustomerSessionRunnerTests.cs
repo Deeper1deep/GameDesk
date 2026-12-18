@@ -265,7 +265,7 @@ public sealed class DisposableCustomerSessionRunnerTests
 
         const string gameDeskComment = "Temporary GameDesk Cyber customer session account";
         var markedAccount = CreateLocalTestUser(gameDeskComment);
-        var unrelatedAccount = CreateLocalTestUser("Not a GameDesk account");
+        var unrelatedAccount = CreateLocalTestUser("Not a GameDesk account", "SHOP_");
         var recoveryRoot = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "GameDeskCyberDisposableSessionRecoveryTests",
@@ -352,9 +352,9 @@ public sealed class DisposableCustomerSessionRunnerTests
         }
     }
 
-    private static TestLocalUser CreateLocalTestUser(string comment)
+    private static TestLocalUser CreateLocalTestUser(string comment, string accountPrefix = "GDC_")
     {
-        var userName = "GDC_" + Guid.NewGuid().ToString("N")[..12];
+        var userName = accountPrefix + Guid.NewGuid().ToString("N")[..12];
         var password = ("Aa1!" + Guid.NewGuid().ToString("N") + "Z").ToCharArray();
         var namePointer = Marshal.StringToHGlobalUni(userName);
         var commentPointer = Marshal.StringToHGlobalUni(comment);
