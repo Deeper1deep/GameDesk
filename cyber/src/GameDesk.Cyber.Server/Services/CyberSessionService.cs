@@ -178,7 +178,7 @@ public sealed class CyberSessionService(
                 // Cap billing at the effective purchased limit, not the original plan.
                 billableMilliseconds = effectiveLimit;
                 eventType = "Expired";
-                eventKey = $"{session.Id:N}:expired";
+                eventKey = $"{session.Id:N}:expired:{Guid.NewGuid():N}";
                 var completedState = new SessionClockState(
                     SessionStatus.Completed,
                     currentState.StartedAtWallMilliseconds,
@@ -386,9 +386,9 @@ public sealed class CyberSessionService(
         else if (session.Status == CyberSessionStatus.Completed && session.Device.SessionCleanupPending)
         {
             var expiryEvent = await database.SessionEvents
-                .SingleOrDefaultAsync(
-                    x => x.SessionId == session.Id && x.EventType == "Expired",
-                    cancellationToken);
+                .Where(x => x.SessionId == session.Id && x.EventType == "Expired")
+                .OrderByDescending(x => x.OccurredAtUtc)
+                .FirstOrDefaultAsync(cancellationToken);
             var expiryAge = expiryEvent is null
                 ? TimeSpan.MaxValue
                 : timeProvider.GetUtcNow() - expiryEvent.OccurredAtUtc;
