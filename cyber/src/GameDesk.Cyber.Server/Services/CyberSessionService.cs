@@ -386,9 +386,9 @@ public sealed class CyberSessionService(
         else if (session.Status == CyberSessionStatus.Completed && session.Device.SessionCleanupPending)
         {
             var expiryEvent = await database.SessionEvents
-                .Where(x => x.SessionId == session.Id && x.EventType == "Expired")
-                .OrderByDescending(x => x.OccurredAtUtc)
-                .FirstOrDefaultAsync(cancellationToken);
+                .SingleOrDefaultAsync(
+                    x => x.SessionId == session.Id && x.EventType == "Expired",
+                    cancellationToken);
             var expiryAge = expiryEvent is null
                 ? TimeSpan.MaxValue
                 : timeProvider.GetUtcNow() - expiryEvent.OccurredAtUtc;
