@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Windows;
+using GameDesk.Cyber.Domain.Launching;
 using System.Windows.Media;
 using System.Windows.Threading;
 using GameDesk.Cyber.Launcher.Services;
@@ -193,7 +194,7 @@ public partial class MainWindow : Window
         LaunchGameButton.IsEnabled = false;
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+            using var timeout = new CancellationTokenSource(CyberLaunchTimeout.Default);
             await _pipeClient.RequestGameLaunchAsync(game.GameId, timeout.Token);
             _gameRunning = true;
             Hide();
