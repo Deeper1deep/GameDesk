@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
@@ -13,7 +14,9 @@ namespace GameDesk.Cyber.Agent.Services;
 /// session. Every game process is started from that account's loaded profile
 /// and inside a kill-on-close Job Object.
 /// </summary>
-public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSessionRunner> logger)
+public sealed class DisposableCustomerSessionRunner(
+    ILogger<DisposableCustomerSessionRunner> logger,
+    CustomerProfileJournal journal)
     : IAsyncDisposable
 {
     private const uint UserPrivUser = 1;
@@ -49,6 +52,21 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     private CustomerProfile? customerProfile;
     private ActiveGame? activeGame;
     private int? lastGameExitCode;
+
+    public bool HasPendingCustomerProfileRecovery
+    {
+        get
+        {
+            gate.Wait();
+            try
+            {
+                var entries = journal.ReadAll();
+                return entries.Any(entry => customerProfile is null ||
+                    entry.DeviceId != customerProfile.DeviceId || entry.SessionId != customerProfile.SessionId);
+            }
+            finally { gate.Release(); }
+        }
+    }
 
     public bool HasCustomerProfile
     {
@@ -91,10 +109,8 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
     }
 
     /// <summary>
-    /// Removes abandoned GameDesk-owned temporary accounts left behind by an
-    /// Agent crash or forced service stop. A profile is removed only when its
-    /// account marker, SID registration, exact expected path, and unloaded
-    /// Win32_UserProfile state all agree.
+    /// Recovers only disposable accounts recorded in the protected lifecycle journal.
+    /// Unjournaled Windows accounts are never removed by this method.
     /// </summary>
     public async Task<int> RecoverAbandonedCustomerProfilesAsync(CancellationToken cancellationToken = default)
     {
@@ -106,107 +122,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         {
             if (customerProfile is not null || activeGame is not null)
                 return 0;
-
-            var profilesDirectory = GetProfilesDirectory();
-            var candidates = EnumerateDisposableCustomerAccounts();
-            var recovered = 0;
-
-            foreach (var candidate in candidates)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-
-                var sid = TryGetAccountSidByName(candidate.Name);
-                if (string.IsNullOrWhiteSpace(sid) ||
-                    !System.Text.RegularExpressions.Regex.IsMatch(sid, @"^S-1-5-21-(\d+-){2}\d+-\d+$"))
-                {
-                    logger.LogWarning(
-                        "Skipped abandoned GameDesk customer account {AccountName}: its local account SID could not be verified.",
-                        candidate.Name);
-                    continue;
-                }
-
-                var expectedProfilePath = Path.GetFullPath(Path.Combine(profilesDirectory, candidate.Name));
-                if (TryGetRegisteredProfilePath(sid, out var registeredProfilePath))
-                {
-                    if (string.IsNullOrWhiteSpace(registeredProfilePath) ||
-                        !PathsEqual(registeredProfilePath, expectedProfilePath))
-                    {
-                        logger.LogWarning(
-                            "Skipped abandoned GameDesk customer account {AccountName}: its registered profile path did not match the exact GameDesk profile path.",
-                            candidate.Name);
-                        continue;
-                    }
-                }
-                else if (Directory.Exists(expectedProfilePath))
-                {
-                    // Never recursively remove an unregistered directory. It may
-                    // have been replaced or repurposed after the account vanished.
-                    logger.LogWarning(
-                        "Skipped abandoned GameDesk customer account {AccountName}: an unregistered profile directory still exists.",
-                        candidate.Name);
-                    continue;
-                }
-
-                if (Directory.Exists(expectedProfilePath))
-                {
-                    try
-                    {
-                        if ((File.GetAttributes(expectedProfilePath) & FileAttributes.ReparsePoint) != 0)
-                        {
-                            logger.LogWarning(
-                                "Skipped abandoned GameDesk customer account {AccountName}: the profile path is a reparse point.",
-                                candidate.Name);
-                            continue;
-                        }
-                    }
-                    catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-                    {
-                        logger.LogWarning(
-                            exception,
-                            "Skipped abandoned GameDesk customer account {AccountName}: its profile path could not be safely inspected.",
-                            candidate.Name);
-                        continue;
-                    }
-                }
-
-                // This helper refuses a profile that is Loaded, Special, has a
-                // positive RefCount, or whose SID/path differs from the exact
-                // candidate. It never deletes arbitrary profile directories.
-                if (!TryDeleteProfileThroughCim(sid, expectedProfilePath, out var profileFailure))
-                {
-                    logger.LogWarning(
-                        "Skipped abandoned GameDesk customer account {AccountName}: profile cleanup was refused: {Reason}",
-                        candidate.Name,
-                        profileFailure);
-                    continue;
-                }
-
-                if (Directory.Exists(expectedProfilePath) ||
-                    TryGetRegisteredProfilePath(sid, out _))
-                {
-                    logger.LogWarning(
-                        "Skipped abandoned GameDesk customer account {AccountName}: Windows still reports profile data after cleanup.",
-                        candidate.Name);
-                    continue;
-                }
-
-                var deleteResult = NetUserDel(null, candidate.Name);
-                if (deleteResult != 0 && deleteResult != 2221)
-                {
-                    logger.LogWarning(
-                        "Could not remove abandoned GameDesk customer account {AccountName} (NetUserDel {Result}).",
-                        candidate.Name,
-                        deleteResult);
-                    continue;
-                }
-
-                recovered++;
-                logger.LogInformation(
-                    "Recovered abandoned GameDesk customer account {AccountName} and its unloaded profile.",
-                    candidate.Name);
-            }
-
-            return recovered;
+            return RecoverAbandonedCustomerProfilesCore(cancellationToken);
         }
         finally
         {
@@ -214,15 +130,159 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         }
     }
 
+    private int RecoverAbandonedCustomerProfilesCore(CancellationToken cancellationToken)
+    {
+        var profilesDirectory = GetProfilesDirectory();
+        var markedAccounts = EnumerateDisposableCustomerAccounts()
+            .ToDictionary(x => x.Name, x => x.Comment, StringComparer.OrdinalIgnoreCase);
+        var entries = journal.ReadAll();
+        var recovered = 0;
+
+        foreach (var entry in entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var resolvedSid = TryGetAccountSidByName(entry.AccountName);
+            var accountExists = !string.IsNullOrWhiteSpace(resolvedSid);
+            if (accountExists &&
+                (!markedAccounts.TryGetValue(entry.AccountName, out var accountComment) ||
+                 !string.Equals(accountComment, DisposableAccountComment, StringComparison.Ordinal)))
+            {
+                logger.LogWarning("Skipped journaled account {AccountName}: its live account marker did not match.", entry.AccountName);
+                continue;
+            }
+
+            if (!accountExists && string.IsNullOrWhiteSpace(entry.Sid))
+            {
+                journal.Remove(entry.DeviceId, entry.SessionId);
+                recovered++;
+                continue;
+            }
+
+            var sid = accountExists ? resolvedSid : entry.Sid;
+            if (string.IsNullOrWhiteSpace(sid) ||
+                !Regex.IsMatch(sid, @"^S-1-5-21-(\d+-){2}\d+-\d+$", RegexOptions.CultureInvariant) ||
+                (entry.Sid is not null && !string.Equals(entry.Sid, sid, StringComparison.Ordinal)))
+            {
+                logger.LogWarning("Skipped journaled account {AccountName}: its local SID could not be verified.", entry.AccountName);
+                continue;
+            }
+
+            var hasRegisteredProfile = TryGetRegisteredProfilePath(sid, out var registeredProfilePath);
+            var candidatePath = !string.IsNullOrWhiteSpace(entry.ProfilePath)
+                ? entry.ProfilePath
+                : hasRegisteredProfile
+                    ? registeredProfilePath
+                    : Path.Combine(profilesDirectory, entry.AccountName);
+            if (string.IsNullOrWhiteSpace(candidatePath))
+            {
+                logger.LogWarning("Skipped journaled account {AccountName}: Windows did not provide an exact profile path.", entry.AccountName);
+                continue;
+            }
+
+            var expectedProfilePath = Path.GetFullPath(candidatePath);
+            if (!IsPathWithin(expectedProfilePath, profilesDirectory))
+            {
+                logger.LogWarning("Skipped journaled account {AccountName}: its profile path is outside the configured Windows profile directory.", entry.AccountName);
+                continue;
+            }
+
+            if (hasRegisteredProfile)
+            {
+                if (string.IsNullOrWhiteSpace(registeredProfilePath) ||
+                    !PathsEqual(registeredProfilePath, expectedProfilePath))
+                {
+                    logger.LogWarning("Skipped journaled account {AccountName}: its registered profile path did not match the journal.", entry.AccountName);
+                    continue;
+                }
+            }
+            else if (Directory.Exists(expectedProfilePath))
+            {
+                logger.LogWarning("Skipped journaled account {AccountName}: an unregistered profile directory still exists.", entry.AccountName);
+                continue;
+            }
+
+            if (Directory.Exists(expectedProfilePath))
+            {
+                try
+                {
+                    if ((File.GetAttributes(expectedProfilePath) & FileAttributes.ReparsePoint) != 0)
+                    {
+                        logger.LogWarning("Skipped journaled account {AccountName}: the profile path is a reparse point.", entry.AccountName);
+                        continue;
+                    }
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    logger.LogWarning(exception, "Skipped journaled account {AccountName}: the profile path could not be inspected.", entry.AccountName);
+                    continue;
+                }
+            }
+
+            var pendingEntry = entry with
+            {
+                Sid = sid,
+                ProfilePath = expectedProfilePath,
+                LifecycleState = "RecoveryPending",
+                UpdatedAtUtc = DateTimeOffset.UtcNow
+            };
+            journal.Upsert(pendingEntry);
+
+            if (!TryDeleteProfileThroughCim(sid, expectedProfilePath, out var profileFailure))
+            {
+                logger.LogWarning("Skipped journaled account {AccountName}: profile cleanup was refused: {Reason}.", entry.AccountName, profileFailure);
+                continue;
+            }
+
+            if (Directory.Exists(expectedProfilePath) || TryGetRegisteredProfilePath(sid, out _))
+            {
+                logger.LogWarning("Skipped journaled account {AccountName}: Windows still reports profile data after cleanup.", entry.AccountName);
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(entry.LogonSid) &&
+                entry.InteractiveSessionId is { } interactiveSessionId)
+            {
+                try
+                {
+                    SetInteractiveDesktopAccess(interactiveSessionId, entry.LogonSid, allow: false);
+                }
+                catch (Exception exception)
+                {
+                    logger.LogWarning(exception, "Could not revoke desktop access for journaled account {AccountName}; cleanup remains pending.", entry.AccountName);
+                    continue;
+                }
+            }
+
+            journal.Upsert(pendingEntry with { LifecycleState = "ProfileDeleted" });
+            if (accountExists)
+            {
+                var deleteResult = NetUserDel(null, entry.AccountName);
+                if (deleteResult != 0 && deleteResult != 2221)
+                {
+                    logger.LogWarning("Could not remove journaled account {AccountName} (NetUserDel {Result}).", entry.AccountName, deleteResult);
+                    continue;
+                }
+            }
+
+            journal.Remove(entry.DeviceId, entry.SessionId);
+            recovered++;
+            logger.LogInformation("Recovered journaled customer account {AccountName}, SID {AccountSid}, and its unloaded profile.", entry.AccountName, sid);
+        }
+
+        return recovered;
+    }
+
     public async Task StartGameAsync(
         AgentGameLaunchGrant grant,
+        Guid deviceId,
         uint interactiveSessionId,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(grant);
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Disposable Windows customer sessions are available only on Windows.");
-        if (grant.SessionId == Guid.Empty || grant.GameId == Guid.Empty)
+        if (deviceId == Guid.Empty || grant.SessionId == Guid.Empty || grant.GameId == Guid.Empty)
             throw new ArgumentException("The authorized game grant is missing its session or game identity.", nameof(grant));
         if (!Path.IsPathFullyQualified(grant.ExecutablePath) ||
             !string.Equals(Path.GetExtension(grant.ExecutablePath), ".exe", StringComparison.OrdinalIgnoreCase) ||
@@ -247,7 +307,8 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             }
 
             if (customerProfile is not null &&
-                (customerProfile.SessionId != grant.SessionId ||
+                (customerProfile.DeviceId != deviceId ||
+                 customerProfile.SessionId != grant.SessionId ||
                  customerProfile.InteractiveSessionId != interactiveSessionId))
             {
                 // Do not launch a customer's game into a desktop session that
@@ -255,12 +316,21 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                 await EndCurrentSessionCoreAsync();
             }
 
-            customerProfile ??= CreateCustomerProfile(grant.SessionId, interactiveSessionId);
+            customerProfile ??= CreateCustomerProfile(deviceId, grant.SessionId, interactiveSessionId);
             if (customerProfile.SessionId != grant.SessionId)
                 throw new InvalidOperationException("The disposable Windows profile does not belong to the authorized session.");
 
             lastGameExitCode = null;
             activeGame = StartContainedGame(customerProfile, grant);
+            try
+            {
+                journal.Upsert(ToJournalEntry(customerProfile, "Active"));
+            }
+            catch
+            {
+                await StopGameCoreAsync();
+                throw;
+            }
             _ = MonitorGameExitAsync(activeGame);
             logger.LogInformation(
                 "Started game {GameId} in disposable customer session {SessionId} (account SID {AccountSid}).",
@@ -302,37 +372,42 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
 
     private async Task EndCurrentSessionCoreAsync()
     {
+        // Stop the contained process tree first, even if journal storage is unavailable.
         await StopGameCoreAsync();
         var profile = customerProfile;
         if (profile is null)
+        {
+            RecoverAbandonedCustomerProfilesCore(CancellationToken.None);
+            if (journal.ReadAll().Count > 0)
+                throw new InvalidOperationException("A previous customer profile remains unresolved; cleanup is still pending.");
             return;
+        }
 
-        // Never delete a profile while Windows still has the user hive loaded.
+        journal.Upsert(ToJournalEntry(profile, "CleanupPending"));
+
         if (profile.ProfileHandle != IntPtr.Zero)
         {
             if (!UnloadUserProfile(profile.Token, profile.ProfileHandle))
                 throw NativeFailure("Windows could not unload the disposable customer profile.");
             profile.ProfileHandle = IntPtr.Zero;
         }
+        journal.Upsert(ToJournalEntry(profile, "ProfileUnloaded"));
 
-        // The temporary account no longer needs access to the customer's desktop.
-        // Revoke both window-station and desktop ACEs before deleting its SID.
         SetInteractiveDesktopAccess(profile.InteractiveSessionId, profile.LogonSid, allow: false);
 
         if (!DeleteProfile(profile.Sid, profile.ProfilePath, null))
         {
             var error = Marshal.GetLastWin32Error();
             if (!TryDeleteProfileThroughCim(profile.Sid, profile.ProfilePath, out var fallbackError))
-            {
-                // Keep the local account when profile deletion fails. The account has
-                // a random in-memory-only password and is never reused for another PC.
                 throw new InvalidOperationException(
                     $"Windows could not delete disposable customer profile SID {profile.Sid} (Win32 {error}); safe CIM cleanup failed: {fallbackError}");
-            }
         }
 
-        if (Directory.Exists(profile.ProfilePath))
-            throw new IOException("Windows still has files in the disposable customer profile after profile deletion.");
+        if (Directory.Exists(profile.ProfilePath) ||
+            TryGetRegisteredProfilePath(profile.Sid, out _))
+            throw new IOException("Windows still reports data for the disposable customer profile after profile deletion.");
+
+        journal.Upsert(ToJournalEntry(profile, "ProfileDeleted"));
 
         var deleteResult = NetUserDel(null, profile.UserName);
         if (deleteResult != 0 && deleteResult != 2221)
@@ -340,6 +415,12 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
 
         CloseHandle(profile.Token);
         customerProfile = null;
+        journal.Remove(profile.DeviceId, profile.SessionId);
+
+        RecoverAbandonedCustomerProfilesCore(CancellationToken.None);
+        if (journal.ReadAll().Count > 0)
+            throw new InvalidOperationException("One or more journaled customer profiles remain unresolved.");
+
         logger.LogInformation(
             "Deleted disposable customer account {AccountName} and its Windows profile for session {SessionId}.",
             profile.UserName,
@@ -423,20 +504,42 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         game.Process.Dispose();
     }
 
-    private CustomerProfile CreateCustomerProfile(Guid sessionId, uint interactiveSessionId)
+    private CustomerProfile CreateCustomerProfile(Guid deviceId, Guid sessionId, uint interactiveSessionId)
     {
         if (interactiveSessionId == uint.MaxValue)
             throw new InvalidOperationException("There is no interactive Windows desktop session for the customer game.");
 
-        var (userName, password) = CreateLocalStandardAccount();
+        if (journal.ReadAll().Count > 0)
+            throw new InvalidOperationException("A previous customer profile is awaiting verified cleanup.");
+
+        var userName = "GDC_" + Guid.NewGuid().ToString("N")[..12];
+        var entry = new CustomerProfileJournalEntry(
+            deviceId, sessionId, userName, null, null, interactiveSessionId, null,
+            "Provisioning", DateTimeOffset.UtcNow);
+        journal.Upsert(entry);
+
+        char[] password;
+        try { password = CreateLocalStandardAccount(userName); }
+        catch
+        {
+            journal.Remove(deviceId, sessionId);
+            throw;
+        }
+
         IntPtr logonToken = IntPtr.Zero;
         IntPtr primaryToken = IntPtr.Zero;
         IntPtr profileHandle = IntPtr.Zero;
         var profileWasLoaded = false;
         string? profilePath = null;
+        string? accountSid = null;
+        string? logonSid = null;
 
         try
         {
+            accountSid = TryGetAccountSidByName(userName);
+            entry = entry with { Sid = accountSid, LifecycleState = "AccountCreated" };
+            journal.Upsert(entry);
+
             var passwordPointer = AllocatePassword(password);
             try
             {
@@ -454,10 +557,6 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
                     TokenPrimary, out primaryToken))
                 throw NativeFailure("Windows could not create a primary token for the disposable customer account.");
 
-            // LogonUser(LOGON32_LOGON_INTERACTIVE) normally returns a token in
-            // the caller's interactive session. Only LocalSystem needs to move a
-            // session-0 token to the Launcher desktop; setting TokenSessionId when
-            // it already matches would unnecessarily require SeTcbPrivilege.
             var tokenSessionId = GetTokenSessionId(primaryToken);
             if (tokenSessionId != interactiveSessionId &&
                 !SetTokenInformation(primaryToken, TokenSessionId, ref interactiveSessionId, sizeof(uint)))
@@ -491,22 +590,28 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             if (!Directory.Exists(profilePath))
                 throw new IOException("Windows did not create the expected disposable customer profile directory.");
 
-            var accountSid = GetAccountSid(primaryToken);
-            var logonSid = GetLogonSid(primaryToken);
+            accountSid ??= GetAccountSid(primaryToken);
+            logonSid = GetLogonSid(primaryToken);
+            entry = entry with
+            {
+                Sid = accountSid,
+                LogonSid = logonSid,
+                ProfilePath = profilePath,
+                LifecycleState = "ProfileLoaded",
+                UpdatedAtUtc = DateTimeOffset.UtcNow
+            };
+            journal.Upsert(entry);
 
-            // Services run in Session 0. Grant the unique logon SID (not the
-            // account SID) access to only this interactive session's WinSta0/Default.
             SetInteractiveDesktopAccess(interactiveSessionId, logonSid, allow: true);
 
             CloseHandle(logonToken);
             logonToken = IntPtr.Zero;
-            return new CustomerProfile(sessionId, userName, accountSid, logonSid,
+            return new CustomerProfile(
+                deviceId, sessionId, userName, accountSid, logonSid,
                 interactiveSessionId, primaryToken, profileHandle, profilePath);
         }
         catch
         {
-            // Unload exactly once. Never remove the account unless the profile
-            // hive is known to be unloaded and the exact directory is absent.
             var profileUnloaded = profileHandle == IntPtr.Zero;
             if (profileHandle != IntPtr.Zero && primaryToken != IntPtr.Zero)
             {
@@ -520,73 +625,90 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             if (logonToken != IntPtr.Zero)
                 CloseHandle(logonToken);
 
-            if (!profileUnloaded)
-            {
-                logger.LogError("Windows could not unload a partially-created disposable profile; its account was retained for safe recovery.");
-                throw new InvalidOperationException("The partially-created customer profile is still loaded; account deletion was refused.");
-            }
-
+            var safeToDeleteAccount = profileUnloaded;
             if (profileWasLoaded && string.IsNullOrWhiteSpace(profilePath))
+                safeToDeleteAccount = false;
+
+            if (safeToDeleteAccount && profileWasLoaded)
             {
-                logger.LogError("The disposable profile was unloaded but its exact path could not be resolved; the account was retained to avoid orphaning profile data.");
-                throw new InvalidOperationException("The customer profile path could not be verified; account deletion was refused.");
+                accountSid ??= TryGetAccountSidByName(userName);
+                if (string.IsNullOrWhiteSpace(accountSid) || string.IsNullOrWhiteSpace(profilePath))
+                {
+                    safeToDeleteAccount = false;
+                }
+                else
+                {
+                    var deleted = DeleteProfile(accountSid, profilePath, null) ||
+                                  TryDeleteProfileThroughCim(accountSid, profilePath, out _);
+                    if (!deleted || Directory.Exists(profilePath) ||
+                        TryGetRegisteredProfilePath(accountSid, out _))
+                        safeToDeleteAccount = false;
+                }
             }
 
-            if (!string.IsNullOrWhiteSpace(profilePath))
+            if (safeToDeleteAccount && !string.IsNullOrWhiteSpace(logonSid))
             {
-                var sid = TryGetAccountSidByName(userName);
-                if (!string.IsNullOrWhiteSpace(sid))
-                    DeleteProfile(sid, profilePath, null);
+                try { SetInteractiveDesktopAccess(interactiveSessionId, logonSid, allow: false); }
+                catch (Exception cleanupException)
+                {
+                    logger.LogWarning(cleanupException, "Could not revoke the partial profile desktop ACL; account remains journaled.");
+                    safeToDeleteAccount = false;
+                }
             }
-            if (!profileWasLoaded || (!string.IsNullOrWhiteSpace(profilePath) && !Directory.Exists(profilePath)))
-                NetUserDel(null, userName);
+
+            if (safeToDeleteAccount)
+            {
+                var deleteResult = NetUserDel(null, userName);
+                if (deleteResult == 0 || deleteResult == 2221)
+                    journal.Remove(deviceId, sessionId);
+                else
+                    logger.LogWarning("The partial disposable account {AccountName} remains journaled (NetUserDel {Result}).", userName, deleteResult);
+            }
+            else
+            {
+                journal.Upsert(entry with { LifecycleState = "CleanupPending" });
+                logger.LogError("The partial disposable account {AccountName} remains journaled for safe startup recovery.", userName);
+            }
+
             throw;
         }
     }
 
-    private static (string UserName, char[] Password) CreateLocalStandardAccount()
+    private static char[] CreateLocalStandardAccount(string userName)
     {
-        for (var attempt = 0; attempt < 4; attempt++)
+        var password = CreateStrongPassword();
+        var namePointer = Marshal.StringToHGlobalUni(userName);
+        var passwordPointer = AllocatePassword(password);
+        var commentPointer = Marshal.StringToHGlobalUni(DisposableAccountComment);
+        var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<UserInfo1>());
+        var accountCreated = false;
+        try
         {
-            var userName = "GDC_" + Guid.NewGuid().ToString("N")[..12];
-            var password = CreateStrongPassword();
-            var namePointer = Marshal.StringToHGlobalUni(userName);
-            var passwordPointer = AllocatePassword(password);
-            var commentPointer = Marshal.StringToHGlobalUni(DisposableAccountComment);
-            var buffer = Marshal.AllocHGlobal(Marshal.SizeOf<UserInfo1>());
-            var accountCreated = false;
-            try
+            var info = new UserInfo1
             {
-                var info = new UserInfo1
-                {
-                    Name = namePointer,
-                    Password = passwordPointer,
-                    Privilege = UserPrivUser,
-                    Comment = commentPointer,
-                    Flags = UserFlagScript | UserFlagNormalAccount | UserFlagPasswordNeverExpires
-                };
-                Marshal.StructureToPtr(info, buffer, false);
-                var result = NetUserAdd(null, 1, buffer, out _);
-                if (result == 0)
-                {
-                    accountCreated = true;
-                    return (userName, password);
-                }
-                if (result != NerrUserExists)
-                    throw new InvalidOperationException($"Windows could not create a standard customer account (NetUserAdd {result}).");
-            }
-            finally
-            {
-                ZeroFreePasswordBuffer(passwordPointer, password.Length);
-                Marshal.FreeHGlobal(namePointer);
-                Marshal.FreeHGlobal(commentPointer);
-                Marshal.FreeHGlobal(buffer);
-                if (!accountCreated)
-                    Array.Clear(password);
-            }
-        }
+                Name = namePointer,
+                Password = passwordPointer,
+                Privilege = UserPrivUser,
+                Comment = commentPointer,
+                Flags = UserFlagScript | UserFlagNormalAccount | UserFlagPasswordNeverExpires
+            };
+            Marshal.StructureToPtr(info, buffer, false);
+            var result = NetUserAdd(null, 1, buffer, out _);
+            if (result != 0)
+                throw new InvalidOperationException($"Windows could not create a standard customer account (NetUserAdd {result}).");
 
-        throw new InvalidOperationException("Windows could not allocate a unique disposable customer account name.");
+            accountCreated = true;
+            return password;
+        }
+        finally
+        {
+            ZeroFreePasswordBuffer(passwordPointer, password.Length);
+            Marshal.FreeHGlobal(namePointer);
+            Marshal.FreeHGlobal(commentPointer);
+            Marshal.FreeHGlobal(buffer);
+            if (!accountCreated)
+                Array.Clear(password);
+        }
     }
 
     private static char[] CreateStrongPassword()
@@ -1369,6 +1491,14 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         return true;
     }
 
+    private static bool IsPathWithin(string candidate, string parent)
+    {
+        var fullCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
+        var fullParent = Path.TrimEndingDirectorySeparator(Path.GetFullPath(parent));
+        return !string.Equals(fullCandidate, fullParent, StringComparison.OrdinalIgnoreCase) &&
+               fullCandidate.StartsWith(fullParent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static bool PathsEqual(string left, string right) =>
         string.Equals(
             Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)),
@@ -1383,7 +1513,7 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
             $ErrorActionPreference = 'Stop'
             $sid = '{{safeSid}}'
             $expectedPath = [IO.Path]::GetFullPath('{{safeProfilePath}}')
-            if ($sid -notmatch '^S-1-5-21-(\d+-){2}\d+-\d+$') { throw 'Invalid local account SID.' }
+            if ($sid -notmatch '^S-1-5-21-(\d+-){2}\d+-\d+) { throw 'Invalid local account SID.' }
             $profile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'"
             if ($null -eq $profile) { exit 0 }
             if ($profile.SID -ne $sid -or $profile.Special -or $profile.Loaded -or [int]$profile.RefCount -gt 0) {
@@ -1440,7 +1570,12 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         }
     }
 
+    private static CustomerProfileJournalEntry ToJournalEntry(CustomerProfile profile, string lifecycleState) =>
+        new(profile.DeviceId, profile.SessionId, profile.UserName, profile.Sid, profile.LogonSid,
+            profile.InteractiveSessionId, profile.ProfilePath, lifecycleState, DateTimeOffset.UtcNow);
+
     private sealed class CustomerProfile(
+        Guid deviceId,
         Guid sessionId,
         string userName,
         string sid,
@@ -1450,6 +1585,333 @@ public sealed class DisposableCustomerSessionRunner(ILogger<DisposableCustomerSe
         IntPtr profileHandle,
         string profilePath)
     {
+        public Guid DeviceId { get; } = deviceId;
+        public Guid SessionId { get; } = sessionId;
+        public string UserName { get; } = userName;
+        public string Sid { get; } = sid;
+        public string LogonSid { get; } = logonSid;
+        public uint InteractiveSessionId { get; } = interactiveSessionId;
+        public IntPtr Token { get; } = token;
+        public IntPtr ProfileHandle { get; set; } = profileHandle;
+        public string ProfilePath { get; } = profilePath;
+    }
+
+    private sealed record ActiveGame(Process Process, SafeJobHandle Job);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SidAndAttributes
+    {
+        public IntPtr Sid;
+        public uint Attributes;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TokenGroupsHeader
+    {
+        public uint GroupCount;
+        public SidAndAttributes FirstGroup;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UserInfo1
+    {
+        public IntPtr Name;
+        public IntPtr Password;
+        public uint PasswordAge;
+        public uint Privilege;
+        public IntPtr HomeDirectory;
+        public IntPtr Comment;
+        public uint Flags;
+        public IntPtr ScriptPath;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct ProfileInfo
+    {
+        public uint Size;
+        public uint Flags;
+        public IntPtr UserName;
+        public IntPtr ProfilePath;
+        public IntPtr DefaultPath;
+        public IntPtr ServerName;
+        public IntPtr PolicyPath;
+        public IntPtr ProfileHandle;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct StartupInfo
+    {
+        public int Size;
+        public IntPtr Reserved;
+        public IntPtr Desktop;
+        public IntPtr Title;
+        public int X;
+        public int Y;
+        public int XSize;
+        public int YSize;
+        public int XCountChars;
+        public int YCountChars;
+        public int FillAttribute;
+        public int Flags;
+        public ushort ShowWindow;
+        public ushort Reserved2Size;
+        public IntPtr Reserved2;
+        public IntPtr StandardInput;
+        public IntPtr StandardOutput;
+        public IntPtr StandardError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInformation
+    {
+        public IntPtr Process;
+        public IntPtr Thread;
+        public uint ProcessId;
+        public uint ThreadId;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectBasicLimitInformation
+    {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IoCounters
+    {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct JobObjectExtendedLimitInformation
+    {
+        public JobObjectBasicLimitInformation BasicLimitInformation;
+        public IoCounters IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
+
+    private sealed class SafeJobHandle() : SafeHandleZeroOrMinusOneIsInvalid(true)
+    {
+        protected override bool ReleaseHandle() => CloseHandle(handle);
+    }
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserAdd(string? serverName, uint level, IntPtr buffer, out uint parameterError);
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserDel(string? serverName, string userName);
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserEnum(
+        string? serverName,
+        uint level,
+        uint filter,
+        out IntPtr buffer,
+        uint preferredMaximumLength,
+        out uint entriesRead,
+        out uint totalEntries,
+        ref uint resumeHandle);
+
+    [DllImport("netapi32.dll")]
+    private static extern int NetApiBufferFree(IntPtr buffer);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LogonUser(string userName, string domain, IntPtr password,
+        int logonType, int logonProvider, out IntPtr token);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DuplicateTokenEx(IntPtr existingToken, uint desiredAccess,
+        IntPtr tokenAttributes, int impersonationLevel, int tokenType, out IntPtr newToken);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetTokenInformation(IntPtr token, int tokenInformationClass,
+        ref uint tokenInformation, uint tokenInformationLength);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetTokenInformation(IntPtr token, int tokenInformationClass,
+        out uint tokenInformation, uint tokenInformationLength, out uint returnLength);
+
+    [DllImport("advapi32.dll", EntryPoint = "GetTokenInformation", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetTokenInformationBuffer(
+        IntPtr token, int tokenInformationClass, IntPtr tokenInformation,
+        uint tokenInformationLength, out uint returnLength);
+
+    [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LoadUserProfile(IntPtr token, ref ProfileInfo profileInfo);
+
+    [DllImport("userenv.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnloadUserProfile(IntPtr token, IntPtr profileHandle);
+
+    [DllImport("userenv.dll", EntryPoint = "DeleteProfileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeleteProfile(string sid, string profilePath, string? computerName);
+
+    [DllImport("userenv.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateEnvironmentBlock(out IntPtr environment, IntPtr token,
+        [MarshalAs(UnmanagedType.Bool)] bool inherit);
+
+    [DllImport("userenv.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyEnvironmentBlock(IntPtr environment);
+
+    [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetUserProfileDirectory(IntPtr token, StringBuilder? profileDirectory, ref uint size);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateProcessAsUser(IntPtr token, string applicationName,
+        StringBuilder commandLine, IntPtr processAttributes, IntPtr threadAttributes,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandles, uint creationFlags,
+        IntPtr environment, string currentDirectory, ref StartupInfo startupInfo,
+        out ProcessInformation processInformation);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CheckTokenMembership(IntPtr token, IntPtr sid,
+        [MarshalAs(UnmanagedType.Bool)] out bool isMember);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ConvertStringSidToSid(string stringSid, out IntPtr sid);
+
+    [DllImport("kernel32.dll", EntryPoint = "LocalFree")]
+    private static extern IntPtr LocalFree(IntPtr memory);
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateJobObjectW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeJobHandle CreateJobObject(IntPtr jobAttributes, string? name);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetInformationJobObject(SafeJobHandle job, int informationClass,
+        ref JobObjectExtendedLimitInformation information, uint informationLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AssignProcessToJobObject(SafeJobHandle job, IntPtr process);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint ResumeThread(IntPtr thread);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetExitCodeProcess(IntPtr process, out uint exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr handle);
+}
+) { throw 'Invalid local account SID.' }
+            $profile = Get-CimInstance -ClassName Win32_UserProfile -Filter "SID='$sid'"
+            if ($null -eq $profile) { exit 0 }
+            if ($profile.SID -ne $sid -or $profile.Special -or $profile.Loaded -or [int]$profile.RefCount -gt 0) {
+                throw 'The exact customer profile is special, loaded, or still referenced.'
+            }
+            $actualPath = [IO.Path]::GetFullPath([string]$profile.LocalPath)
+            if (-not [string]::Equals($actualPath, $expectedPath, [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'The Windows profile path did not match the expected exact path.'
+            }
+            Remove-CimInstance -InputObject $profile -ErrorAction Stop
+            """;
+        var powershell = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+        if (!File.Exists(powershell))
+        {
+            failure = "Windows PowerShell is not installed.";
+            return false;
+        }
+
+        var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = powershell,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded }
+        });
+        if (process is null)
+        {
+            failure = "Windows could not start the safe CIM cleanup command.";
+            return false;
+        }
+
+        if (!process.WaitForExit(20_000))
+        {
+            process.Kill(entireProcessTree: true);
+            failure = "Windows timed out while deleting the exact customer profile through CIM.";
+            return false;
+        }
+        failure = process.ExitCode == 0 ? string.Empty : $"CIM cleanup exited with code {process.ExitCode}.";
+        return process.ExitCode == 0;
+    }
+
+    private static InvalidOperationException NativeFailure(string message) =>
+        new($"{message} (Win32 {Marshal.GetLastWin32Error()}).");
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await EndCurrentSessionAsync(); }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "The disposable customer session could not be fully removed during Agent shutdown.");
+        }
+    }
+
+    private static CustomerProfileJournalEntry ToJournalEntry(CustomerProfile profile, string lifecycleState) =>
+        new(profile.DeviceId, profile.SessionId, profile.UserName, profile.Sid, profile.LogonSid,
+            profile.InteractiveSessionId, profile.ProfilePath, lifecycleState, DateTimeOffset.UtcNow);
+
+    private sealed class CustomerProfile(
+        Guid deviceId,
+        Guid sessionId,
+        string userName,
+        string sid,
+        string logonSid,
+        uint interactiveSessionId,
+        IntPtr token,
+        IntPtr profileHandle,
+        string profilePath)
+    {
+        public Guid DeviceId { get; } = deviceId;
         public Guid SessionId { get; } = sessionId;
         public string UserName { get; } = userName;
         public string Sid { get; } = sid;
