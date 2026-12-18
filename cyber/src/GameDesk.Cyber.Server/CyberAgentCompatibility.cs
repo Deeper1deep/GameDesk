@@ -16,4 +16,11 @@ public static class CyberAgentCompatibility
 
     public static bool IsApiVersionCompatible(string? apiVersion) =>
         string.Equals(apiVersion?.Trim(), SupportedApiVersion, StringComparison.Ordinal);
+
+    // Missing version headers identify a legacy Agent. Preserve its existing
+    // API behavior; only reject an Agent that explicitly negotiated an unknown API.
+    public static bool ShouldRejectNegotiatedRequest(string? agentVersion, string? apiVersion) =>
+        !string.IsNullOrWhiteSpace(agentVersion) &&
+        !string.IsNullOrWhiteSpace(apiVersion) &&
+        !IsApiVersionCompatible(apiVersion);
 }
