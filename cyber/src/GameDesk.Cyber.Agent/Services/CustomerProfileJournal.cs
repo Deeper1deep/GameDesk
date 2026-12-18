@@ -197,9 +197,11 @@ public sealed class CustomerProfileJournal
         if ((File.GetAttributes(directoryPath) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("The journal directory cannot be a reparse point.");
 
+        // icacls command forms are separate: /setowner cannot be combined with
+        // DACL operations in the same invocation (it returns ERROR_INVALID_PARAMETER).
+        RunIcacls(directoryPath, "/setowner", "*S-1-5-18");
+        RunIcacls(directoryPath, "/inheritancelevel:r");
         RunIcacls(directoryPath,
-            "/setowner", "*S-1-5-18",
-            "/inheritancelevel:r",
             "/grant:r",
             "*S-1-5-18:(OI)(CI)F",
             "*S-1-5-32-544:(OI)(CI)F");
@@ -217,9 +219,9 @@ public sealed class CustomerProfileJournal
         if ((File.GetAttributes(journalPath) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("The journal file cannot be a reparse point.");
 
+        RunIcacls(journalPath, "/setowner", "*S-1-5-18");
+        RunIcacls(journalPath, "/inheritancelevel:r");
         RunIcacls(journalPath,
-            "/setowner", "*S-1-5-18",
-            "/inheritancelevel:r",
             "/grant:r",
             "*S-1-5-18:F",
             "*S-1-5-32-544:F");
@@ -235,7 +237,9 @@ public sealed class CustomerProfileJournal
         {
             FileName = executable,
             UseShellExecute = false,
-            CreateNoWindow = true
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
         };
         startInfo.ArgumentList.Add(path);
         foreach (var argument in arguments)
@@ -243,13 +247,23 @@ public sealed class CustomerProfileJournal
 
         using var process = Process.Start(startInfo)
             ?? throw new IOException("Windows could not start icacls to secure the journal.");
+        var standardOutput = process.StandardOutput.ReadToEndAsync();
+        var standardError = process.StandardError.ReadToEndAsync();
         if (!process.WaitForExit(15_000))
         {
             process.Kill(entireProcessTree: true);
             throw new TimeoutException("Timed out while securing the customer profile journal.");
         }
+
+        Task.WaitAll(standardOutput, standardError);
         if (process.ExitCode != 0)
-            throw new UnauthorizedAccessException($"Could not apply the profile journal ACL (icacls exit {process.ExitCode}).");
+        {
+            var diagnostic = string.Join(" ", new[] { standardOutput.Result, standardError.Result }
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Select(value => value.Trim()));
+            throw new UnauthorizedAccessException(
+                $"Could not apply the profile journal ACL (icacls exit {process.ExitCode}): {diagnostic}");
+        }
     }
 
     private static void Validate(CustomerProfileJournalEntry entry)
