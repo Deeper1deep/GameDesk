@@ -60,6 +60,15 @@ public sealed class CyberGameServiceCustomerDataReviewTests
         const string notes =
             "Checked user profile saves, LocalAppData caches and HKCU writes; no shared ProgramData or public-folder writes observed.";
 
+        var initial = await service.SaveInstallationAsync(
+            device.Id,
+            game.Id,
+            CreateRequest(customerDataIsolationVerified: true, reviewNotes: notes),
+            CancellationToken.None);
+        Assert.NotNull(initial);
+        Assert.False(initial.CustomerDataIsolationVerified,
+            "A newly configured executable must first be saved before its privacy review can be accepted.");
+
         var saved = await service.SaveInstallationAsync(
             device.Id,
             game.Id,
@@ -70,7 +79,7 @@ public sealed class CyberGameServiceCustomerDataReviewTests
         Assert.True(saved.CustomerDataIsolationVerified);
         Assert.Equal(notes, saved.CustomerDataReviewNotes);
         Assert.NotNull(saved.CustomerDataReviewedAtUtc);
-        Assert.True(saved.CustomerDataReviewedAtUtc <= DateTimeOffset.UtcNow.AddSeconds(5));
+        Assert.True(saved.CustomerDataReviewedAtUtc!.Value <= DateTimeOffset.UtcNow.AddSeconds(5));
     }
 
     [Fact]
@@ -90,6 +99,11 @@ public sealed class CyberGameServiceCustomerDataReviewTests
         await service.SaveInstallationAsync(
             device.Id,
             game.Id,
+            CreateRequest(customerDataIsolationVerified: false, reviewNotes: null),
+            CancellationToken.None);
+        await service.SaveInstallationAsync(
+            device.Id,
+            game.Id,
             CreateRequest(customerDataIsolationVerified: true, reviewNotes: notes),
             CancellationToken.None);
 
@@ -103,6 +117,48 @@ public sealed class CyberGameServiceCustomerDataReviewTests
         Assert.False(revoked.CustomerDataIsolationVerified);
         Assert.Empty(revoked.CustomerDataReviewNotes);
         Assert.Null(revoked.CustomerDataReviewedAtUtc);
+    }
+
+    [Fact]
+    public async Task ChangingExecutableOrArgumentsRevokesPreviouslyVerifiedReview()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<CyberDbContext>().UseSqlite(connection).Options;
+        await using var database = new CyberDbContext(options);
+        await database.Database.EnsureCreatedAsync();
+
+        var (device, game) = await SeedGameAndDeviceAsync(database);
+        var service = new CyberGameService(database, null!, TimeProvider.System);
+        const string notes =
+            "Checked user profile saves, LocalAppData caches and HKCU writes; no shared ProgramData or public-folder writes observed.";
+
+        await service.SaveInstallationAsync(
+            device.Id,
+            game.Id,
+            CreateRequest(customerDataIsolationVerified: false, reviewNotes: null),
+            CancellationToken.None);
+        var approved = await service.SaveInstallationAsync(
+            device.Id,
+            game.Id,
+            CreateRequest(customerDataIsolationVerified: true, reviewNotes: notes),
+            CancellationToken.None);
+        Assert.True(approved!.CustomerDataIsolationVerified);
+
+        var changedRequest = CreateRequest(customerDataIsolationVerified: true, reviewNotes: notes) with
+        {
+            Arguments = "--new-data-location"
+        };
+        var changed = await service.SaveInstallationAsync(
+            device.Id,
+            game.Id,
+            changedRequest,
+            CancellationToken.None);
+
+        Assert.NotNull(changed);
+        Assert.False(changed.CustomerDataIsolationVerified);
+        Assert.Empty(changed.CustomerDataReviewNotes);
+        Assert.Null(changed.CustomerDataReviewedAtUtc);
     }
 
     [Fact]
