@@ -203,8 +203,23 @@ function Protect-CyberBackupFile {
             $counter++
         }
 
-        $endMarker = [BitConverter]::GetBytes([int]0)
+        # Authenticate the final chunk count. A plain EOF marker would let an
+        # attacker truncate whole valid records and append a new unauthenticated EOF.
+        if ($counter -eq [uint32]::MaxValue) {
+            throw "Encrypted backup chunk counter limit was reached before the authenticated end record."
+        }
+        $endMarker = [BitConverter]::GetBytes([int]-1)
+        $endNonce = New-CyberBackupNonce -Prefix $noncePrefix -Counter $counter
+        $endAssociatedData = New-CyberBackupAssociatedData -Header $header -Counter $counter -ChunkLength 0
+        $emptyPlain = [byte[]]::new(0)
+        $emptyCipher = [byte[]]::new(0)
+        $endTag = [byte[]]::new($script:CyberBackupTagBytes)
+        $aes.Encrypt($endNonce, $emptyPlain, $emptyCipher, $endTag, $endAssociatedData)
         $outputStream.Write($endMarker, 0, $endMarker.Length)
+        $outputStream.Write($endTag, 0, $endTag.Length)
+        [Array]::Clear($endNonce, 0, $endNonce.Length)
+        [Array]::Clear($endAssociatedData, 0, $endAssociatedData.Length)
+        [Array]::Clear($endTag, 0, $endTag.Length)
         $outputStream.Flush($true)
         $completed = $true
     }
@@ -288,10 +303,31 @@ function Expand-CyberBackupFile {
             $lengthBytes = [byte[]]::new(4)
             $inputStream.ReadExactly($lengthBytes, 0, 4)
             $chunkLength = [BitConverter]::ToInt32($lengthBytes, 0)
-            if ($chunkLength -eq 0) {
+            if ($chunkLength -eq -1) {
+                if ($counter -eq [uint32]::MaxValue) {
+                    throw "Encrypted backup chunk counter limit was reached before its authenticated end record."
+                }
+                $endTag = [byte[]]::new($script:CyberBackupTagBytes)
+                $inputStream.ReadExactly($endTag, 0, $endTag.Length)
+                $endNonce = New-CyberBackupNonce -Prefix $noncePrefix -Counter $counter
+                $endAssociatedData = New-CyberBackupAssociatedData -Header $header -Counter $counter -ChunkLength 0
+                $emptyCipher = [byte[]]::new(0)
+                $emptyPlain = [byte[]]::new(0)
+                try {
+                    $aes.Decrypt($endNonce, $emptyCipher, $endTag, $emptyPlain, $endAssociatedData)
+                }
+                catch [Security.Cryptography.CryptographicException] {
+                    throw "Encrypted backup authentication failed. The final record is missing or the backup was modified."
+                }
+                finally {
+                    [Array]::Clear($endTag, 0, $endTag.Length)
+                    [Array]::Clear($endNonce, 0, $endNonce.Length)
+                    [Array]::Clear($endAssociatedData, 0, $endAssociatedData.Length)
+                }
+
                 $foundEndMarker = $true
                 if ($inputStream.Position -ne $inputStream.Length) {
-                    throw "Encrypted backup contains trailing data after its end marker."
+                    throw "Encrypted backup contains trailing data after its authenticated end record."
                 }
                 break
             }
