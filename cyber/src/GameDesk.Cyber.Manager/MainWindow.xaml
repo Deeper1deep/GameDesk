@@ -222,21 +222,24 @@
                                 <StackPanel Grid.Column="1" Margin="0,0,12,0">
                                     <TextBlock Text="Executable path (.exe)" Foreground="{StaticResource MutedBrush}"
                                                FontSize="11" Margin="0,0,0,6"/>
-                                    <TextBox x:Name="GameExecutablePathBox" ToolTip="Example: C:\Games\Title\Game.exe"/>
+                                    <TextBox x:Name="GameExecutablePathBox" ToolTip="Example: C:\Games\Title\Game.exe"
+                                             TextChanged="GameLaunchConfig_TextChanged"/>
                                     <TextBlock Text="Full local path on the selected PC"
                                                Foreground="{StaticResource MutedBrush}" FontSize="10" Margin="0,5,0,0"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2" Margin="0,0,12,0">
                                     <TextBlock Text="Working directory" Foreground="{StaticResource MutedBrush}"
                                                FontSize="11" Margin="0,0,0,6"/>
-                                    <TextBox x:Name="GameWorkingDirectoryBox"/>
+                                    <TextBox x:Name="GameWorkingDirectoryBox"
+                                             TextChanged="GameLaunchConfig_TextChanged"/>
                                     <TextBlock Text="Leave blank to use the EXE folder"
                                                Foreground="{StaticResource MutedBrush}" FontSize="10" Margin="0,5,0,0"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="3" Margin="0,0,12,0">
                                     <TextBlock Text="Launch arguments" Foreground="{StaticResource MutedBrush}"
                                                FontSize="11" Margin="0,0,0,6"/>
-                                    <TextBox x:Name="GameArgumentsBox"/>
+                                    <TextBox x:Name="GameArgumentsBox"
+                                             TextChanged="GameLaunchConfig_TextChanged"/>
                                     <CheckBox x:Name="GameInstallationEnabledCheckBox" Content="Enabled"
                                               IsChecked="True" Margin="0,8,0,0"/>
                                     <CheckBox x:Name="GameCustomerDataIsolationVerifiedCheckBox"
