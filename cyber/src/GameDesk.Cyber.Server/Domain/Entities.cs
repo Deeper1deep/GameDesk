@@ -79,6 +79,8 @@ public sealed class CyberSession
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid DeviceId { get; set; }
     public CyberDevice Device { get; set; } = null!;
+    // Nullable only for sessions created before cashier-shift binding was introduced.
+    public Guid? ShiftId { get; set; }
     public string? CustomerName { get; set; }
     public CyberSessionStatus Status { get; set; } = CyberSessionStatus.Running;
     public DateTimeOffset StartedAtUtc { get; set; } = DateTimeOffset.UtcNow;
