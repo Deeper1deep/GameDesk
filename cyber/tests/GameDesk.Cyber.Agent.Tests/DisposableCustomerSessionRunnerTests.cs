@@ -11,6 +11,59 @@ namespace GameDesk.Cyber.Agent.Tests;
 public sealed class DisposableCustomerSessionRunnerTests
 {
     [Fact]
+    public void CustomerProfileJournalPersistsLifecycleUpdatesAndRejectsCorruptContent()
+    {
+        Assert.True(OperatingSystem.IsWindows(), "The protected journal requires Windows ACLs.");
+        var root = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "GameDeskCyberJournalTests",
+            Guid.NewGuid().ToString("N"));
+        try
+        {
+            var journal = new CustomerProfileJournal(root);
+            var deviceId = Guid.NewGuid();
+            var sessionId = Guid.NewGuid();
+            var entry = new CustomerProfileJournalEntry(
+                deviceId,
+                sessionId,
+                "GDC_0123456789ab",
+                "S-1-5-21-100-200-300-1001",
+                "S-1-5-5-0-12345",
+                1,
+                @"C:\Users\GDC_0123456789ab",
+                "Provisioning",
+                DateTimeOffset.UtcNow);
+
+            journal.Upsert(entry);
+            var reloaded = new CustomerProfileJournal(root);
+            var persisted = Assert.Single(reloaded.ReadAll());
+            Assert.Equal(deviceId, persisted.DeviceId);
+            Assert.Equal(sessionId, persisted.SessionId);
+            Assert.Equal("Provisioning", persisted.LifecycleState);
+
+            reloaded.Upsert(persisted with { LifecycleState = "ProfileLoaded" });
+            Assert.Equal("ProfileLoaded", Assert.Single(journal.ReadAll()).LifecycleState);
+
+            journal.Remove(deviceId, sessionId);
+            Assert.Empty(reloaded.ReadAll());
+
+            journal.Upsert(entry);
+            File.WriteAllText(Path.Combine(root, "customer-profiles.json"), "{ invalid json");
+            Assert.Throws<InvalidDataException>(() => new CustomerProfileJournal(root).ReadAll());
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(root))
+                    Directory.Delete(root, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Fact]
     public async Task RunsGameAsNonAdminInDisposableProfileAndDeletesItsDataAtSessionEnd()
     {
         Assert.True(OperatingSystem.IsWindows(), "This integration test requires Windows.");
@@ -21,6 +74,7 @@ public sealed class DisposableCustomerSessionRunnerTests
             "The Windows integration runner must be LocalSystem or an elevated administrator.");
 
         var sessionId = Guid.NewGuid();
+        var deviceId = Guid.NewGuid();
         var testRoot = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "GameDeskCyberDisposableSessionTests",
@@ -28,8 +82,11 @@ public sealed class DisposableCustomerSessionRunnerTests
         var gameInstall = Path.Combine(testRoot, "GameInstall");
         var markerPath = Path.Combine(gameInstall, "install-marker.txt");
         const string originalInstallMarker = "GameDesk managed game install must remain unchanged.";
+        var journalRoot = Path.Combine(testRoot, "CustomerProfileJournal");
+        var journal = new CustomerProfileJournal(journalRoot);
         var runner = new DisposableCustomerSessionRunner(
-            NullLogger<DisposableCustomerSessionRunner>.Instance);
+            NullLogger<DisposableCustomerSessionRunner>.Instance,
+            journal);
 
         try
         {
@@ -62,7 +119,11 @@ public sealed class DisposableCustomerSessionRunnerTests
                 ? checked((uint)Process.GetCurrentProcess().SessionId)
                 : uint.Parse(targetSessionText, System.Globalization.CultureInfo.InvariantCulture);
             Assert.NotEqual(0u, desktopSessionId);
-            await runner.StartGameAsync(grant, desktopSessionId, CancellationToken.None);
+            await runner.StartGameAsync(grant, deviceId, desktopSessionId, CancellationToken.None);
+            var activeJournalEntry = Assert.Single(journal.ReadAll());
+            Assert.Equal(deviceId, activeJournalEntry.DeviceId);
+            Assert.Equal(sessionId, activeJournalEntry.SessionId);
+            Assert.False(string.IsNullOrWhiteSpace(activeJournalEntry.Sid));
 
             try
             {
@@ -121,6 +182,7 @@ public sealed class DisposableCustomerSessionRunnerTests
             Assert.Equal(originalInstallMarker, await File.ReadAllTextAsync(markerPath));
             Assert.False(runner.HasCustomerProfile);
             Assert.False(runner.IsGameRunning);
+            Assert.Empty(journal.ReadAll());
         }
         finally
         {
@@ -155,8 +217,16 @@ public sealed class DisposableCustomerSessionRunnerTests
         const string gameDeskComment = "Temporary GameDesk Cyber customer session account";
         var markedAccount = CreateLocalTestUser(gameDeskComment);
         var unrelatedAccount = CreateLocalTestUser("Not a GameDesk account");
+        var recoveryRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "GameDeskCyberDisposableSessionRecoveryTests",
+            Guid.NewGuid().ToString("N"));
+        var journal = new CustomerProfileJournal(Path.Combine(recoveryRoot, "CustomerProfileJournal"));
         var runner = new DisposableCustomerSessionRunner(
-            NullLogger<DisposableCustomerSessionRunner>.Instance);
+            NullLogger<DisposableCustomerSessionRunner>.Instance,
+            journal);
+        var recoveryDeviceId = Guid.NewGuid();
+        var recoverySessionId = Guid.NewGuid();
         LoadedTestProfile? loadedProfile = null;
         string? markedAccountSid = null;
         string? markedProfilePath = null;
@@ -167,6 +237,16 @@ public sealed class DisposableCustomerSessionRunnerTests
             markedProfilePath = loadedProfile.ProfilePath;
             Array.Clear(markedAccount.Password);
             markedAccountSid = GetAccountSidForTest(markedAccount.Name);
+            journal.Upsert(new CustomerProfileJournalEntry(
+                recoveryDeviceId,
+                recoverySessionId,
+                markedAccount.Name,
+                markedAccountSid,
+                LogonSid: null,
+                InteractiveSessionId: null,
+                ProfilePath: markedProfilePath,
+                LifecycleState: "ProfileLoaded",
+                UpdatedAtUtc: DateTimeOffset.UtcNow));
 
             using (var registration = Registry.LocalMachine.OpenSubKey(
                        @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + markedAccountSid))
@@ -194,6 +274,7 @@ public sealed class DisposableCustomerSessionRunnerTests
                 "The marked orphaned GameDesk account must be removed.");
             Assert.True(AccountExists(unrelatedAccount.Name),
                 "Recovery must not remove an unrelated local Windows account.");
+            Assert.Empty(journal.ReadAll());
         }
         finally
         {
@@ -211,6 +292,14 @@ public sealed class DisposableCustomerSessionRunnerTests
                 (markedAccountSid is null || Registry.LocalMachine.OpenSubKey(
                     @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\" + markedAccountSid) is null))
                 NetUserDel(null, markedAccount.Name);
+
+            try
+            {
+                if (Directory.Exists(recoveryRoot))
+                    Directory.Delete(recoveryRoot, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 
