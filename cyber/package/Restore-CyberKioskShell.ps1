@@ -110,7 +110,7 @@ try {
 catch {
     $state.status = "RollbackFailed"
     $state.rollbackError = $_.Exception.Message
-    $state | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $StatePath -Encoding utf8
+    $state | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $resolvedStatePath -Encoding utf8
     throw
 }
 
