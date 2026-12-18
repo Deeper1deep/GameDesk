@@ -21,6 +21,31 @@ public sealed class CyberAgentCompatibilityTests
         Assert.False(CyberAgentCompatibility.IsApiVersionCompatible(apiVersion));
     }
 
+
+    [Fact]
+    public void LegacyAgentWithoutNegotiationIsNotRejected()
+    {
+        Assert.False(CyberAgentCompatibility.ShouldRejectNegotiatedRequest(null, null));
+        Assert.False(CyberAgentCompatibility.ShouldRejectNegotiatedRequest("1.0.0", null));
+        Assert.False(CyberAgentCompatibility.ShouldRejectNegotiatedRequest(null, "2"));
+    }
+
+    [Fact]
+    public void NegotiatedAgentWithUnsupportedApiIsRejected()
+    {
+        Assert.True(CyberAgentCompatibility.ShouldRejectNegotiatedRequest("2.0.0", "2"));
+        Assert.False(CyberAgentCompatibility.ShouldRejectNegotiatedRequest("2.0.0", "1"));
+    }
+
+    [Fact]
+    public void ServerAdvertisesSupportedAndMinimumApiVersions()
+    {
+        Assert.Equal("1", CyberAgentCompatibility.SupportedApiVersion);
+        Assert.Equal("1", CyberAgentCompatibility.MinimumSupportedApiVersion);
+        Assert.Equal("X-GameDesk-Supported-Api-Version", CyberAgentCompatibility.SupportedApiVersionHeader);
+        Assert.Equal("X-GameDesk-Minimum-Api-Version", CyberAgentCompatibility.MinimumApiVersionHeader);
+    }
+
     [Fact]
     public void ServerReportsItsAssemblyVersion()
     {
