@@ -1,0 +1,168 @@
+using GameDesk.Cyber.Server.Domain;
+using GameDesk.Cyber.Server.Persistence;
+using GameDesk.Cyber.Server.Services;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Xunit;
+
+namespace GameDesk.Cyber.Server.Tests;
+
+public sealed class CyberGameServiceCustomerDataReviewTests
+{
+    [Fact]
+    public async Task UnreviewedInstallationCannotBePromotedWithoutSpecificReviewNotes()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<CyberDbContext>().UseSqlite(connection).Options;
+        await using var database = new CyberDbContext(options);
+        await database.Database.EnsureCreatedAsync();
+
+        var (device, game) = await SeedGameAndDeviceAsync(database);
+        var service = new CyberGameService(database, null!, TimeProvider.System);
+
+        var unreviewed = await service.SaveInstallationAsync(
+            device.Id,
+            game.Id,
+            CreateRequest(customerDataIsolationVerified: false, reviewNotes: null),
+            CancellationToken.None);
+
+        Assert.NotNull(unreviewed);
+        Assert.False(unreviewed.CustomerDataIsolationVerified);
+        Assert.Empty(unreviewed.CustomerDataReviewNotes);
+        Assert.Null(unreviewed.CustomerDataReviewedAtUtc);
+
+        var rejected = await Assert.ThrowsAsync<ArgumentException>(() =>
+            service.SaveInstallationAsync(
+                device.Id,
+                game.Id,
+                CreateRequest(customerDataIsolationVerified: true, reviewNotes: "Only checked AppData."),
+                CancellationToken.None));
+
+        Assert.Contains("30 to 500 characters", rejected.Message);
+
+        var persisted = await database.GameInstallations.SingleAsync();
+        Assert.False(persisted.CustomerDataIsolationVerified);
+        Assert.Null(persisted.CustomerDataReviewedAtUtc);
+    }
+
+    [Fact]
+    public async Task VerifiedInstallationStoresReviewEvidenceAndTimestamp()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<CyberDbContext>().UseSqlite(connection).Options;
+        await using var database = new CyberDbContext(options);
+        await database.Database.EnsureCreatedAsync();
+
+        var (device, game) = await SeedGameAndDeviceAsync(database);
+        var service = new CyberGameService(database, null!, TimeProvider.System);
+        const string notes =
+            "Checked user profile saves, LocalAppData caches and HKCU writes; no shared ProgramData or public-folder writes observed.";
+
+        var saved = await service.SaveInstallationAsync(
+            device.Id,
+            game.Id,
+            CreateRequest(customerDataIsolationVerified: true, reviewNotes: notes),
+            CancellationToken.None);
+
+        Assert.NotNull(saved);
+        Assert.True(saved.CustomerDataIsolationVerified);
+        Assert.Equal(notes, saved.CustomerDataReviewNotes);
+        Assert.NotNull(saved.CustomerDataReviewedAtUtc);
+        Assert.True(saved.CustomerDataReviewedAtUtc <= DateTimeOffset.UtcNow.AddSeconds(5));
+    }
+
+    [Fact]
+    public async Task RevokingReviewImmediatelyClearsApprovalEvidence()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<CyberDbContext>().UseSqlite(connection).Options;
+        await using var database = new CyberDbContext(options);
+        await database.Database.EnsureCreatedAsync();
+
+        var (device, game) = await SeedGameAndDeviceAsync(database);
+        var service = new CyberGameService(database, null!, TimeProvider.System);
+        const string notes =
+            "Checked user profile saves, LocalAppData caches and HKCU writes; no shared ProgramData or public-folder writes observed.";
+
+        await service.SaveInstallationAsync(
+            device.Id,
+            game.Id,
+            CreateRequest(customerDataIsolationVerified: true, reviewNotes: notes),
+            CancellationToken.None);
+
+        var revoked = await service.SaveInstallationAsync(
+            device.Id,
+            game.Id,
+            CreateRequest(customerDataIsolationVerified: false, reviewNotes: notes),
+            CancellationToken.None);
+
+        Assert.NotNull(revoked);
+        Assert.False(revoked.CustomerDataIsolationVerified);
+        Assert.Empty(revoked.CustomerDataReviewNotes);
+        Assert.Null(revoked.CustomerDataReviewedAtUtc);
+    }
+
+    [Fact]
+    public async Task DatabaseRejectsVerifiedInstallationWithoutReviewEvidence()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<CyberDbContext>().UseSqlite(connection).Options;
+        await using var database = new CyberDbContext(options);
+        await database.Database.EnsureCreatedAsync();
+
+        var (device, game) = await SeedGameAndDeviceAsync(database);
+        database.GameInstallations.Add(new CyberGameInstallation
+        {
+            DeviceId = device.Id,
+            GameId = game.Id,
+            ExecutablePath = Path.Combine(Environment.SystemDirectory, "notepad.exe"),
+            WorkingDirectory = Environment.SystemDirectory,
+            CustomerDataIsolationVerified = true,
+            CustomerDataReviewNotes = string.Empty,
+            CustomerDataReviewedAtUtc = DateTimeOffset.UtcNow
+        });
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => database.SaveChangesAsync());
+    }
+
+    private static async Task<(CyberDevice Device, CyberGame Game)> SeedGameAndDeviceAsync(
+        CyberDbContext database)
+    {
+        var device = new CyberDevice
+        {
+            DeviceCode = "REVIEW-TEST",
+            DisplayName = "Review Test PC",
+            MachineName = "REVIEW-TEST",
+            OperatingSystem = "Windows",
+            AgentVersion = "test",
+            LauncherVersion = "test",
+            SessionCleanupPending = false
+        };
+        var game = new CyberGame
+        {
+            Name = "Privacy Review Test",
+            Description = "Test title",
+            Category = "Test",
+            IsEnabled = true
+        };
+        database.Devices.Add(device);
+        database.Games.Add(game);
+        await database.SaveChangesAsync();
+        return (device, game);
+    }
+
+    private static SaveCyberGameInstallationRequest CreateRequest(
+        bool customerDataIsolationVerified,
+        string? reviewNotes) =>
+        new(
+            ExecutablePath: Path.Combine(Environment.SystemDirectory, "notepad.exe"),
+            WorkingDirectory: Environment.SystemDirectory,
+            Arguments: string.Empty,
+            IsEnabled: true,
+            CustomerDataIsolationVerified: customerDataIsolationVerified,
+            CustomerDataReviewNotes: reviewNotes);
+}
