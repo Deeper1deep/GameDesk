@@ -45,6 +45,13 @@ $editionText = ($productName + " " + $editionId).Trim()
 $isClient = ([int]$os.ProductType -eq 1)
 $assignedSupported = $isClient -and ($editionText -match "(?i)Pro|Enterprise|Education|IoT")
 $shellSupported = $isClient -and ($editionText -match "(?i)Enterprise|Education|IoT")
+$anyKioskModeSupported = $assignedSupported -or $shellSupported
+if ($anyKioskModeSupported) {
+    Add-ReadinessCheck "At least one supported kiosk mode" "Pass" "The detected edition supports at least one documented Windows kiosk technology."
+}
+else {
+    Add-ReadinessCheck "At least one supported kiosk mode" "Blocked" "No supported Assigned Access or Shell Launcher mode was identified for this edition." $true
+}
 
 if ($isClient) {
     Add-ReadinessCheck "Windows client operating system" "Pass" "Windows client OS detected."
@@ -57,14 +64,16 @@ if ($assignedSupported) {
     Add-ReadinessCheck "Assigned Access edition support" "Pass" "The detected Windows client edition is in the documented Assigned Access edition family."
 }
 else {
-    Add-ReadinessCheck "Assigned Access edition support" "Blocked" "The detected edition is not identified as supported for Assigned Access." $true
+    $status = if ($shellSupported) { "Warn" } else { "Blocked" }
+    Add-ReadinessCheck "Assigned Access edition support" $status "The detected edition is not identified as supported for Assigned Access." ($status -eq "Blocked")
 }
 
 if ($shellSupported) {
     Add-ReadinessCheck "Shell Launcher edition support" "Pass" "The detected Windows client edition is in the documented Shell Launcher edition family."
 }
 else {
-    Add-ReadinessCheck "Shell Launcher edition support" "Blocked" "Shell Launcher requires a supported Enterprise, Education, or IoT Enterprise client edition." $true
+    $status = if ($assignedSupported) { "Warn" } else { "Blocked" }
+    Add-ReadinessCheck "Shell Launcher edition support" $status "Shell Launcher requires a supported Enterprise, Education, or IoT Enterprise client edition. An unsupported Shell Launcher mode does not block a different supported kiosk mode." ($status -eq "Blocked")
 }
 
 $uac = Get-RegistryValue "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "EnableLUA"
@@ -75,7 +84,12 @@ elseif ([int]$uac -eq 1) {
     Add-ReadinessCheck "User Account Control" "Pass" "UAC is enabled; Microsoft requires it for the single-app Assigned Access scenario."
 }
 else {
-    Add-ReadinessCheck "User Account Control" "Blocked" "UAC is disabled. Review and enable the required security policy before planning single-app Assigned Access." $true
+    if ($shellSupported) {
+        Add-ReadinessCheck "User Account Control" "Warn" "UAC is disabled, which blocks the single-app Assigned Access scenario. A Shell Launcher design may remain available, but the security policy should still be reviewed."
+    }
+    else {
+        Add-ReadinessCheck "User Account Control" "Blocked" "UAC is disabled. Review and enable the required security policy before planning single-app Assigned Access." $true
+    }
 }
 
 $sessionId = [Diagnostics.Process]::GetCurrentProcess().SessionId
@@ -102,7 +116,7 @@ try {
     $adminGroup = Get-LocalGroup -SID "S-1-5-32-544" -ErrorAction Stop
     $adminMemberCount = @(Get-LocalGroupMember -Group $adminGroup -ErrorAction Stop).Count
     if ($adminMemberCount -gt 0) {
-        Add-ReadinessCheck "Administrator recovery path" "Pass" "$adminMemberCount Administrators group member(s) detected; account names are not exported."
+        Add-ReadinessCheck "Administrator recovery path" "Pass" "$adminMemberCount Administrators group member(s) detected; account names are not exported. This is only a membership check; verify that an authorized administrator can actually sign in before kiosk configuration."
     }
     else {
         Add-ReadinessCheck "Administrator recovery path" "Blocked" "The local Administrators group appears empty. Do not configure kiosk restrictions without a verified recovery administrator." $true
