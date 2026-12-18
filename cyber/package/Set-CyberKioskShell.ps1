@@ -21,10 +21,14 @@ $usersGroupSid = "S-1-5-32-545"
 $authenticatedUsersSid = "S-1-5-11"
 $everyoneSid = "S-1-1-0"
 $writeMask = [int](
-    [System.Security.AccessControl.FileSystemRights]::Write -bor
-    [System.Security.AccessControl.FileSystemRights]::Modify -bor
-    [System.Security.AccessControl.FileSystemRights]::FullControl -bor
+    [System.Security.AccessControl.FileSystemRights]::WriteData -bor
+    [System.Security.AccessControl.FileSystemRights]::AppendData -bor
+    [System.Security.AccessControl.FileSystemRights]::CreateFiles -bor
+    [System.Security.AccessControl.FileSystemRights]::CreateDirectories -bor
+    [System.Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+    [System.Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
     [System.Security.AccessControl.FileSystemRights]::Delete -bor
+    [System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
     [System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
     [System.Security.AccessControl.FileSystemRights]::TakeOwnership
 )
@@ -190,8 +194,8 @@ $stateRootFull = [IO.Path]::GetFullPath($StateRoot)
 $statePath = Join-Path $stateRootFull ("shell-launcher-" + $kioskSid.Replace("-", "_") + ".json")
 if (Test-Path -LiteralPath $statePath) {
     $existingState = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
-    if ($existingState.status -eq "Applied") {
-        throw "An active GameDesk Shell Launcher backup already exists at '$statePath'. Restore it before applying another configuration."
+    if ($existingState.status -in @("Prepared", "Applied", "RollbackFailed")) {
+        throw "An unfinished or active GameDesk Shell Launcher backup already exists at '$statePath'. Restore it before applying another configuration."
     }
     $statePath = Join-Path $stateRootFull ("shell-launcher-" + $kioskSid.Replace("-", "_") + "-" + [guid]::NewGuid().ToString("N") + ".json")
 }
