@@ -636,23 +636,42 @@ public sealed class DisposableCustomerSessionRunner(
                 CloseHandle(logonToken);
 
             var safeToDeleteAccount = profileUnloaded;
-            if (profileWasLoaded && string.IsNullOrWhiteSpace(profilePath))
+            accountSid ??= TryGetAccountSidByName(userName);
+            if (safeToDeleteAccount && string.IsNullOrWhiteSpace(accountSid))
                 safeToDeleteAccount = false;
 
-            if (safeToDeleteAccount && profileWasLoaded)
+            if (safeToDeleteAccount && !string.IsNullOrWhiteSpace(accountSid))
             {
-                accountSid ??= TryGetAccountSidByName(userName);
-                if (string.IsNullOrWhiteSpace(accountSid) || string.IsNullOrWhiteSpace(profilePath))
+                var hasRegisteredProfile = TryGetRegisteredProfilePath(accountSid, out var registeredPath);
+                var candidatePath = !string.IsNullOrWhiteSpace(profilePath)
+                    ? profilePath
+                    : hasRegisteredProfile
+                        ? registeredPath
+                        : Path.Combine(GetProfilesDirectory(), userName);
+
+                if (string.IsNullOrWhiteSpace(candidatePath))
                 {
                     safeToDeleteAccount = false;
                 }
                 else
                 {
-                    var deleted = DeleteProfile(accountSid, profilePath, null) ||
-                                  TryDeleteProfileThroughCim(accountSid, profilePath, out _);
-                    if (!deleted || Directory.Exists(profilePath) ||
-                        TryGetRegisteredProfilePath(accountSid, out _))
+                    candidatePath = Path.GetFullPath(candidatePath);
+                    if (!IsPathWithin(candidatePath, GetProfilesDirectory()) ||
+                        (hasRegisteredProfile && !PathsEqual(candidatePath, registeredPath!)) ||
+                        (!hasRegisteredProfile && Directory.Exists(candidatePath)))
+                    {
                         safeToDeleteAccount = false;
+                    }
+                    else if (hasRegisteredProfile || profileWasLoaded)
+                    {
+                        var deleted = DeleteProfile(accountSid, candidatePath, null) ||
+                                      TryDeleteProfileThroughCim(accountSid, candidatePath, out _);
+                        if (!deleted || Directory.Exists(candidatePath) ||
+                            TryGetRegisteredProfilePath(accountSid, out _))
+                            safeToDeleteAccount = false;
+                        else
+                            profilePath = candidatePath;
+                    }
                 }
             }
 
