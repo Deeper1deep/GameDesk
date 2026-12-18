@@ -225,16 +225,29 @@ class SyncLoopbackTest {
         val port = awaitServerPort()
         primary.sync.beginPairingSession()
         val pairing = async { mirror.sync.pairWith("127.0.0.1", port) }
+        // Both endpoints must have installed their confirmation deferreds
+        // before either confirmation is sent. The mirror can publish its
+        // PAIRING_CONFIRM state slightly before the primary does.
         withTimeout(10_000) {
+            primary.sync.status.first { it.phase == SyncPhase.PAIRING_CONFIRM }
             mirror.sync.status.first { it.phase == SyncPhase.PAIRING_CONFIRM }
         }
-        // The pairing holds the connection mutex; a sync attempt is busy.
+        assertEquals(
+            primary.sync.status.value.pairingCode,
+            mirror.sync.status.value.pairingCode,
+        )
+
+        // Pairing owns the mirror connection mutex; an overlapping sync must
+        // fail locally with BUSY without opening a competing socket.
         val error = assertThrows(SyncException::class.java) {
             runBlocking { mirror.sync.syncNow("127.0.0.1", port) }
         }
         assertEquals(SyncError.BUSY, error.error)
+
         primary.sync.confirmPairing(true)
         mirror.sync.confirmPairing(true)
         pairing.await()
+        assertEquals(1, primary.db.syncPeerDao().all().size)
+        assertEquals(1, mirror.db.syncPeerDao().all().size)
     }
 }
