@@ -115,7 +115,7 @@ public sealed class SessionWorkspaceCleanerTests
             await File.WriteAllTextAsync(outsideMarker, "outside");
             Directory.CreateSymbolicLink(workspace, outsideRoot);
 
-            Assert.Throws<IOException>(
+            await Assert.ThrowsAsync<IOException>(
                 () => cleaner.ClearAsync(deviceId, CancellationToken.None));
 
             Assert.True(File.Exists(outsideMarker),
