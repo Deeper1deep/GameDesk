@@ -3,6 +3,7 @@ namespace GameDesk.Cyber.Agent;
 public sealed class AgentOptions
 {
     public const string SectionName = "GameDeskCyber";
+    public const string SupportedApiVersion = "1";
 
     public string ServerUrl { get; set; } = string.Empty;
     public string PairingCode { get; set; } = string.Empty;

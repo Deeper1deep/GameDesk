@@ -186,6 +186,49 @@ await using (var startupScope = app.Services.CreateAsyncScope())
 app.UseExceptionHandler();
 app.Use(async (context, next) =>
 {
+    var path = context.Request.Path;
+    var isCompatibilityHandshake = path.Equals("/api/v1/agent/compatibility", StringComparison.OrdinalIgnoreCase);
+    var isAgentApi = path.StartsWithSegments("/api/v1/agent") ||
+        path.Equals("/api/v1/devices/enroll", StringComparison.OrdinalIgnoreCase) ||
+        path.Equals("/api/v1/devices/heartbeat", StringComparison.OrdinalIgnoreCase);
+
+    if (isAgentApi && !isCompatibilityHandshake)
+    {
+        var agentVersion = context.Request.Headers[CyberAgentCompatibility.AgentVersionHeader].ToString();
+        var apiVersion = context.Request.Headers[CyberAgentCompatibility.ApiVersionHeader].ToString();
+        if (string.IsNullOrWhiteSpace(agentVersion) || string.IsNullOrWhiteSpace(apiVersion))
+        {
+            context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                error = "agent-compatibility-required",
+                message = "The Agent must negotiate its version and API compatibility before using this server.",
+                serverVersion = CyberAgentCompatibility.ServerVersion,
+                serverApiVersion = CyberAgentCompatibility.SupportedApiVersion
+            });
+            return;
+        }
+
+        if (!CyberAgentCompatibility.IsApiVersionCompatible(apiVersion))
+        {
+            context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
+            await context.Response.WriteAsJsonAsync(new
+            {
+                error = "agent-api-version-incompatible",
+                message = $"This server supports Agent API version {CyberAgentCompatibility.SupportedApiVersion}, but this Agent uses API version {apiVersion}. Update the Agent or install a compatible server.",
+                serverVersion = CyberAgentCompatibility.ServerVersion,
+                serverApiVersion = CyberAgentCompatibility.SupportedApiVersion,
+                agentVersion,
+                agentApiVersion = apiVersion
+            });
+            return;
+        }
+    }
+
+    await next();
+});
+app.Use(async (context, next) =>
+{
     // Credentials and device tokens must never cross a LAN in clear text.
     // HTTP remains available on loopback only until TLS provisioning is complete.
     if (!IsLoopback(context.Connection.RemoteIpAddress) && !context.Request.IsHttps)
@@ -200,6 +243,43 @@ app.Use(async (context, next) =>
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.MapPost("/api/v1/agent/compatibility", (
+    AgentCompatibilityRequest request,
+    ILoggerFactory loggerFactory) =>
+{
+    var logger = loggerFactory.CreateLogger("AgentCompatibility");
+    var serverVersion = CyberAgentCompatibility.ServerVersion;
+    if (!CyberAgentCompatibility.IsApiVersionCompatible(request.ApiVersion))
+    {
+        var message = $"Agent '{request.AgentVersion}' uses API version '{request.ApiVersion}', but this server supports API version '{CyberAgentCompatibility.SupportedApiVersion}'. Update the Agent or install a compatible server.";
+        logger.LogWarning(
+            "Agent/server compatibility rejected. AgentVersion={AgentVersion}, AgentApiVersion={AgentApiVersion}, ServerVersion={ServerVersion}, ServerApiVersion={ServerApiVersion}",
+            request.AgentVersion, request.ApiVersion, serverVersion, CyberAgentCompatibility.SupportedApiVersion);
+        return Results.Json(new
+        {
+            compatible = false,
+            error = "agent-api-version-incompatible",
+            message,
+            agentVersion = request.AgentVersion,
+            agentApiVersion = request.ApiVersion,
+            serverVersion,
+            serverApiVersion = CyberAgentCompatibility.SupportedApiVersion
+        }, statusCode: StatusCodes.Status426UpgradeRequired);
+    }
+
+    logger.LogInformation(
+        "Agent/server compatibility negotiated. AgentVersion={AgentVersion}, AgentApiVersion={AgentApiVersion}, ServerVersion={ServerVersion}, ServerApiVersion={ServerApiVersion}",
+        request.AgentVersion, request.ApiVersion, serverVersion, CyberAgentCompatibility.SupportedApiVersion);
+    return Results.Ok(new
+    {
+        compatible = true,
+        agentVersion = request.AgentVersion,
+        agentApiVersion = request.ApiVersion,
+        serverVersion,
+        serverApiVersion = CyberAgentCompatibility.SupportedApiVersion
+    });
+}).RequireRateLimiting("AgentMutation");
 
 app.MapGet("/health/live", () => Results.Ok(new
 {

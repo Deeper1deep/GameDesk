@@ -38,10 +38,14 @@ public sealed class AgentWorker(
         try
         {
             api.ConfigureServer(settings.GetServerUri());
+            await api.NegotiateCompatibilityAsync(
+                settings.AgentVersion,
+                AgentOptions.SupportedApiVersion,
+                stoppingToken);
         }
         catch (Exception exception)
         {
-            logger.LogCritical(exception, "GameDesk Cyber Agent server configuration is invalid.");
+            logger.LogCritical(exception, "GameDesk Cyber Agent could not establish server/API compatibility. {CompatibilityError}", exception.Message);
             return;
         }
 

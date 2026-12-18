@@ -92,6 +92,8 @@ public sealed record DeviceHeartbeatRequest(
     string AgentVersion,
     string LauncherVersion);
 
+public sealed record AgentCompatibilityRequest(string AgentVersion, string ApiVersion);
+
 public sealed class AgentApiClient(HttpClient http) : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -118,6 +120,40 @@ public sealed class AgentApiClient(HttpClient http) : IDisposable
             downloadHttp.BaseAddress = serverUri;
             downloadHttp.Timeout = TimeSpan.FromHours(6);
         }
+    }
+
+    public async Task NegotiateCompatibilityAsync(
+        string agentVersion,
+        string apiVersion,
+        CancellationToken cancellationToken)
+    {
+        using var response = await http.PostAsJsonAsync(
+            "api/v1/agent/compatibility",
+            new AgentCompatibilityRequest(agentVersion, apiVersion),
+            JsonOptions,
+            cancellationToken);
+        await EnsureSuccessAsync(response, cancellationToken);
+
+        using var document = await response.Content.ReadFromJsonAsync<JsonDocument>(
+            JsonOptions, cancellationToken)
+            ?? throw new InvalidOperationException("The server returned an empty compatibility response.");
+        if (!document.RootElement.TryGetProperty("compatible", out var compatible) ||
+            compatible.ValueKind != JsonValueKind.True)
+        {
+            throw new InvalidOperationException(
+                "The server did not confirm Agent/API compatibility. Update the Agent or install a compatible server.");
+        }
+
+        SetCompatibilityHeaders(http, agentVersion, apiVersion);
+        SetCompatibilityHeaders(downloadHttp, agentVersion, apiVersion);
+    }
+
+    private static void SetCompatibilityHeaders(HttpClient client, string agentVersion, string apiVersion)
+    {
+        client.DefaultRequestHeaders.Remove("X-GameDesk-Agent-Version");
+        client.DefaultRequestHeaders.Remove("X-GameDesk-Api-Version");
+        client.DefaultRequestHeaders.TryAddWithoutValidation("X-GameDesk-Agent-Version", agentVersion);
+        client.DefaultRequestHeaders.TryAddWithoutValidation("X-GameDesk-Api-Version", apiVersion);
     }
 
     public async Task<DeviceEnrollmentResult> EnrollAsync(
@@ -437,7 +473,7 @@ public sealed class AgentApiClient(HttpClient http) : IDisposable
             try
             {
                 using var document = JsonDocument.Parse(body);
-                foreach (var key in new[] { "error", "title", "detail" })
+                foreach (var key in new[] { "message", "error", "title", "detail" })
                 {
                     if (document.RootElement.TryGetProperty(key, out var value) &&
                         value.ValueKind == JsonValueKind.String)
