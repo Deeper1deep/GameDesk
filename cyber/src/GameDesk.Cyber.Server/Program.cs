@@ -187,6 +187,7 @@ app.UseExceptionHandler();
 app.Use(async (context, next) =>
 {
     var path = context.Request.Path;
+    var isCompatibilityHandshake = string.Equals(path.Value, "/api/v1/agent/compatibility", StringComparison.OrdinalIgnoreCase);
     var isAgentApi = path.StartsWithSegments("/api/v1/agent") ||
         string.Equals(path.Value, "/api/v1/devices/enroll", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(path.Value, "/api/v1/devices/heartbeat", StringComparison.OrdinalIgnoreCase);
@@ -203,7 +204,7 @@ app.Use(async (context, next) =>
         var hasNegotiated = !string.IsNullOrWhiteSpace(agentVersion) &&
                             !string.IsNullOrWhiteSpace(apiVersion);
 
-        if (!hasNegotiated)
+        if (!isCompatibilityHandshake && !hasNegotiated)
         {
             var logger = context.RequestServices
                 .GetRequiredService<ILoggerFactory>()
@@ -216,7 +217,7 @@ app.Use(async (context, next) =>
                 CyberAgentCompatibility.MinimumSupportedApiVersion,
                 path.Value);
         }
-        else if (CyberAgentCompatibility.ShouldRejectNegotiatedRequest(agentVersion, apiVersion))
+        else if (!isCompatibilityHandshake && CyberAgentCompatibility.ShouldRejectNegotiatedRequest(agentVersion, apiVersion))
         {
             context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
             await context.Response.WriteAsJsonAsync(new
