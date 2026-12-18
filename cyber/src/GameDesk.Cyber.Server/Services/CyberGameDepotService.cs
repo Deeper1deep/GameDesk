@@ -265,14 +265,23 @@ public sealed class CyberGameDepotService(
                 continue;
             }
 
+            // A live deployment on one PC must not block queueing the release for
+            // other PCs. Leave its lease untouched; an expired lease is isolated
+            // to that device and made eligible for retry.
             if (deployment.Status == CyberGameDeploymentStatus.Downloading &&
+                deployment.LeaseExpiresAtUtc is not null &&
                 deployment.LeaseExpiresAtUtc > now)
-                throw new InvalidOperationException("A target PC is already downloading this release.");
+                continue;
 
+            var previousAttemptTimedOut =
+                deployment.Status == CyberGameDeploymentStatus.Downloading;
             deployment.Status = CyberGameDeploymentStatus.Queued;
-            deployment.AttemptCount = 0;
+            if (!previousAttemptTimedOut)
+                deployment.AttemptCount = 0;
             deployment.LeaseExpiresAtUtc = null;
-            deployment.ResultMessage = null;
+            deployment.ResultMessage = previousAttemptTimedOut
+                ? "Previous deployment attempt timed out; queued for retry."
+                : null;
             deployment.CompletedAtUtc = null;
             deployment.UpdatedAtUtc = now;
         }
@@ -363,9 +372,14 @@ public sealed class CyberGameDepotService(
             return null;
         }
 
+        if (deployment.Status == CyberGameDeploymentStatus.Downloading)
+            deployment.ResultMessage = "Previous deployment attempt timed out; retry started.";
+
         deployment.Status = CyberGameDeploymentStatus.Downloading;
         deployment.AttemptCount++;
-        deployment.LeaseExpiresAtUtc = now.AddHours(6);
+        // Bound the lease so a disconnected or wedged agent cannot hold this
+        // device's deployment indefinitely. Partial downloads resume on retry.
+        deployment.LeaseExpiresAtUtc = now.AddMinutes(15);
         deployment.UpdatedAtUtc = now;
 
         await database.SaveChangesAsync(cancellationToken);
