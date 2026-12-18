@@ -97,7 +97,8 @@ public sealed class CyberSessionLifecycleServiceTests
             7);
         var service = new CyberSessionService(database, time, TimeProvider.System);
 
-        Assert.Equal(0, await service.ExpireDueSessionsAsync(CancellationToken.None));
+        Assert.Equal(1, await service.ExpireDueSessionsAsync(CancellationToken.None));
+        Assert.Equal(CyberSessionStatus.Completed, session.Status);
 
         var result = await service.ExtendAsync(
             session.Id, 30 * 60_000, Guid.NewGuid(), owner.Id, CancellationToken.None);

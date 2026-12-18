@@ -383,16 +383,20 @@ public sealed class CyberSessionService(
             var state = ToClockState(session);
             activeMilliseconds = SessionClock.ActiveMilliseconds(state, timeSource);
         }
-        else if (session.Status == CyberSessionStatus.Completed &&
-                 session.Device.SessionCleanupPending &&
-                 session.EndedAtUtc is { } endedAt &&
-                 timeProvider.GetUtcNow() - endedAt <= TimeSpan.FromMilliseconds(extensionGraceMilliseconds) &&
-                 await database.SessionEvents.AnyAsync(
-                     x => x.SessionId == session.Id && x.EventType == "Expired",
-                     cancellationToken))
+        else if (session.Status == CyberSessionStatus.Completed && session.Device.SessionCleanupPending)
         {
-            // The expiry worker must still close prepaid sessions at zero. A cashier
-            // can renew one during the grace window, provided cleanup has not completed.
+            var expiryEvent = await database.SessionEvents
+                .Where(x => x.SessionId == session.Id && x.EventType == "Expired")
+                .OrderByDescending(x => x.OccurredAtUtc)
+                .FirstOrDefaultAsync(cancellationToken);
+            var expiryAge = expiryEvent is null
+                ? TimeSpan.MaxValue
+                : timeProvider.GetUtcNow() - expiryEvent.OccurredAtUtc;
+            if (expiryAge < TimeSpan.Zero || expiryAge > TimeSpan.FromMilliseconds(extensionGraceMilliseconds))
+                throw new SessionServiceException(SessionServiceError.InvalidState, "This session has already ended and can no longer be extended.");
+
+            // The expiry worker closes prepaid sessions at zero. A cashier can
+            // renew one during the grace window, provided cleanup has not completed.
             renewingJustExpiredSession = true;
             activeMilliseconds = session.AccumulatedActiveMilliseconds;
         }
