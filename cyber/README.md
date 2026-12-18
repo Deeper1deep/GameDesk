@@ -140,7 +140,7 @@ The current Cyber branch contains a working Windows/LAN foundation with automate
 - **Staff and audit:** Owner/Manager/Cashier accounts, role restrictions, password reset, and audit history.
 - **Customer privacy:** the Agent creates a separate temporary standard Windows account/profile for a paid session and launches the approved game under that account. Cleanup removes the disposable profile and account after the contained process tree exits; the separate GameDesk workspace is also cleared.
 
-The last verified Windows CI and Windows x64 test-package success was on commit `407438da09e3fe867779e07bbbc1e07bcedc8cbd` on 2026-12-17. The protected journal and journal-driven recovery have since been added on this feature branch; their new Windows CI result is pending. Earlier CI success is not evidence that this newer code has passed. Physical shop-PC acceptance is also still required.
+The protected customer-profile journal, journal-driven crash recovery, and fail-closed Launcher gate passed the Windows Cyber CI workflow on commit `8493bfff01eca731de827024fd2893da04bc8c10` (2026-12-18). That run passed the real LocalSystem disposable-session process/profile lifecycle test, the Windows profile cleanup probe, and the end-to-end migration/owner-login/pairing/heartbeat/Game Depot deployment smoke test. The Windows x64 evaluation package also built successfully on the same commit. These automated checks do not replace physical shop-PC acceptance.
 
 The following are **not complete** and must remain release blockers until implemented and verified:
 
