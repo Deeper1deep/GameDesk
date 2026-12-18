@@ -28,6 +28,11 @@ public sealed class SessionWorkspaceCleanerTests
             Directory.CreateDirectory(outsideRoot);
             await File.WriteAllTextAsync(outsideMarker, "This file is outside the GameDesk session workspace.");
 
+            // Simulate a workspace created by an older Agent version, which
+            // granted Modify to every authenticated local user. Provisioning must
+            // remove that legacy grant before the workspace is reused.
+            Directory.CreateDirectory(workspace);
+            GrantAuthenticatedUserModify(workspace);
             cleaner.EnsureWorkspace(deviceId);
             AssertNoAuthenticatedUserAllowRules(workspace);
             AssertNoAuthenticatedUserAllowRules(Path.GetDirectoryName(workspace)!);
@@ -96,6 +101,27 @@ public sealed class SessionWorkspaceCleanerTests
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    private static void GrantAuthenticatedUserModify(string directory)
+    {
+        var icaclsPath = Path.Combine(Environment.SystemDirectory, "icacls.exe");
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = icaclsPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { directory, "/grant", "*S-1-5-11:(OI)(CI)M" }
+        }) ?? throw new IOException("Windows could not start icacls to seed the legacy workspace ACL test.");
+
+        if (!process.WaitForExit(10_000))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new IOException("Windows timed out while seeding the legacy workspace ACL test.");
+        }
+
+        if (process.ExitCode != 0)
+            throw new IOException("Windows could not seed the legacy authenticated-user workspace grant.");
     }
 
     private static void AssertNoAuthenticatedUserAllowRules(string directory)
