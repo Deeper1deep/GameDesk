@@ -537,6 +537,17 @@ public partial class MainWindow : Window
         }
     }
 
+    private void GameLaunchConfig_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!IsLoaded)
+            return;
+
+        GameCustomerDataIsolationVerifiedCheckBox.IsChecked = false;
+        GameCustomerDataReviewNotesBox.Clear();
+        GameCustomerDataReviewStatusText.Text =
+            "Launch settings changed. Save them, inspect the game's data paths again, then approve a fresh review.";
+    }
+
     private async void SaveGameButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
@@ -737,9 +748,12 @@ public partial class MainWindow : Window
                 GameCustomerDataIsolationVerifiedCheckBox.IsChecked == true,
                 GameCustomerDataReviewNotesBox.Text);
 
-            GameEditorMessageText.Text = $"Installation saved for {device.DisplayName}.";
             await RefreshGamesAsync();
             await LoadSelectedGameInstallationAsync();
+            GameEditorMessageText.Text =
+                GameCustomerDataIsolationVerifiedCheckBox.IsChecked == true
+                    ? $"Installation saved for {device.DisplayName}; its customer-data review is active."
+                    : $"Installation saved for {device.DisplayName}. Customer launches remain blocked until this PC's privacy review is completed.";
         }
         catch (Exception exception)
         {
