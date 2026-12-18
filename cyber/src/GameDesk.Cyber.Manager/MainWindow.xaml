@@ -15,7 +15,7 @@
                     <TextBlock Text="CYBER MANAGER" FontSize="30" FontWeight="Bold" Margin="0,4,0,5"/>
                     <TextBlock Text="Connect to your shop server" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,26"/>
                     <TextBlock Text="Server address" Margin="0,0,0,7" Foreground="{StaticResource MutedBrush}"/>
-                    <TextBox x:Name="ServerUrlBox" Text="http://127.0.0.1:5180" Margin="0,0,0,16"/>
+                    <TextBox x:Name="ServerUrlBox" Text="" Margin="0,0,0,16"/>
                     <TextBlock Text="Username" Margin="0,0,0,7" Foreground="{StaticResource MutedBrush}"/>
                     <TextBox x:Name="UserNameBox" Margin="0,0,0,16"/>
                     <TextBlock Text="Password" Margin="0,0,0,7" Foreground="{StaticResource MutedBrush}"/>
