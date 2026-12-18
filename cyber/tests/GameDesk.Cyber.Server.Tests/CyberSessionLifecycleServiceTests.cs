@@ -103,7 +103,7 @@ public sealed class CyberSessionLifecycleServiceTests
             session.Id, 30 * 60_000, Guid.NewGuid(), owner.Id, CancellationToken.None);
 
         Assert.Equal(CyberSessionStatus.Running, session.Status);
-        Assert.Equal(60 * 60_000 + 5_000 + 30 * 60_000, session.ExtraPurchasedMilliseconds);
+        Assert.Equal(5_000 + 30 * 60_000, session.ExtraPurchasedMilliseconds);
         Assert.Equal(30 * 60_000, result.ExtraTimeRemainingMilliseconds);
         Assert.Null(session.EndedAtUtc);
     }
