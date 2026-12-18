@@ -144,8 +144,8 @@ The protected customer-profile journal, journal-driven crash recovery, and fail-
 
 The following are **not complete** and must remain release blockers until implemented and verified:
 
-- Full kiosk lockdown / Assigned Access or Shell Launcher, including Windows-edition detection, administrator recovery, and tested rollback.
-- Per-game writable-data/privacy policies for games that write outside the disposable user profile (for example, machine-wide ProgramData or shared save locations).
+- Full kiosk application lockdown. A reversible per-user Shell Launcher setup/restore path now exists for supported Enterprise/Education/IoT Enterprise editions, but AppLocker/WDAC allow-list policy, escape-path restrictions, and physical recovery acceptance are not implemented or verified yet.
+- Title-specific writable-data isolation for games that write outside the disposable profile (for example, machine-wide ProgramData, public folders, shared saves, or launcher/cloud state). The fail-closed per-PC review gate is implemented, but an operator review record does not itself redirect or prevent those writes.
 - Additional failure-injection coverage for corrupt journal content, ACL tampering, interrupted writes, and every cleanup transition. The LocalSystem/Administrators-protected lifecycle journal and journal-driven recovery are implemented; the new Windows CI run must pass before treating this change as verified.
 - A signed MSI installer, safe upgrade/uninstall/rollback orchestration, and production signing.
 - Certificate lifecycle automation. The current LAN pilot uses a self-signed certificate and requires verified manual trust installation on Manager/Agent PCs when the certificate changes.
@@ -177,8 +177,28 @@ and Assigned Access have different edition requirements and recovery behavior; c
 one design after testing a dedicated Windows PC with an independently verified admin
 recovery path. Shell Launcher by itself is not an application lockdown: Microsoft documents that it does not prevent access to other desktop applications or system components. Any selected shell design must include separately tested application restrictions and a proven administrator recovery route. See [Assigned Access requirements](https://learn.microsoft.com/en-us/windows/configuration/assigned-access/overview) and [Shell Launcher overview](https://learn.microsoft.com/en-us/windows/configuration/shell-launcher/).
 
-The full kiosk lockdown remains a release blocker until it is implemented
-and physically validated.
+### Reversible Shell Launcher pilot
+
+The package includes Set-CyberKioskShell.ps1 and Restore-CyberKioskShell.ps1 for supported
+Windows Enterprise, Education, and IoT Enterprise client editions. The setup tool
+requires a dedicated standard local kiosk account, a separate enabled local
+administrator recovery account, an installed protected Launcher under Program Files,
+and the Shell Launcher optional features already enabled. It saves the previous
+per-user/default shell state under ProgramData with SYSTEM/Administrators-only ACLs,
+sets GameDesk Launcher only for the kiosk account, and keeps the named recovery
+administrator on Explorer. The restore tool restores the prior shell state.
+
+This is a shell-selection pilot only. Microsoft explicitly states Shell Launcher does
+not prevent access to other desktop applications or system components; AppLocker/WDAC
+or another tested application-restriction policy is still required. The scripts do not
+apply those restrictions or disable hotkeys. Do not enable the shell on a live customer
+PC until the separate admin login has been physically verified, the setup has been
+previewed with -WhatIf, the rollback state is secured, and physical-console acceptance
+covers sign-in, logout, shell exit/restart, Agent reconnect, game launch/exit, and
+emergency administrator recovery.
+
+The full kiosk application lockdown therefore remains a release blocker until the
+allow-list/restriction policy is implemented and validated on target hardware.
 
 ## Central Game Depot
 
