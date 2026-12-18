@@ -248,6 +248,10 @@
                                              TextWrapping="Wrap" AcceptsReturn="True"
                                              VerticalScrollBarVisibility="Auto"
                                              ToolTip="Required: record where saves, caches, and user data were checked (30–500 characters)."/>
+                                    <TextBlock x:Name="GameCustomerDataReviewStatusText"
+                                               Text="Blocked: privacy review required"
+                                               Foreground="{StaticResource MutedBrush}"
+                                               FontSize="10" TextWrapping="Wrap" Margin="0,4,0,0"/>
                                 </StackPanel>
                                 <Button Grid.Column="4" Content="Save install" Height="38"
                                         VerticalAlignment="Center" Click="SaveGameInstallationButton_Click"/>
