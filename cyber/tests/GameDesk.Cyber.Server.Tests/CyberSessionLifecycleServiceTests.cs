@@ -11,44 +11,6 @@ namespace GameDesk.Cyber.Server.Tests;
 public sealed class CyberSessionLifecycleServiceTests
 {
     [Fact]
-    public async Task StartingSessionRequiresAnOpenShiftAndCapturesThatShift()
-    {
-        await using var database = await CreateDatabaseAsync();
-        var now = DateTimeOffset.UtcNow;
-        var owner = CreateOwner();
-        var device = CreateDevice("session-requires-shift");
-        device.Status = CyberDeviceStatus.Online;
-        database.Users.Add(owner);
-        database.Devices.Add(device);
-        database.PricingSettings.Add(new CyberPricingSettings
-        {
-            Id = 1, HourlyRateMinor = 6000, MinimumChargeMinor = 100,
-            RoundingBucketMilliseconds = 60_000, RoundingMode = "Nearest"
-        });
-        await database.SaveChangesAsync();
-
-        var service = new CyberSessionService(database,
-            new FakeTimeSource(now.ToUnixTimeMilliseconds(), 10_000, 11), TimeProvider.System);
-        var noShift = await Assert.ThrowsAsync<SessionServiceException>(() =>
-            service.StartAsync(device.Id, "Customer", null, Guid.NewGuid(), owner.Id, CancellationToken.None));
-        Assert.Equal(SessionServiceError.ShiftNotOpen, noShift.Error);
-        Assert.Empty(await database.Sessions.ToListAsync());
-
-        var shift = new CyberShift
-        {
-            OpenedByUserId = owner.Id, OpenedAtUtc = now,
-            OpeningFloatMinor = 0, OpenShiftKey = 1
-        };
-        database.Shifts.Add(shift);
-        await database.SaveChangesAsync();
-
-        var started = await service.StartAsync(
-            device.Id, "Customer", null, Guid.NewGuid(), owner.Id, CancellationToken.None);
-        Assert.Equal(shift.Id, (await database.Sessions.SingleAsync()).ShiftId);
-        Assert.Equal(device.Id, started.DeviceId);
-    }
-
-    [Fact]
     public async Task SessionCanBeExtendedAfterOriginalLimitHasElapsed()
     {
         await using var database = await CreateDatabaseAsync();

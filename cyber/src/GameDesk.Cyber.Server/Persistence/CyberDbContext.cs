@@ -67,8 +67,6 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.Property(x => x.IdempotencyKey).HasMaxLength(128);
             entity.HasOne(x => x.Device).WithMany(x => x.Sessions)
                 .HasForeignKey(x => x.DeviceId).OnDelete(DeleteBehavior.Restrict);
-            entity.HasOne<CyberShift>().WithMany().HasForeignKey(x => x.ShiftId)
-                .OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(x => x.ShiftId);
             entity.HasIndex(x => new { x.DeviceId, x.Status });
             entity.HasIndex(x => new { x.DeviceId, x.IdempotencyKey }).IsUnique();
