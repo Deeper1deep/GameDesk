@@ -525,6 +525,11 @@ public partial class MainWindow : Window
             GameCustomerDataIsolationVerifiedCheckBox.IsChecked =
                 installation?.CustomerDataIsolationVerified ?? false;
             GameCustomerDataReviewNotesBox.Text = installation?.CustomerDataReviewNotes ?? string.Empty;
+            GameCustomerDataReviewStatusText.Text =
+                installation?.CustomerDataIsolationVerified == true &&
+                installation.CustomerDataReviewedAtUtc is { } reviewedAt
+                    ? $"Verified on {reviewedAt.LocalDateTime:yyyy-MM-dd HH:mm} (this PC)"
+                    : "Blocked: review this game's saves and caches on this PC before customer launch.";
         }
         catch (Exception exception)
         {
