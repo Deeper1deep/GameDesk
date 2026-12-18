@@ -73,6 +73,69 @@ public sealed class CyberSessionLifecycleServiceTests
     }
 
     [Fact]
+    public async Task RunningSessionCanBeExtendedAfterCountdownReachesZeroWithinGraceWindow()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var now = DateTimeOffset.UtcNow;
+        var owner = CreateOwner();
+        var device = CreateDevice("session-extend-at-zero");
+        var session = CreateSession(device, CyberSessionStatus.Running, now, 0);
+        session.StartedAtUtc = now;
+        session.PlannedDurationMilliseconds = 60 * 60_000;
+        session.RunningSinceWallMilliseconds = now.ToUnixTimeMilliseconds();
+        session.RunningSinceMonotonicMilliseconds = 0;
+        session.RunningSinceBootId = 7;
+        database.Users.Add(owner);
+        database.Sessions.Add(session);
+        await database.SaveChangesAsync();
+
+        // The clock is five seconds past the original limit, but the session
+        // remains eligible for extension during the expiry worker's grace window.
+        var time = new FakeTimeSource(
+            now.AddHours(1).AddSeconds(5).ToUnixTimeMilliseconds(),
+            60 * 60_000 + 5_000,
+            7);
+        var service = new CyberSessionService(database, time, TimeProvider.System);
+
+        Assert.Equal(0, await service.ExpireDueSessionsAsync(CancellationToken.None));
+
+        var result = await service.ExtendAsync(
+            session.Id, 30 * 60_000, Guid.NewGuid(), owner.Id, CancellationToken.None);
+
+        Assert.Equal(CyberSessionStatus.Running, session.Status);
+        Assert.Equal(60 * 60_000 + 5_000 + 30 * 60_000, session.ExtraPurchasedMilliseconds);
+        Assert.Equal(30 * 60_000, result.ExtraTimeRemainingMilliseconds);
+        Assert.Null(session.EndedAtUtc);
+    }
+
+    [Fact]
+    public async Task ExpiryWorkerClosesSessionAfterExtensionGraceWindow()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var now = DateTimeOffset.UtcNow;
+        var device = CreateDevice("session-expiry-after-grace");
+        var session = CreateSession(device, CyberSessionStatus.Running, now, 0);
+        session.StartedAtUtc = now;
+        session.PlannedDurationMilliseconds = 60 * 60_000;
+        session.RunningSinceWallMilliseconds = now.ToUnixTimeMilliseconds();
+        session.RunningSinceMonotonicMilliseconds = 0;
+        session.RunningSinceBootId = 8;
+        database.Sessions.Add(session);
+        await database.SaveChangesAsync();
+
+        var time = new FakeTimeSource(
+            now.AddHours(1).AddMinutes(1).ToUnixTimeMilliseconds(),
+            60 * 60_000 + 60_000,
+            8);
+        var service = new CyberSessionService(database, time, TimeProvider.System);
+
+        Assert.Equal(1, await service.ExpireDueSessionsAsync(CancellationToken.None));
+        Assert.Equal(CyberSessionStatus.Completed, session.Status);
+        Assert.NotNull(session.EndedAtUtc);
+        Assert.True(device.SessionCleanupPending);
+    }
+
+    [Fact]
     public async Task ExtendingOpenSessionKeepsItsBasePlanOpenEnded()
     {
         await using var database = await CreateDatabaseAsync();

@@ -170,7 +170,12 @@ public sealed class CyberSessionService(
                     continue;
 
                 var effectiveLimit = checked(baseLimit.Value + session.ExtraPurchasedMilliseconds);
-                if (effectiveLimit <= 0 || activeMilliseconds < effectiveLimit)
+                // Keep a short extension window after the displayed countdown reaches
+                // zero. The extension endpoint can then renew the still-running session
+                // instead of racing this worker and losing to an automatic close.
+                const long extensionGraceMilliseconds = 60_000;
+                var expiryThreshold = checked(effectiveLimit + extensionGraceMilliseconds);
+                if (effectiveLimit <= 0 || activeMilliseconds < expiryThreshold)
                     continue;
 
                 // Cap billing at the effective purchased limit, not the original plan.
@@ -391,8 +396,14 @@ public sealed class CyberSessionService(
         var extensionBase = session.PlannedDurationMilliseconds ??
                             session.ExtensionBaseActiveMilliseconds ??
                             activeMilliseconds;
+        var currentEffectiveLimit = checked(extensionBase + session.ExtraPurchasedMilliseconds);
+
+        // If the customer requests more time just after reaching zero, grant the
+        // full purchased duration from the request point. Preserve the elapsed
+        // overrun in the extension accounting rather than consuming the new time.
+        var elapsedBeyondLimit = Math.Max(0, activeMilliseconds - currentEffectiveLimit);
         var totalExtraMilliseconds = checked(
-            session.ExtraPurchasedMilliseconds + additionalDurationMilliseconds);
+            session.ExtraPurchasedMilliseconds + elapsedBeyondLimit + additionalDurationMilliseconds);
         var newEffectiveLimit = checked(extensionBase + totalExtraMilliseconds);
         if (newEffectiveLimit > maximumSessionMilliseconds)
         {
