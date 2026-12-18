@@ -522,6 +522,9 @@ public partial class MainWindow : Window
             GameWorkingDirectoryBox.Text = installation?.WorkingDirectory ?? string.Empty;
             GameArgumentsBox.Text = installation?.Arguments ?? string.Empty;
             GameInstallationEnabledCheckBox.IsChecked = installation?.IsEnabled ?? true;
+            GameCustomerDataIsolationVerifiedCheckBox.IsChecked =
+                installation?.CustomerDataIsolationVerified ?? false;
+            GameCustomerDataReviewNotesBox.Text = installation?.CustomerDataReviewNotes ?? string.Empty;
         }
         catch (Exception exception)
         {
@@ -725,7 +728,9 @@ public partial class MainWindow : Window
                     ? null
                     : GameWorkingDirectoryBox.Text.Trim(),
                 GameArgumentsBox.Text,
-                GameInstallationEnabledCheckBox.IsChecked == true);
+                GameInstallationEnabledCheckBox.IsChecked == true,
+                GameCustomerDataIsolationVerifiedCheckBox.IsChecked == true,
+                GameCustomerDataReviewNotesBox.Text);
 
             GameEditorMessageText.Text = $"Installation saved for {device.DisplayName}.";
             await RefreshGamesAsync();
