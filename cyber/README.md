@@ -175,7 +175,9 @@ Winlogon, create accounts, configure a kiosk, change the active shell, or disabl
 keyboard shortcuts. A report is not authorization to lock down a PC. Shell Launcher
 and Assigned Access have different edition requirements and recovery behavior; choose
 one design after testing a dedicated Windows PC with an independently verified admin
-recovery path. The full kiosk lockdown remains a release blocker until it is implemented
+recovery path. Shell Launcher by itself is not an application lockdown: Microsoft documents that it does not prevent access to other desktop applications or system components. Any selected shell design must include separately tested application restrictions and a proven administrator recovery route. See [Assigned Access requirements](https://learn.microsoft.com/en-us/windows/configuration/assigned-access/overview) and [Shell Launcher overview](https://learn.microsoft.com/en-us/windows/configuration/shell-launcher/).
+
+The full kiosk lockdown remains a release blocker until it is implemented
 and physically validated.
 
 ## Central Game Depot
