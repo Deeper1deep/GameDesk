@@ -215,6 +215,10 @@ jobs:
         shell: pwsh
         run: ./cyber/package/Test-CyberDisposableProfileCleanup.ps1
 
+      - name: Test authenticated encrypted backup format
+        shell: pwsh
+        run: ./cyber/package/Test-CyberBackupEncryption.ps1
+
       - name: Verify migrations, owner login, pairing, and device heartbeat
         working-directory: cyber
         shell: pwsh
