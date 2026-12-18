@@ -129,47 +129,44 @@ The server must continue session accounting when Manager closes. Agents must rec
 Cyber source is isolated under `cyber/` on a feature branch. The Android project and its production update repository are unchanged. A later repository split can be done without changing the API contracts.
 
 
-## Current implementation status — December 2026
+## Current implementation status — December 18, 2026
 
-### Server-authoritative session lifecycle
-- The server owns session state, pricing snapshots, active-time calculations, and final charges.
-- A background expiry worker scans prepaid running sessions every second.
-- When a planned duration is reached, billable active time is capped at the purchased duration; the worker does not bill its scan delay.
-- Device status returns to Online only when it was still Busy; Offline and Maintenance states are preserved.
-- The manager can read active sessions and individual session history.
+### Implemented in the Cyber feature branch
 
-### Durable device command queue
-- Manager commands are persisted with an idempotency key, creator identity, expiry, lease, attempt count, and execution result.
-- Agents claim commands using their own device credential and acknowledge completion.
-- Expired leases permit controlled redelivery; expired commands are not delivered.
-- The supported command allowlist currently includes Restart, Shutdown, CancelShutdown, and RequestHealth.
-- Restart and Shutdown are rejected while a device is Busy with an active session.
-- Arbitrary shell or process commands are not supported.
+- The server is authoritative for connected-mode sessions, time calculation, pricing snapshots, expiry, and cleanup acknowledgement.
+- Manager, Server, Agent, and Launcher projects build in Windows CI.
+- The Manager supports device monitoring and maintenance, sessions and extensions, game catalog and per-PC installation configuration, Game Depot releases/deployments, cashier checkout, invoices, shifts, expenses, daily reports, managed staff accounts, and audit history.
+- The Agent supports pairing, heartbeats, bounded device commands, game deployment, session-state polling, and local cleanup recovery.
+- Approved game processes are created suspended, assigned to an Agent-owned Job Object with kill-on-close, and resumed only after assignment succeeds.
+- Disposable customer profiles are implemented in the Agent: a per-session local standard account/profile is provisioned, the approved executable is launched under its token, and the process tree is terminated before profile unload/deletion. Startup recovery checks the reserved account marker, SID, exact profile path, and Windows profile state before deleting anything.
+- The server has a loopback-only safe default and an explicit HTTPS-only LAN pilot mode. Installer scripts provision a self-signed certificate, LocalService server service, LocalSystem Agent service, trust import, and restricted firewall rules.
+- Offline backup/restore scripts verify path inventories and SHA-256 hashes, create a pre-restore rollback snapshot, and check server health after restore.
 
-### PC Agent and Launcher state channel
-- Every approved game launch is created in a suspended state, assigned to a Windows Job Object configured with `KILL_ON_JOB_CLOSE`, and only then resumed. This prevents the game from spawning a child process before containment is active. Session expiry, loss of launch authorization, Launcher shutdown, or Launcher failure closes the job and terminates the game's remaining process tree. If Windows cannot assign the suspended process to the job, the process is terminated and launch is aborted.
-- The Agent maintains separate heartbeat, command-polling, and session-state loops.
-- The Agent polls session state for its own paired device only.
-- The local Launcher state cache fails closed if no successful server refresh has been received for 12 seconds.
-- The Agent exposes a local read-only named pipe to interactive Windows users. The pipe denies network logons and only supports GetState.
-- The standalone WPF Launcher displays connection state, session state, and remaining time. It does not receive or store the device credential.
+### Automated verification evidence
 
-### Current limitations — not production-complete
-- The Launcher game library is a placeholder; game catalog CRUD, per-device assignment, and approved game launching are not implemented yet.
-- Full Windows kiosk enforcement / Assigned Access setup and administrator recovery workflow are not implemented yet. Full-screen UI alone is not a security boundary.
-- The Server, Manager, Agent, and Launcher have CI build coverage; the Launcher has not yet been interactively validated on a physical Windows client.
-- A 50-device physical LAN test, signed MSI/upgrade package, certificate authority integration and rotation, operational backup/restore rehearsal, and Android connected-mode regression tests remain required.
-- The existing Android app and its production update channel must remain unchanged until its separate integration phase passes regression checks.
+Commit `407438da09e3fe867779e07bbbc1e07bcedc8cbd` passed the Windows Cyber CI and Windows x64 test-package workflows on 2026-12-17. Cyber CI built the Server, Manager, Agent, and Launcher; ran business/checkout tests; exercised Launcher process containment; ran a real disposable customer game-process/profile lifecycle integration test; ran the profile-cleanup probe; and verified database migrations, owner login, pairing, and device heartbeat. The self-contained Windows x64 test-package artifact was created successfully.
 
-## Customer data isolation — mandatory production gap
+These are CI-runner results. They do not prove compatibility with every shop PC, game, game launcher, security product, Windows edition, or a physical 50-device LAN.
 
-The current Agent workspace cleanup is **not** full customer-data isolation. The Launcher and games still run under the interactive Windows account that starts the Launcher. Clearing `%ProgramData%\\GameDeskCyberSessions\\<deviceId>` does not clear that account's `%USERPROFILE%`, `%APPDATA%`, `%LOCALAPPDATA%`, browser data, or HKCU registry state.
+### Remaining production blockers
 
-Do not delete or reset the shop owner's Windows profile to work around this limitation. Until disposable customer profiles are implemented and verified, the Windows client must be described as providing only GameDesk-workspace cleanup, not complete customer-data removal. It is not production-ready for the requested privacy guarantee.
+1. **Kiosk lockdown:** no complete Assigned Access/Shell Launcher setup, edition-aware policy selection, administrator recovery workflow, or tested rollback. Full-screen Launcher UI is not a security boundary.
+2. **Game-specific privacy policy:** profile deletion cannot remove data intentionally written to machine-wide/shared locations. Game eligibility and writable-data policy must be reviewed per title.
+3. **Profile recovery journal:** current recovery validates a reserved temporary-account marker, SID, exact expected profile path, and Windows profile state. It does not yet persist the complete ACL-protected lifecycle journal required by ADR 0002.
+4. **Installer and upgrades:** current installation is a PowerShell pilot kit and ZIP artifact, not a signed MSI or production upgrade/uninstall/rollback system.
+5. **Certificate lifecycle:** the LAN pilot uses a self-signed certificate; rotation, expiry handling, and safe re-trust orchestration remain manual.
+6. **Backup confidentiality:** backups have manifest/hash verification but are not encrypted. TLS private keys, Agent DPAPI identities, customer profiles, and session workspaces are not included.
+7. **Physical acceptance and scale:** test the disposable profile and representative titles on real supported Windows 10/11 client PCs, then run measured LAN/load testing for the 50-PC target.
+8. **Android connected mode:** not implemented; preserve the existing standalone Android app and its separate production update channel.
+9. **Business gaps:** refund flows and a dedicated customer CRM/history module are not implemented in the current Cyber API.
 
-The accepted target design is documented in [ADR 0002 — Disposable Windows customer profiles](adr/0002-disposable-windows-customer-profiles.md). In that design, the Agent provisions one local standard account/profile per paid session, launches the game under that identity inside an Agent-owned Job Object, waits for the entire process tree to exit, unloads and deletes the profile by SID, then removes the temporary account. Failed cleanup is journaled, visible to staff, and blocks the next customer launch. The per-device ProgramData workspace remains supplemental only.
+### Customer profile isolation
 
-Kiosk lockdown is a separate layer. Do not configure Assigned Access or Shell Launcher as part of session expiry; require edition detection, a tested administrator recovery path, and rollback before enabling either.
+The old statement that Cyber only cleared a shared ProgramData workspace is obsolete. The current Agent implements disposable per-session Windows accounts/profiles and starts the approved game under the disposable user's token. The workspace remains supplemental. Cleanup is ordered around process-tree termination, profile unload/deletion, and account removal; failed cleanup is surfaced to the Manager and blocks the next session.
 
-**Status:** design accepted; implementation and physical Windows validation not started. See ADR 0002 for phases and acceptance criteria.
+This is logical profile removal, not forensic SSD erasure or a promise to remove data intentionally stored in shared, machine-wide, external, or cloud locations. Do not delete or reset the shop owner's Windows profile to work around these limitations. Physical per-game validation and the durable journal remain required.
+
+### Release boundary
+
+The Cyber code remains isolated on `feature/cyber-depot-session-privacy`. The feature branch has not been merged into `main`, and no production release has been published. The existing Android application and `GameDesk-Updates` release channel remain outside this branch's production changes. Do not publish or merge until the remaining blockers above have explicit acceptance evidence.
 
