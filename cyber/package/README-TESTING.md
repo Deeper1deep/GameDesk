@@ -87,14 +87,54 @@ local administrator recovery membership count, Shell Launcher optional-feature/p
 availability, Assigned Access command availability, current shell metadata, and the Agent
 service. The report deliberately omits local account names.
 
-The script is read-only: it does not enable/disable optional features, alter registry or
-Winlogon, create accounts, change shells, configure Assigned Access or Shell Launcher,
-or disable hotkeys. Shell Launcher alone is not a security boundary and does not prevent
-access to other desktop apps or components; any additional application restrictions must
-be designed and tested separately. Do not move to kiosk enforcement until the chosen
-edition/mode, admin recovery route, and game/launcher behavior have passed physical
-acceptance tests. See Microsoft's [Assigned Access overview](https://learn.microsoft.com/en-us/windows/configuration/assigned-access/overview)
-and [Shell Launcher overview](https://learn.microsoft.com/en-us/windows/configuration/shell-launcher/).
+The discovery script is read-only: it does not enable/disable optional features,
+alter registry or Winlogon, create accounts, change shells, configure Assigned Access
+or Shell Launcher, or disable hotkeys.
+
+### Reversible Shell Launcher pilot (Enterprise / Education / IoT Enterprise only)
+
+Install-Manager.ps1 now installs the customer Launcher under
+$env:ProgramFiles\GameDesk Cyber\Launcher\GameDesk.Cyber.Launcher.exe and gives the
+standard Users group read/execute access only.
+
+Shell Launcher is optional and is not enabled by default. On a supported edition, an
+administrator may enable the required Windows features during a maintenance window:
+
+    Enable-WindowsOptionalFeature -Online -FeatureName Client-DeviceLockdown,Client-EmbeddedShellLauncher -All -NoRestart
+    Restart-Computer
+
+After Windows restarts, create a dedicated standard local customer account and verify
+that a separate named recovery administrator can sign in physically. Run the read-only
+readiness report, then preview the per-user shell change:
+
+    ./Set-CyberKioskShell.ps1 -KioskUserName "GameDeskKiosk" -RecoveryAdminUserName "ShopAdmin" -LauncherPath "$env:ProgramFiles\GameDesk Cyber\Launcher\GameDesk.Cyber.Launcher.exe" -WhatIf
+
+Only after checking the target account, recovery login, and protected Launcher path
+should an administrator run the same command without -WhatIf. The tool saves the
+previous per-user shell configuration, default shell, and Shell Launcher enabled state
+under %ProgramData%\GameDesk\Cyber\Kiosk, with access restricted to LocalSystem and
+local Administrators. It assigns GameDesk Launcher only to the named standard account
+and leaves the named recovery administrator on Explorer. Changes take effect at the
+next sign-in.
+
+To restore the saved configuration, use the exact state path printed by the setup
+command:
+
+    ./Restore-CyberKioskShell.ps1 -StatePath "$env:ProgramData\GameDesk\Cyber\Kiosk\<state-file>.json"
+
+The restore tool restores the previous kiosk-user entry, recovery-admin entry, default
+shell, and Shell Launcher enabled state when no other shell entries depend on it.
+Optional Windows features are intentionally left installed.
+
+This is only a reversible shell-selection pilot, not a complete kiosk lockdown.
+Shell Launcher replaces the initial shell but does not prevent access to other desktop
+apps or system components. These scripts do not configure AppLocker, WDAC, GPO, disable
+hotkeys, or prevent process launch through other Windows entry points. Do not use this
+with customers until an application allow-list, emergency recovery, physical-console
+sign-in, shell exit/restart, Agent reconnect, and game launch/exit have been validated on
+the exact Windows edition. See Microsoft's [Shell Launcher configuration](https://learn.microsoft.com/en-us/windows/configuration/shell-launcher/configure),
+[WESL_UserSetting](https://learn.microsoft.com/en-us/windows/configuration/shell-launcher/wesl-usersetting),
+and [Assigned Access overview](https://learn.microsoft.com/en-us/windows/configuration/assigned-access/overview).
 
 ## Important limitations
 - This package is for single-PC local evaluation. The server binds to 127.0.0.1:5180 by default.
