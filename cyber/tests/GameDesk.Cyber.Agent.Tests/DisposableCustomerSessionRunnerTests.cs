@@ -153,7 +153,8 @@ public sealed class DisposableCustomerSessionRunnerTests
                 GameName: "Disposable profile integration probe",
                 ExecutablePath: probeExecutable!,
                 WorkingDirectory: gameInstall,
-                Arguments: arguments);
+                Arguments: arguments,
+                CustomerDataIsolationVerified: true);
 
             // The test process runs as LocalSystem in Session 0, while this
             // value targets the actual interactive desktop session hosted by CI.
@@ -250,6 +251,42 @@ public sealed class DisposableCustomerSessionRunnerTests
             catch (UnauthorizedAccessException)
             {
             }
+        }
+    }
+
+    [Fact]
+    public async Task UnreviewedGameIsRejectedBeforeAnyExecutablePathIsOpened()
+    {
+        Assert.True(OperatingSystem.IsWindows(), "The disposable-session launch guard requires Windows.");
+
+        var runner = new DisposableCustomerSessionRunner(
+            NullLogger<DisposableCustomerSessionRunner>.Instance,
+            new CustomerProfileJournal(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "GameDeskCyberUnreviewedLaunchTests",
+                Guid.NewGuid().ToString("N"))));
+
+        try
+        {
+            var grant = new AgentGameLaunchGrant(
+                GameId: Guid.NewGuid(),
+                SessionId: Guid.NewGuid(),
+                GameName: "Unreviewed game",
+                ExecutablePath: string.Empty,
+                WorkingDirectory: string.Empty,
+                Arguments: string.Empty,
+                CustomerDataIsolationVerified: false);
+
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                runner.StartGameAsync(grant, Guid.NewGuid(), 1, CancellationToken.None));
+
+            Assert.Contains("privacy review", exception.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.False(runner.HasCustomerProfile);
+            Assert.False(runner.IsGameRunning);
+        }
+        finally
+        {
+            await runner.DisposeAsync();
         }
     }
 
