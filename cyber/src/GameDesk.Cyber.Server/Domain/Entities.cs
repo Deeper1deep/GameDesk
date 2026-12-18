@@ -244,6 +244,12 @@ public sealed class CyberGameInstallation
     public string WorkingDirectory { get; set; } = string.Empty;
     public string Arguments { get; set; } = string.Empty;
     public bool IsEnabled { get; set; } = true;
+    // A game is not launchable in paid sessions until an operator has reviewed
+    // its save/cache locations and confirmed that user data stays in the
+    // disposable customer profile.
+    public bool CustomerDataIsolationVerified { get; set; }
+    public string CustomerDataReviewNotes { get; set; } = string.Empty;
+    public DateTimeOffset? CustomerDataReviewedAtUtc { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
 }
 
