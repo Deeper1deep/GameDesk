@@ -56,6 +56,10 @@ jobs:
           }
           Write-Host "AppLocker readiness report generated. Unknown=$($result.summary.unknown); Warnings=$($result.summary.warnings)"
 
+      - name: Verify kiosk setup, rollback, and read-only safety contracts
+        shell: pwsh
+        run: ./cyber/package/Test-CyberKioskScriptSafety.ps1
+
       - name: Restore Windows Manager
         working-directory: cyber
         run: dotnet restore src/GameDesk.Cyber.Manager/GameDesk.Cyber.Manager.csproj
