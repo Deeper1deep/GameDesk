@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.RateLimiting;
+using GameDesk.Cyber.Server;
 using GameDesk.Cyber.Server.Contracts;
 using GameDesk.Cyber.Server.Domain;
 using GameDesk.Cyber.Server.Devices;
