@@ -95,6 +95,22 @@ or session data.
 
 
 
+## AppLocker readiness discovery
+
+Run `./Test-CyberAppLockerReadiness.ps1` in PowerShell on each proposed customer PC.
+It inspects the effective AppLocker rule collections, each collection's enforcement mode,
+the availability of AppLocker policy commands, and the Application Identity service state.
+Its JSON report contains no local account names, credentials, policy rule contents, or
+customer data.
+
+This is strictly read-only. It does not create or apply an allow-list, change AppLocker
+enforcement modes, start or reconfigure Application Identity, change registry values,
+or enable Windows features. A report showing an enforced collection is not proof that
+the exact game launchers, anti-cheat components, updates, controller utilities, Windows
+recovery paths, or customer exit flow work. Those require a separately reviewed
+application allow-list and physical acceptance testing. Do not enable enforcement using
+a broad path rule that points to a customer-writable directory.
+
 ## Kiosk readiness discovery
 
 Run `./Test-CyberKioskReadiness.ps1` in PowerShell on each proposed customer PC.
