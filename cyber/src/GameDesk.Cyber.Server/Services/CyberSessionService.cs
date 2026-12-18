@@ -14,6 +14,7 @@ public enum SessionServiceError
     AlreadyActive,
     InvalidState,
     PricingNotConfigured,
+    ShiftNotOpen,
     InvalidRequest
 }
 
@@ -239,6 +240,13 @@ public sealed class CyberSessionService(
             return ToView(replay);
         }
 
+        var shift = await database.Shifts.SingleOrDefaultAsync(
+            x => x.OpenShiftKey == 1, cancellationToken);
+        if (shift is null)
+            throw new SessionServiceException(
+                SessionServiceError.ShiftNotOpen,
+                "Open a cashier shift before starting a customer session.");
+
         var pricing = await database.PricingSettings.SingleOrDefaultAsync(x => x.Id == 1, cancellationToken);
         if (pricing is null || pricing.HourlyRateMinor <= 0)
             throw new SessionServiceException(SessionServiceError.PricingNotConfigured, "Configure an hourly rate before starting sessions.");
@@ -278,6 +286,7 @@ public sealed class CyberSessionService(
         var session = new CyberSession
         {
             DeviceId = deviceId,
+            ShiftId = shift.Id,
             CustomerName = customerName?.Trim(),
             Status = CyberSessionStatus.Running,
             StartedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(initialClock.StartedAtWallMilliseconds),

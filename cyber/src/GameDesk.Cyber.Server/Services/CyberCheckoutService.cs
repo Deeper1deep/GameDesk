@@ -14,7 +14,8 @@ public enum CheckoutServiceError
     SessionNotCompleted,
     AlreadyPaid,
     ShiftNotOpen,
-    ShiftAlreadyOpen
+    ShiftAlreadyOpen,
+    ShiftHasUnpaidSessions
 }
 
 public sealed class CheckoutServiceException(
@@ -131,12 +132,17 @@ public sealed class CyberCheckoutService(
         if (cashier is null)
             throw Invalid("The cashier account is unavailable.");
 
+        if (session.ShiftId is null)
+            throw new CheckoutServiceException(
+                CheckoutServiceError.ShiftNotOpen,
+                "This session has no recorded cashier shift and cannot be checked out safely.");
+
         var shift = await database.Shifts
-            .SingleOrDefaultAsync(x => x.OpenShiftKey == 1, cancellationToken);
+            .SingleOrDefaultAsync(x => x.Id == session.ShiftId.Value && x.OpenShiftKey == 1, cancellationToken);
         if (shift is null)
             throw new CheckoutServiceException(
                 CheckoutServiceError.ShiftNotOpen,
-                "Open a cashier shift before accepting payments.");
+                "The cashier shift assigned to this session is no longer open.");
 
         var amount = session.FinalPlayChargeMinor.Value;
         if (receivedMinor < amount)
@@ -265,6 +271,16 @@ public sealed class CyberCheckoutService(
             x => x.Id == actorUserId && x.IsEnabled, cancellationToken);
         if (actor is null)
             throw Invalid("The cashier account is unavailable.");
+
+        var hasUnpaidSessions = await database.Sessions.AnyAsync(
+            session => session.ShiftId == shift.Id &&
+                       session.Status != CyberSessionStatus.Cancelled &&
+                       !database.Payments.Any(payment => payment.SessionId == session.Id),
+            cancellationToken);
+        if (hasUnpaidSessions)
+            throw new CheckoutServiceException(
+                CheckoutServiceError.ShiftHasUnpaidSessions,
+                "Complete checkout for every session started during this shift before closing it.");
 
         var cashPayments = await database.Payments
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")

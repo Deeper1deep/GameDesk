@@ -59,6 +59,8 @@ public sealed class CyberCheckoutServiceTests
 
         var service = new CyberCheckoutService(database, TimeProvider.System);
         var shift = await service.OpenShiftAsync(10_000, cashier.Id, CancellationToken.None);
+        session.ShiftId = shift.ShiftId;
+        await database.SaveChangesAsync();
         Assert.True(shift.IsOpen);
         Assert.Equal(10_000, shift.OpeningFloatMinor);
         var duplicateOpen = await Assert.ThrowsAsync<CheckoutServiceException>(() =>
@@ -103,6 +105,54 @@ public sealed class CyberCheckoutServiceTests
         Assert.Equal(200, report.CashExpensesMinor);
         Assert.Equal(650, report.NetRevenueMinor);
         Assert.Equal(1, report.PaidSessionsCount);
+    }
+
+    [Fact]
+    public async Task CheckoutCannotUseANewShiftDifferentFromTheSessionShift()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<CyberDbContext>().UseSqlite(connection).Options;
+        await using var database = new CyberDbContext(options);
+        await database.Database.EnsureCreatedAsync();
+
+        var cashier = new CyberUser
+        {
+            UserName = "owner", NormalizedUserName = "OWNER", DisplayName = "Shop Owner",
+            PasswordVerifier = "test-verifier", Role = CyberUserRole.Owner
+        };
+        var device = new CyberDevice
+        {
+            DeviceCode = "device-shift-mismatch", DisplayName = "PC Shift Mismatch",
+            MachineName = "PC-SHIFT-MISMATCH", OperatingSystem = "Windows",
+            AgentVersion = "1.0.0", LauncherVersion = "1.0.0",
+            Status = CyberDeviceStatus.Online, SessionCleanupPending = false
+        };
+        var oldShift = new CyberShift
+        {
+            OpenedByUserId = cashier.Id, OpenedAtUtc = DateTimeOffset.UtcNow.AddHours(-2),
+            OpeningFloatMinor = 0, OpenShiftKey = null,
+            ClosedByUserId = cashier.Id, ClosedAtUtc = DateTimeOffset.UtcNow.AddHours(-1)
+        };
+        var session = new CyberSession
+        {
+            Device = device, ShiftId = oldShift.Id, Status = CyberSessionStatus.Completed,
+            StartedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-15), EndedAtUtc = DateTimeOffset.UtcNow,
+            AccumulatedActiveMilliseconds = 900_000, HourlyRateMinor = 6000,
+            MinimumChargeMinor = 100, RoundingBucketMilliseconds = 60_000,
+            RoundingMode = "Nearest", FinalPlayChargeMinor = 500
+        };
+        database.Users.Add(cashier);
+        database.Shifts.Add(oldShift);
+        database.Sessions.Add(session);
+        await database.SaveChangesAsync();
+
+        var service = new CyberCheckoutService(database, TimeProvider.System);
+        await service.OpenShiftAsync(0, cashier.Id, CancellationToken.None);
+        var mismatch = await Assert.ThrowsAsync<CheckoutServiceException>(() =>
+            service.CheckoutAsync(session.Id, "Cash", 500, Guid.NewGuid(), cashier.Id, CancellationToken.None));
+        Assert.Equal(CheckoutServiceError.ShiftNotOpen, mismatch.Error);
+        Assert.Empty(await database.Payments.ToListAsync());
     }
 
     [Fact]
@@ -159,7 +209,9 @@ public sealed class CyberCheckoutServiceTests
                 session.Id, "Cash", 500, Guid.NewGuid(), cashier.Id, CancellationToken.None));
         Assert.Equal(CheckoutServiceError.ShiftNotOpen, noShift.Error);
 
-        await service.OpenShiftAsync(0, cashier.Id, CancellationToken.None);
+        var openedShift = await service.OpenShiftAsync(0, cashier.Id, CancellationToken.None);
+        session.ShiftId = openedShift.ShiftId;
+        await database.SaveChangesAsync();
         var badTender = await Assert.ThrowsAsync<CheckoutServiceException>(() =>
             service.CheckoutAsync(
                 session.Id, "Card", 501, Guid.NewGuid(), cashier.Id, CancellationToken.None));
