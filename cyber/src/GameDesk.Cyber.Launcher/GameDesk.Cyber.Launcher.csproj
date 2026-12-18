@@ -8,4 +8,7 @@
     <RootNamespace>GameDesk.Cyber.Launcher</RootNamespace>
     <AssemblyName>GameDesk.Cyber.Launcher</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/GameDesk.Cyber.Domain/GameDesk.Cyber.Domain.csproj" />
+  </ItemGroup>
 </Project>
