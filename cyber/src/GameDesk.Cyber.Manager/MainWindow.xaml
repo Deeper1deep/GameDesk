@@ -40,7 +40,7 @@
                     <TextBlock Text="Create the first owner account. The one-time secret must already be configured on the dedicated server."
                                Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,0,20"/>
                     <TextBlock Text="Server address" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"/>
-                    <TextBox x:Name="SetupServerUrlBox" Text="http://127.0.0.1:5180" Margin="0,0,0,12"/>
+                    <TextBox x:Name="SetupServerUrlBox" Text="" Margin="0,0,0,12"/>
                     <TextBlock Text="One-time server setup secret" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"/>
                     <PasswordBox x:Name="BootstrapSecretBox" Margin="0,0,0,12"/>
                     <TextBlock Text="Owner username" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,6"/>
