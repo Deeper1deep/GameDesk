@@ -303,6 +303,14 @@ public sealed class CyberGameServiceCustomerDataReviewTests
         return (device, game);
     }
 
+    private sealed class FixedTimeSource(long wallMilliseconds, long monotonicMilliseconds, long bootId)
+        : ITimeSource
+    {
+        public long WallMilliseconds { get; } = wallMilliseconds;
+        public long MonotonicMilliseconds { get; } = monotonicMilliseconds;
+        public long BootId { get; } = bootId;
+    }
+
     private static SaveCyberGameInstallationRequest CreateRequest(
         bool customerDataIsolationVerified,
         string? reviewNotes) =>
