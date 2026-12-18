@@ -51,6 +51,7 @@ $passwordBytes = $null
 $backupPath = $null
 $encryptedOutput = $null
 $encryptedSuccessfully = $false
+$plaintextRemoved = $false
 try {
     $backupScript = Join-Path $PSScriptRoot "Backup-Cyber.ps1"
     $backupArguments = @{
@@ -81,6 +82,10 @@ try {
 
     $encryptedSuccessfully = $true
     Remove-Item -LiteralPath $backupPath -Recurse -Force
+    if (Test-Path -LiteralPath $backupPath) {
+        throw "Encrypted backup was created, but the plaintext staging folder could not be removed."
+    }
+    $plaintextRemoved = $true
     Write-Host "Encrypted GameDesk Cyber backup created." -ForegroundColor Green
     Write-Host "Encrypted file: $encryptedOutput"
     Write-Host "Files protected: $(@($manifest.files).Count)"
@@ -89,7 +94,11 @@ try {
 }
 catch {
     if ($null -ne $backupPath -and (Test-Path -LiteralPath $backupPath -PathType Container)) {
-        Write-Warning "Encryption failed. The verified plaintext backup was retained in a SYSTEM/Administrators-only staging folder: $backupPath"
+        if ($encryptedSuccessfully) {
+            Write-Warning "The encrypted backup exists at '$encryptedOutput', but plaintext cleanup did not complete. The plaintext copy remains in a SYSTEM/Administrators-only staging folder: $backupPath"
+        } else {
+            Write-Warning "Encryption failed. The verified plaintext backup was retained in a SYSTEM/Administrators-only staging folder: $backupPath"
+        }
     }
     throw
 }
@@ -97,7 +106,7 @@ finally {
     if ($null -ne $passwordBytes -and $passwordBytes.Length -gt 0) {
         [Array]::Clear($passwordBytes, 0, $passwordBytes.Length)
     }
-    if ($encryptedSuccessfully -and (Test-Path -LiteralPath $stageRoot)) {
+    if (($null -eq $backupPath -or $plaintextRemoved) -and (Test-Path -LiteralPath $stageRoot)) {
         Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
