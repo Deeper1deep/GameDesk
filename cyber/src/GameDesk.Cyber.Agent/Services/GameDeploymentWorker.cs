@@ -70,7 +70,7 @@ public sealed class GameDeploymentWorker(
                     {
                         try
                         {
-                            await installer.InstallAsync(identity, deployment, api, stoppingToken);
+                            await InstallWithLeaseRenewalAsync(identity, deployment, stoppingToken);
                             await api.CompleteGameDeploymentAsync(
                                 identity, deployment.DeploymentId, true,
                                 "The game update was installed and verified.",
@@ -128,6 +128,52 @@ public sealed class GameDeploymentWorker(
             {
                 break;
             }
+        }
+    }
+
+    private async Task InstallWithLeaseRenewalAsync(
+        AgentIdentity identity,
+        AgentGameDeployment deployment,
+        CancellationToken stoppingToken)
+    {
+        using var leaseLifetime = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+        var renewalTask = MaintainDeploymentLeaseAsync(identity, deployment.DeploymentId, leaseLifetime);
+        try
+        {
+            var installTask = installer.InstallAsync(identity, deployment, api, leaseLifetime.Token);
+            var completed = await Task.WhenAny(installTask, renewalTask);
+            if (completed == renewalTask)
+                await renewalTask;
+
+            await installTask;
+        }
+        finally
+        {
+            leaseLifetime.Cancel();
+            try
+            {
+                await renewalTask;
+            }
+            catch (OperationCanceledException) when (leaseLifetime.IsCancellationRequested)
+            {
+            }
+        }
+    }
+
+    private async Task MaintainDeploymentLeaseAsync(
+        AgentIdentity identity,
+        Guid deploymentId,
+        CancellationTokenSource leaseLifetime)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMinutes(5));
+        while (await timer.WaitForNextTickAsync(leaseLifetime.Token))
+        {
+            var renewed = await api.RenewGameDeploymentLeaseAsync(
+                identity, deploymentId, leaseLifetime.Token);
+            if (!renewed)
+                throw new InvalidOperationException(
+                    $"Game Depot lease for deployment {deploymentId} expired or was revoked; installation was stopped.");
+            logger.LogDebug("Renewed Game Depot lease for deployment {DeploymentId}.", deploymentId);
         }
     }
 

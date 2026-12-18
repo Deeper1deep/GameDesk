@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using GameDesk.Cyber.Server.Domain;
 using GameDesk.Cyber.Server.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace GameDesk.Cyber.Server.Services;
 
@@ -73,10 +74,17 @@ public sealed record AgentGameDeployment(
 public sealed record DeployCyberGameReleaseRequest(IReadOnlyList<Guid>? DeviceIds);
 public sealed record CompleteCyberGameDeploymentRequest(bool Succeeded, string? ResultMessage);
 
+public sealed class GameDepotOptions
+{
+    public int MaxConcurrentDownloads { get; set; } = 16;
+    public int SafeMaxConcurrentDownloads => Math.Clamp(MaxConcurrentDownloads, 1, 256);
+}
+
 public sealed class CyberGameDepotService(
     CyberDbContext database,
     GameDepotStorage storage,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    IOptions<GameDepotOptions> depotOptions)
 {
     private static readonly Regex VersionPattern = new(
         "^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$",
@@ -325,7 +333,7 @@ public sealed class CyberGameDepotService(
         var activeTransfers = downloadingLeases.Count(lease => lease is not null && lease > now);
         // A small bounded server-side fan-out protects a single shop server and disk
         // from 50 PCs opening large package downloads at the same instant.
-        if (activeTransfers >= 8)
+        if (activeTransfers >= depotOptions.Value.SafeMaxConcurrentDownloads)
         {
             await transaction.CommitAsync(cancellationToken);
             return null;
@@ -396,6 +404,25 @@ public sealed class CyberGameDepotService(
             installation.WorkingDirectory,
             installation.ExecutablePath,
             DeserializeManifest(deployment.Release.ManifestJson));
+    }
+
+    public async Task<bool> RenewDeploymentLeaseAsync(
+        Guid deviceId,
+        Guid deploymentId,
+        CancellationToken cancellationToken)
+    {
+        var now = timeProvider.GetUtcNow();
+        var deployment = await database.GameDeployments.SingleOrDefaultAsync(
+            x => x.Id == deploymentId && x.DeviceId == deviceId,
+            cancellationToken);
+        if (deployment is null || deployment.Status != CyberGameDeploymentStatus.Downloading ||
+            deployment.LeaseExpiresAtUtc is null || deployment.LeaseExpiresAtUtc <= now)
+            return false;
+
+        deployment.LeaseExpiresAtUtc = now.AddMinutes(15);
+        deployment.UpdatedAtUtc = now;
+        await database.SaveChangesAsync(cancellationToken);
+        return true;
     }
 
     public async Task<string?> GetAuthorizedPackagePathAsync(

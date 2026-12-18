@@ -3,6 +3,7 @@ using GameDesk.Cyber.Server.Persistence;
 using GameDesk.Cyber.Server.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace GameDesk.Cyber.Server.Tests;
@@ -22,7 +23,8 @@ public sealed class CyberGameDepotCustomerDataReviewTests
         var service = new CyberGameDepotService(
             database,
             new GameDepotStorage(Path.Combine(Path.GetTempPath(), "GameDeskDepotReviewTests", Guid.NewGuid().ToString("N"))),
-            TimeProvider.System);
+            TimeProvider.System,
+            Options.Create(new GameDepotOptions()));
 
         var completed = await service.CompleteDeploymentAsync(
             seeded.Device.Id,

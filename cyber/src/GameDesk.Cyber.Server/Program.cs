@@ -95,6 +95,7 @@ builder.Services.AddScoped<CyberCheckoutService>();
 builder.Services.AddScoped<CyberUserAdministrationService>();
 builder.Services.AddScoped<CyberDeviceCommandService>();
 builder.Services.AddScoped<CyberGameService>();
+builder.Services.Configure<GameDepotOptions>(builder.Configuration.GetSection("GameDepot"));
 builder.Services.AddSingleton(new GameDepotStorage(gameDepotDirectory));
 builder.Services.AddScoped<CyberGameDepotService>();
 builder.Services.AddSingleton<ITimeSource, ServerTimeSource>();
@@ -671,6 +672,23 @@ app.MapGet("/api/v1/agent/deployments/next", async (
     var deployment = await depot.ClaimNextDeploymentAsync(deviceId.Value, cancellationToken);
     return deployment is null ? Results.NoContent() : Results.Ok(deployment);
 }).RequireRateLimiting("AgentPolling");
+
+app.MapPost("/api/v1/agent/deployments/{deploymentId:guid}/lease", async (
+    Guid deploymentId,
+    HttpContext context,
+    CyberDevicePairingService pairing,
+    CyberGameDepotService depot,
+    CancellationToken cancellationToken) =>
+{
+    var deviceId = await pairing.GetAuthenticatedDeviceIdAsync(
+        ReadBearerCredential(context), cancellationToken);
+    if (deviceId is null)
+        return Results.Unauthorized();
+
+    var renewed = await depot.RenewDeploymentLeaseAsync(
+        deviceId.Value, deploymentId, cancellationToken);
+    return renewed ? Results.NoContent() : Results.Conflict(new { error = "deployment-lease-expired" });
+}).RequireRateLimiting("AgentMutation");
 
 app.MapGet("/api/v1/agent/deployments/{deploymentId:guid}/package", async (
     Guid deploymentId,

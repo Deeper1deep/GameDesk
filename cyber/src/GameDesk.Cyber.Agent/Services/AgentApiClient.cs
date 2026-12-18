@@ -232,6 +232,23 @@ public sealed class AgentApiClient(HttpClient http) : IDisposable
             JsonOptions, cancellationToken);
     }
 
+    public async Task<bool> RenewGameDeploymentLeaseAsync(
+        AgentIdentity identity,
+        Guid deploymentId,
+        CancellationToken cancellationToken)
+    {
+        using var message = new HttpRequestMessage(
+            HttpMethod.Post, $"api/v1/agent/deployments/{deploymentId:D}/lease");
+        message.Headers.Authorization =
+            new AuthenticationHeaderValue("Bearer", identity.DeviceCredential);
+
+        using var response = await http.SendAsync(message, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.Conflict)
+            return false;
+        await EnsureSuccessAsync(response, cancellationToken);
+        return true;
+    }
+
     public async Task DownloadGameDeploymentPackageAsync(
         AgentIdentity identity,
         Guid deploymentId,
