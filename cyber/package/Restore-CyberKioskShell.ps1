@@ -21,24 +21,30 @@ if (($stateItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
     throw "The kiosk rollback state file cannot be a reparse point."
 }
 $stateDirectory = Split-Path -Parent $resolvedStatePath
-if (($stateItem.Directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+$directoryItem = Get-Item -LiteralPath $stateDirectory -Force
+if (($directoryItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
     throw "The kiosk rollback state directory cannot be a reparse point."
 }
-$stateAcl = Get-Acl -LiteralPath $resolvedStatePath
-foreach ($rule in $stateAcl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
-    if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
-    if ($rule.IdentityReference.Value -notin @("S-1-5-11", "S-1-5-32-545", "S-1-1-0")) { continue }
-    $writeRights = [int](
-        [System.Security.AccessControl.FileSystemRights]::WriteData -bor
-        [System.Security.AccessControl.FileSystemRights]::AppendData -bor
-        [System.Security.AccessControl.FileSystemRights]::WriteAttributes -bor
-        [System.Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
-        [System.Security.AccessControl.FileSystemRights]::Delete -bor
-        [System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
-        [System.Security.AccessControl.FileSystemRights]::TakeOwnership
-    )
-    if (([int]$rule.FileSystemRights -band $writeRights) -ne 0) {
-        throw "The kiosk rollback state file is writable by an untrusted local group."
+$writeRights = [int](
+    [System.Security.AccessControl.FileSystemRights]::WriteData -bor
+    [System.Security.AccessControl.FileSystemRights]::AppendData -bor
+    [System.Security.AccessControl.FileSystemRights]::CreateFiles -bor
+    [System.Security.AccessControl.FileSystemRights]::CreateDirectories -bor
+    [System.Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+    [System.Security.AccessControl.FileSystemRights]::WriteExtendedAttributes -bor
+    [System.Security.AccessControl.FileSystemRights]::Delete -bor
+    [System.Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+    [System.Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+    [System.Security.AccessControl.FileSystemRights]::TakeOwnership
+)
+foreach ($aclPath in @($resolvedStatePath, $stateDirectory)) {
+    $acl = Get-Acl -LiteralPath $aclPath
+    foreach ($rule in $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) { continue }
+        if ($rule.IdentityReference.Value -notin @("S-1-5-11", "S-1-5-32-545", "S-1-1-0")) { continue }
+        if (([int]$rule.FileSystemRights -band $writeRights) -ne 0) {
+            throw "The kiosk rollback state file or directory is writable by an untrusted local group."
+        }
     }
 }
 $state = Get-Content -LiteralPath $resolvedStatePath -Raw | ConvertFrom-Json
@@ -75,11 +81,11 @@ function Restore-UserEntry {
     if ($null -ne $Entry) {
         $codes = $null
         $actions = $null
-        if (@($Entry.CustomReturnCodes).Count -gt 0) {
-            $codes = [int[]]@($Entry.CustomReturnCodes)
+        if ($null -ne $Entry.CustomReturnCodes -and $Entry.CustomReturnCodes.Count -gt 0) {
+            $codes = [int[]]$Entry.CustomReturnCodes
         }
-        if (@($Entry.CustomReturnCodesAction).Count -gt 0) {
-            $actions = [int[]]@($Entry.CustomReturnCodesAction)
+        if ($null -ne $Entry.CustomReturnCodesAction -and $Entry.CustomReturnCodesAction.Count -gt 0) {
+            $actions = [int[]]$Entry.CustomReturnCodesAction
         }
         Invoke-WeslResult -Result $shellLauncher.SetCustomShell(
             $Sid, [string]$Entry.Shell, $codes, $actions, [int]$Entry.DefaultAction) -Operation $Description
