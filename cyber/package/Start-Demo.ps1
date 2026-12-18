@@ -24,10 +24,10 @@ try {
       if ($health.status -eq "ready") { $ready = $true; break }
     } catch { Start-Sleep -Seconds 1 }
   }
-  if (-not $ready) { throw "Server did not become ready at http://127.0.0.1:5180." }
+  if (-not $ready) { throw "Server did not become ready at http://127.0.0.1:$Port." }
   $body = @{ bootstrapSecret = $bootstrapSecret; userName = "owner"; displayName = "Shop Owner"; password = $ownerPassword } | ConvertTo-Json -Compress
   try {
-    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:5180/api/v1/auth/bootstrap" -ContentType "application/json" -Body $body | Out-Null
+    Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port/api/v1/auth/bootstrap" -ContentType "application/json" -Body $body | Out-Null
     Write-Host "First-run owner account created." -ForegroundColor Green
   } catch {
     if ($_.Exception.Response.StatusCode.value__ -eq 409) {
@@ -36,7 +36,7 @@ try {
     } else { throw }
   }
   Remove-Item Env:GameDesk__Cyber__BootstrapSecret -ErrorAction SilentlyContinue
-  Write-Host "Server is running locally at http://127.0.0.1:5180" -ForegroundColor Green
+  Write-Host "Server is running locally at http://127.0.0.1:$Port" -ForegroundColor Green
   if ($ownerPassword) {
     Write-Host "Demo login username: owner" -ForegroundColor Yellow
     Write-Host "Demo login password: $ownerPassword" -ForegroundColor Yellow
