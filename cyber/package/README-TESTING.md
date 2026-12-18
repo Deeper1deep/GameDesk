@@ -77,6 +77,21 @@ configuration and public certificate metadata; they exclude credentials, tokens,
 connection strings, private keys, event messages, database contents, and customer
 or session data.
 
+
+
+## Kiosk readiness discovery
+
+Run `./Test-CyberKioskReadiness.ps1` in PowerShell on each proposed customer PC.
+It writes a JSON report covering Windows edition support, UAC, console/RDP context,
+local administrator recovery membership count, Shell Launcher optional-feature/provider
+availability, Assigned Access command availability, current shell metadata, and the Agent
+service. The report deliberately omits local account names.
+
+The script is read-only: it does not enable/disable optional features, alter registry or
+Winlogon, create accounts, change shells, configure Assigned Access or Shell Launcher,
+or disable hotkeys. Do not move to kiosk enforcement until the chosen edition/mode,
+admin recovery route, and game/launcher behavior have passed physical acceptance tests.
+
 ## Important limitations
 - This package is for single-PC local evaluation. The server binds to 127.0.0.1:5180 by default.
 - LAN pilot mode is HTTPS-only and requires importing the server's self-signed certificate on each Manager/Agent PC. Do not expose the demo listener or remote HTTP.
