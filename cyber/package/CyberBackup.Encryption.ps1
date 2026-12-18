@@ -165,6 +165,7 @@ function Protect-CyberBackupFile {
     $aes = $null
     $inputStream = $null
     $outputStream = $null
+    $plainBuffer = $null
     $completed = $false
 
     try {
@@ -211,6 +212,9 @@ function Protect-CyberBackupFile {
         if ($null -ne $inputStream) { $inputStream.Dispose() }
         if ($null -ne $outputStream) { $outputStream.Dispose() }
         if ($null -ne $aes) { $aes.Dispose() }
+        if ($null -ne $plainBuffer -and $plainBuffer.Length -gt 0) {
+            [Array]::Clear($plainBuffer, 0, $plainBuffer.Length)
+        }
         if ($null -ne $key -and $key.Length -gt 0) {
             [Array]::Clear($key, 0, $key.Length)
         }
@@ -308,17 +312,18 @@ function Expand-CyberBackupFile {
             $plainBuffer = [byte[]]::new($chunkLength)
             try {
                 $aes.Decrypt($nonce, $cipherBuffer, $tag, $plainBuffer, $associatedData)
+                $outputStream.Write($plainBuffer, 0, $plainBuffer.Length)
             }
             catch [Security.Cryptography.CryptographicException] {
                 throw "Encrypted backup authentication failed. The password is incorrect or the backup was modified."
             }
-            $outputStream.Write($plainBuffer, 0, $plainBuffer.Length)
-
-            [Array]::Clear($cipherBuffer, 0, $cipherBuffer.Length)
-            [Array]::Clear($tag, 0, $tag.Length)
-            [Array]::Clear($nonce, 0, $nonce.Length)
-            [Array]::Clear($associatedData, 0, $associatedData.Length)
-            [Array]::Clear($plainBuffer, 0, $plainBuffer.Length)
+            finally {
+                [Array]::Clear($cipherBuffer, 0, $cipherBuffer.Length)
+                [Array]::Clear($tag, 0, $tag.Length)
+                [Array]::Clear($nonce, 0, $nonce.Length)
+                [Array]::Clear($associatedData, 0, $associatedData.Length)
+                [Array]::Clear($plainBuffer, 0, $plainBuffer.Length)
+            }
             $counter++
         }
 
