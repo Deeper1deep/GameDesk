@@ -92,6 +92,8 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
 
         if (process.ExitCode != 0)
             throw new IOException("Windows could not apply the restricted session data root ACL.");
+
+        RemoveAuthenticatedUserGrant(path);
     }
 
     private static void EnsureRestrictedDirectoryAccess(string path)
@@ -120,6 +122,29 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
 
         if (process.ExitCode != 0)
             throw new IOException("Windows could not restrict the session workspace to Agent and administrator access.");
+
+        RemoveAuthenticatedUserGrant(path);
+    }
+
+    private static void RemoveAuthenticatedUserGrant(string path)
+    {
+        var icaclsPath = Path.Combine(Environment.SystemDirectory, "icacls.exe");
+        using var process = Process.Start(new ProcessStartInfo
+        {
+            FileName = icaclsPath,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            ArgumentList = { path, "/remove:g", "*S-1-5-11" }
+        }) ?? throw new IOException("Windows could not start icacls to remove legacy authenticated-user access.");
+
+        if (!process.WaitForExit(10_000))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new IOException("Windows timed out while removing legacy authenticated-user workspace access.");
+        }
+
+        if (process.ExitCode != 0)
+            throw new IOException("Windows could not remove legacy authenticated-user workspace access.");
     }
 
     public Task ClearAsync(Guid deviceId, CancellationToken cancellationToken)
