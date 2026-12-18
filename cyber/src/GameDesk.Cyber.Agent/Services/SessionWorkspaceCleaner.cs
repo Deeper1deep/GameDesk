@@ -11,6 +11,7 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
 {
     private static readonly object AccessLock = new();
     private static readonly HashSet<string> PreparedSharedRoots = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly HashSet<string> RestrictedDirectories = new(StringComparer.OrdinalIgnoreCase);
     public static string GetWorkspaceDirectory(Guid deviceId)
     {
         if (deviceId == Guid.Empty)
@@ -44,7 +45,13 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
         // ProgramData workspace is Agent-owned recovery/cleanup storage and must
         // not be writable by every local authenticated user.
         lock (AccessLock)
-            EnsureRestrictedDirectoryAccess(path);
+        {
+            if (!RestrictedDirectories.Contains(path))
+            {
+                EnsureRestrictedDirectoryAccess(path);
+                RestrictedDirectories.Add(path);
+            }
+        }
     }
 
     private static void EnsureSharedRoot(string sharedRoot)
@@ -161,7 +168,10 @@ public sealed class SessionWorkspaceCleaner(ILogger<SessionWorkspaceCleaner> log
         // This prevents a customer process from racing cleanup by replacing a child
         // directory with a junction while the service is walking the workspace.
         lock (AccessLock)
+        {
             EnsureRestrictedDirectoryAccess(root);
+            RestrictedDirectories.Add(root);
+        }
 
         foreach (var entry in Directory.EnumerateFileSystemEntries(root))
         {
