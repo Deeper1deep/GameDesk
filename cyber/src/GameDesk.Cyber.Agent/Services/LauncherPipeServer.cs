@@ -150,25 +150,6 @@ public sealed class LauncherPipeServer(
             return;
         }
 
-        try
-        {
-            if (customerSessionRunner.HasPendingCustomerProfileRecovery)
-            {
-                await writer.WriteLineAsync(JsonSerializer.Serialize(
-                    new LauncherPipeError("customer-profile-cleanup-pending", "This PC is locked until its previous customer's temporary Windows profile has been safely removed."),
-                    JsonOptions));
-                return;
-            }
-        }
-        catch (Exception exception)
-        {
-            logger.LogError(exception, "The customer profile journal could not be verified; game launch is blocked.");
-            await writer.WriteLineAsync(JsonSerializer.Serialize(
-                new LauncherPipeError("customer-profile-journal-unavailable", "The Agent could not verify customer-profile cleanup, so game launch is blocked."),
-                JsonOptions));
-            return;
-        }
-
         var currentState = stateStore.GetSnapshot(customerSessionRunner.IsGameRunning);
         if (!currentState.ServerConnected || !currentState.CanLaunchGames ||
             currentState.SessionId is null ||
@@ -191,6 +172,8 @@ public sealed class LauncherPipeServer(
             if (grant.SessionId != currentState.SessionId.Value || grant.GameId != request.GameId.Value)
                 throw new InvalidOperationException("The server returned a launch grant for a different customer session or game.");
 
+            if (customerSessionRunner.HasPendingCustomerProfileRecovery)
+                throw new InvalidOperationException("This PC is locked until the previous customer's temporary Windows profile has been safely removed.");
             await customerSessionRunner.StartGameAsync(grant, identity.DeviceId, clientSessionId, requestTimeout.Token);
             await writer.WriteLineAsync(JsonSerializer.Serialize(
                 new LauncherPipeOperationResult(true, "The game started in the disposable customer account."),
