@@ -16,6 +16,24 @@ public sealed class AgentWorker(
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Recover previous disposable profiles before API setup, enrollment, or new launches.
+        try
+        {
+            var recoveredProfiles = await customerSessionRunner.RecoverAbandonedCustomerProfilesAsync(stoppingToken);
+            if (recoveredProfiles > 0)
+                logger.LogWarning("Recovered {Count} journaled customer profile(s) before Agent startup.", recoveredProfiles);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            // Keep health/heartbeat reporting available, but the Launcher pipe checks
+            // the same journal and will refuse game launches until it can be read.
+            logger.LogCritical(exception, "Customer profile journal recovery failed; local game launches will remain blocked until repair.");
+        }
+
         var settings = options.CurrentValue;
         try
         {
@@ -93,26 +111,6 @@ public sealed class AgentWorker(
             "GameDesk Cyber Agent enrolled as {DeviceCode}.",
             identity.DeviceCode);
 
-        // A prior Agent process may have been terminated before its normal
-        // session-disposal path ran. Recover only accounts carrying the exact
-        // GameDesk marker, and never remove a profile Windows still reports loaded.
-        try
-        {
-            var recoveredProfiles = await customerSessionRunner.RecoverAbandonedCustomerProfilesAsync(stoppingToken);
-            if (recoveredProfiles > 0)
-                logger.LogWarning("Recovered {Count} abandoned GameDesk customer account(s) at Agent startup.", recoveredProfiles);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            return;
-        }
-        catch (Exception exception)
-        {
-            // Keep the Agent online; the periodic retry below will try again
-            // after Windows finishes releasing any profile left by a crash.
-            logger.LogError(exception, "Startup recovery of abandoned GameDesk customer profiles failed.");
-        }
-
         await Task.WhenAll(
             RunHeartbeatLoopAsync(identity, options, stoppingToken),
             RunCommandLoopAsync(identity, options, stoppingToken),
@@ -156,7 +154,7 @@ public sealed class AgentWorker(
     {
         bool? previousSessionActive = null;
         var cleanupPending = false;
-        var lastOrphanRecoveryUtc = DateTimeOffset.UtcNow;
+        var lastOrphanRecoveryUtc = DateTimeOffset.MinValue;
         var consecutiveStateFailures = 0;
         DateTimeOffset? firstStateFailureUtc = null;
         var offlineGameStopped = false;
@@ -221,7 +219,7 @@ public sealed class AgentWorker(
                 if (!sessionRunning && customerSessionRunner.IsGameRunning)
                     await customerSessionRunner.StopGameAsync(cancellationToken);
 
-                if (!sessionActive && (cleanupPending || customerSessionRunner.HasCustomerProfile))
+                if (!sessionActive && (cleanupPending || customerSessionRunner.HasCustomerProfile || customerSessionRunner.HasPendingCustomerProfileRecovery))
                 {
                     // The Agent owns the game Job Object and profile token, so it can
                     // terminate the full process tree before unloading and deleting the
