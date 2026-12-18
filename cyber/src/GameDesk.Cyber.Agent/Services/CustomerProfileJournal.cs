@@ -199,7 +199,7 @@ public sealed class CustomerProfileJournal
 
         RunIcacls(directoryPath,
             "/setowner", "*S-1-5-18",
-            "/inheritance:r",
+            "/inheritancelevel:r",
             "/grant:r",
             "*S-1-5-18:(OI)(CI)F",
             "*S-1-5-32-544:(OI)(CI)F");
@@ -219,7 +219,7 @@ public sealed class CustomerProfileJournal
 
         RunIcacls(journalPath,
             "/setowner", "*S-1-5-18",
-            "/inheritance:r",
+            "/inheritancelevel:r",
             "/grant:r",
             "*S-1-5-18:F",
             "*S-1-5-32-544:F");
