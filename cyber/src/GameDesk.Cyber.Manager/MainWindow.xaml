@@ -239,6 +239,15 @@
                                     <TextBox x:Name="GameArgumentsBox"/>
                                     <CheckBox x:Name="GameInstallationEnabledCheckBox" Content="Enabled"
                                               IsChecked="True" Margin="0,8,0,0"/>
+                                    <CheckBox x:Name="GameCustomerDataIsolationVerifiedCheckBox"
+                                              Content="Customer data privacy reviewed"
+                                              ToolTip="Only enable after checking this game's save and cache locations on this PC."
+                                              Margin="0,7,0,0"/>
+                                    <TextBox x:Name="GameCustomerDataReviewNotesBox"
+                                             Height="48" Margin="0,5,0,0"
+                                             TextWrapping="Wrap" AcceptsReturn="True"
+                                             VerticalScrollBarVisibility="Auto"
+                                             ToolTip="Required: record where saves, caches, and user data were checked (30–500 characters)."/>
                                 </StackPanel>
                                 <Button Grid.Column="4" Content="Save install" Height="38"
                                         VerticalAlignment="Center" Click="SaveGameInstallationButton_Click"/>
