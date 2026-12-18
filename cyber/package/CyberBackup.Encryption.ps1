@@ -1,6 +1,8 @@
 # Authenticated, chunked AES-256-GCM encryption for GameDesk Cyber backup folders.
 # Format: GDCYBKP1 | version | PBKDF2 iterations | chunk size | salt | nonce prefix | records | EOF marker.
 Set-StrictMode -Version Latest
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.ZipFile
 
 $script:CyberBackupMagic = [Text.Encoding]::ASCII.GetBytes("GDCYBKP1")
 $script:CyberBackupFormatVersion = 1
@@ -17,7 +19,7 @@ function ConvertTo-CyberBackupPasswordBytes {
     try {
         $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($SecurePassword)
         for ($index = 0; $index -lt $characters.Length; $index++) {
-            $characters[$index] = [char][Runtime.InteropServices.Marshal]::ReadInt16($pointer, $index * 2)
+            $characters[$index] = [char]([int][Runtime.InteropServices.Marshal]::ReadInt16($pointer, $index * 2) -band 0xFFFF)
         }
         $encoding = [Text.UTF8Encoding]::new($false, $true)
         return ,$encoding.GetBytes($characters)
@@ -390,15 +392,13 @@ function Expand-CyberBackupDirectory {
     }
 
     $temporaryZip = Join-Path ([IO.Path]::GetTempPath()) ("gamedesk-cyber-decrypted-" + [guid]::NewGuid().ToString("N") + ".zip")
-    $extractStarted = $false
     try {
         Expand-CyberBackupFile -InputFile $EncryptedFile -OutputFile $temporaryZip -PasswordBytes $PasswordBytes | Out-Null
         [IO.Compression.ZipFile]::ExtractToDirectory($temporaryZip, $destinationFull)
-        $extractStarted = $true
         return $destinationFull
     }
     catch {
-        if ($extractStarted -and (Test-Path -LiteralPath $destinationFull)) {
+        if (Test-Path -LiteralPath $destinationFull) {
             Remove-Item -LiteralPath $destinationFull -Recurse -Force -ErrorAction SilentlyContinue
         }
         throw
