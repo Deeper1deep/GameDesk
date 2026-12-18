@@ -140,13 +140,13 @@ The current Cyber branch contains a working Windows/LAN foundation with automate
 - **Staff and audit:** Owner/Manager/Cashier accounts, role restrictions, password reset, and audit history.
 - **Customer privacy:** the Agent creates a separate temporary standard Windows account/profile for a paid session and launches the approved game under that account. Cleanup removes the disposable profile and account after the contained process tree exits; the separate GameDesk workspace is also cleared.
 
-The automated Windows workflow passed on commit `407438da09e3fe867779e07bbbc1e07bcedc8cbd` on 2026-12-17, including server/Manager/Agent/Launcher builds, business-rule and checkout tests, process-containment tests, disposable-profile integration tests, and the profile-cleanup probe. The Windows x64 test package was also published successfully as a CI artifact. This is automated CI evidence, not physical shop-PC acceptance.
+The last verified Windows CI and Windows x64 test-package success was on commit `407438da09e3fe867779e07bbbc1e07bcedc8cbd` on 2026-12-17. The protected journal and journal-driven recovery have since been added on this feature branch; their new Windows CI result is pending. Earlier CI success is not evidence that this newer code has passed. Physical shop-PC acceptance is also still required.
 
 The following are **not complete** and must remain release blockers until implemented and verified:
 
 - Full kiosk lockdown / Assigned Access or Shell Launcher, including Windows-edition detection, administrator recovery, and tested rollback.
 - Per-game writable-data/privacy policies for games that write outside the disposable user profile (for example, machine-wide ProgramData or shared save locations).
-- The durable, service-protected profile cleanup journal described in ADR 0002. Current startup recovery validates the reserved GameDesk account marker, SID, exact expected profile path, and Windows profile state; it does not yet implement the ADR's full journal.
+- Additional failure-injection coverage for corrupt journal content, ACL tampering, interrupted writes, and every cleanup transition. The LocalSystem/Administrators-protected lifecycle journal and journal-driven recovery are implemented; the new Windows CI run must pass before treating this change as verified.
 - A signed MSI installer, safe upgrade/uninstall/rollback orchestration, and production signing.
 - Certificate lifecycle automation. The current LAN pilot uses a self-signed certificate and requires verified manual trust installation on Manager/Agent PCs when the certificate changes.
 - Encrypted backups. Current backup manifests and SHA-256 verification provide integrity checks, not confidentiality.
@@ -203,7 +203,7 @@ is also cleared and its completion is acknowledged to the server. If cleanup fai
 
 The customer profile is disposable, but this is **not forensic secure erasure** and it does not remove data that a game or launcher intentionally writes outside the profile, such as machine-wide ProgramData, shared folders, external drives, cloud accounts, or server-side records. Such games need a reviewed per-game data policy before enforced privacy mode is claimed for them. The cleanup process must never delete the shop owner's Windows profile, shared shop data, installed games, the Cyber database, invoices, or audit history.
 
-Startup recovery currently looks for the reserved GameDesk temporary-account marker and verifies the account SID, exact expected profile path, reparse-point status, and Windows profile state before attempting cleanup. Mismatches, loaded profiles, and ambiguous paths are left untouched. The full durable, service-protected cleanup journal specified by ADR 0002 remains outstanding.
+The Agent writes a durable lifecycle record before creating each temporary account, then records the account SID, logon SID, exact Windows profile path, interactive session ID, and each cleanup state. The journal contains no password, token, or customer content. Its directory/file ACLs are restricted to LocalSystem and local Administrators, and updates use flushed temporary files with atomic replacement. Startup recovery uses only journaled identities, verifies the live account marker/SID and exact Windows profile registration, rejects reparse points and loaded/referenced profiles, and never deletes an unjournaled Windows account. An unreadable/corrupt journal or unresolved record blocks the local game-launch pipe until cleanup can be verified.
 
 The Windows CI integration tests exercise a real disposable standard account/profile and game process on a GitHub-hosted Windows runner. A physical test on the shop's own Windows edition, actual Agent service account, representative games, platform launchers, and real profile/data paths is still required before production use.
 
