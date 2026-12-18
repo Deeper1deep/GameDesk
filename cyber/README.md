@@ -156,6 +156,28 @@ The following are **not complete** and must remain release blockers until implem
 
 The current package is an evaluation/pilot ZIP, not a production installer. Do not use it with real customer data or expose the server beyond a controlled LAN pilot.
 
+
+
+## Kiosk readiness discovery (read-only)
+
+The Windows package includes `Test-CyberKioskReadiness.ps1`. Run it from PowerShell on
+each intended customer PC to produce a JSON report of Windows edition support,
+Assigned Access / Shell Launcher availability, UAC state, console-vs-RDP context,
+administrator recovery membership (count only), current Winlogon shell, and Agent
+service state:
+
+```powershell
+.\Test-CyberKioskReadiness.ps1
+```
+
+This is discovery only. It does not enable Windows features, change registry or
+Winlogon, create accounts, configure a kiosk, change the active shell, or disable
+keyboard shortcuts. A report is not authorization to lock down a PC. Shell Launcher
+and Assigned Access have different edition requirements and recovery behavior; choose
+one design after testing a dedicated Windows PC with an independently verified admin
+recovery path. The full kiosk lockdown remains a release blocker until it is implemented
+and physically validated.
+
 ## Central Game Depot
 
 Game releases are stored once on the dedicated server, outside SQLite, under
