@@ -216,7 +216,7 @@ app.Use(async (context, next) =>
                 CyberAgentCompatibility.MinimumSupportedApiVersion,
                 path.Value);
         }
-        else if (!CyberAgentCompatibility.IsApiVersionCompatible(apiVersion))
+        else if (CyberAgentCompatibility.ShouldRejectNegotiatedRequest(agentVersion, apiVersion))
         {
             context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
             await context.Response.WriteAsJsonAsync(new
