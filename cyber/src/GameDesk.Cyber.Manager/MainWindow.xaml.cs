@@ -23,6 +23,8 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<CyberManagedUser> _managedUsers = [];
     private readonly ObservableCollection<CyberAuditRow> _auditRows = [];
     private readonly ObservableCollection<InvoiceRow> _invoices = [];
+    private readonly ObservableCollection<DevicePeriodReportRow> _devicePeriodRows = [];
+    private CyberPeriodReport? _periodReport;
     private readonly ObservableCollection<GameRow> _games = [];
     private readonly ObservableCollection<CyberGameReleaseView> _gameReleases = [];
     private readonly ObservableCollection<CyberGameDeploymentView> _gameDeployments = [];
@@ -51,6 +53,9 @@ public partial class MainWindow : Window
         ManagedUsersGrid.ItemsSource = _managedUsers;
         AuditEntriesGrid.ItemsSource = _auditRows;
         InvoicesGrid.ItemsSource = _invoices;
+        DevicePeriodReportGrid.ItemsSource = _devicePeriodRows;
+        PeriodFromDatePicker.SelectedDate = DateTime.Today;
+        PeriodToDatePicker.SelectedDate = DateTime.Today;
         DailyReportDatePicker.SelectedDate = DateTime.Today;
         GameCatalogGrid.ItemsSource = _games;
         GameTargetDeviceBox.ItemsSource = _devices;
@@ -194,6 +199,7 @@ public partial class MainWindow : Window
         UsersTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         AuditTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         InvoicesTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
+        ReportsTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         CashierTab.Visibility = Visibility.Visible;
         DailyReportBorder.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         if (!managerAccess)
@@ -1212,6 +1218,129 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void LoadPeriodReportButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        if (PeriodFromDatePicker.SelectedDate is not { } fromDate ||
+            PeriodToDatePicker.SelectedDate is not { } toDate ||
+            toDate.Date < fromDate.Date)
+        {
+            PeriodReportSummaryText.Text = "Choose a valid date range (from date must not be after to date).";
+            return;
+        }
+
+        SetBusy(true);
+        try
+        {
+            var report = await _api.GetPeriodReportAsync(
+                DateOnly.FromDateTime(fromDate), DateOnly.FromDateTime(toDate));
+            _periodReport = report;
+            _devicePeriodRows.Clear();
+            foreach (var device in report.Devices)
+                _devicePeriodRows.Add(new DevicePeriodReportRow(device));
+
+            PeriodReportSummaryText.Text =
+                $"{report.FromDate:dd/MM/yyyy} – {report.ToDate:dd/MM/yyyy}  •  " +
+                $"Revenue: {FromMinorUnits(report.TotalRevenueMinor):N2} EGP  •  " +
+                $"Refunds: {FromMinorUnits(report.TotalRefundsMinor):N2} EGP  •  " +
+                $"Net: {FromMinorUnits(report.NetRevenueMinor):N2} EGP  •  " +
+                $"Sessions: {report.SessionsCount:N0}";
+        }
+        catch (Exception exception)
+        {
+            _periodReport = null;
+            _devicePeriodRows.Clear();
+            PeriodReportSummaryText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+    }
+
+    private void ExportPeriodSummaryButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_periodReport is not { } report)
+        {
+            PeriodReportSummaryText.Text = "Load a period report before exporting.";
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Export period summary",
+            Filter = "CSV files (*.csv)|*.csv",
+            FileName = $"cyber-report-{report.FromDate:yyyyMMdd}-{report.ToDate:yyyyMMdd}.csv",
+            DefaultExt = ".csv",
+            AddExtension = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        var csv = string.Join(Environment.NewLine,
+        [
+            "FromDate,ToDate,TotalRevenueEGP,RefundsEGP,NetRevenueEGP,Sessions",
+            string.Join(",", CsvField(report.FromDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+                CsvField(report.ToDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+                CsvField(FromMinorUnits(report.TotalRevenueMinor).ToString("0.00", CultureInfo.InvariantCulture)),
+                CsvField(FromMinorUnits(report.TotalRefundsMinor).ToString("0.00", CultureInfo.InvariantCulture)),
+                CsvField(FromMinorUnits(report.NetRevenueMinor).ToString("0.00", CultureInfo.InvariantCulture)),
+                report.SessionsCount.ToString(CultureInfo.InvariantCulture))
+        ]);
+        try
+        {
+            File.WriteAllText(dialog.FileName, csv + Environment.NewLine, new System.Text.UTF8Encoding(true));
+            PeriodReportSummaryText.Text = $"Summary exported to {dialog.FileName}";
+        }
+        catch (Exception exception)
+        {
+            PeriodReportSummaryText.Text = SafeMessage(exception);
+        }
+    }
+
+    private void ExportDeviceReportButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_periodReport is not { } report)
+        {
+            PeriodReportSummaryText.Text = "Load a period report before exporting.";
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Title = "Export device report",
+            Filter = "CSV files (*.csv)|*.csv",
+            FileName = $"cyber-devices-{report.FromDate:yyyyMMdd}-{report.ToDate:yyyyMMdd}.csv",
+            DefaultExt = ".csv",
+            AddExtension = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        var rows = new List<string> { "Device,NetRevenueEGP,Sessions,ActiveHours" };
+        rows.AddRange(report.Devices.Select(device => string.Join(",",
+            CsvField(device.DeviceName),
+            CsvField(FromMinorUnits(device.RevenueMinor).ToString("0.00", CultureInfo.InvariantCulture)),
+            device.SessionsCount.ToString(CultureInfo.InvariantCulture),
+            device.ActiveHours.ToString("0.00", CultureInfo.InvariantCulture))));
+        try
+        {
+            File.WriteAllText(dialog.FileName, string.Join(Environment.NewLine, rows) + Environment.NewLine,
+                new System.Text.UTF8Encoding(true));
+            PeriodReportSummaryText.Text = $"Device report exported to {dialog.FileName}";
+        }
+        catch (Exception exception)
+        {
+            PeriodReportSummaryText.Text = SafeMessage(exception);
+        }
+    }
+
+    private static string CsvField(string value)
+    {
+        var safe = value.TrimStart() is { Length: > 0 } first && first[0] is '=' or '+' or '-' or '@'
+            ? "'" + value
+            : value;
+        return "\"" + safe.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+    }
+
     private async void LoadDailyReportButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
@@ -1901,6 +2030,22 @@ public sealed class GameRow
     public int SortOrder { get; }
     public bool IsEnabled { get; }
     public int InstalledDeviceCount { get; }
+}
+
+public sealed class DevicePeriodReportRow
+{
+    public DevicePeriodReportRow(CyberDevicePeriodReport report)
+    {
+        DeviceName = report.DeviceName;
+        RevenueText = (report.RevenueMinor / 100m).ToString("N2", CultureInfo.CurrentCulture);
+        SessionsCount = report.SessionsCount;
+        ActiveHoursText = report.ActiveHours.ToString("N2", CultureInfo.CurrentCulture);
+    }
+
+    public string DeviceName { get; }
+    public string RevenueText { get; }
+    public int SessionsCount { get; }
+    public string ActiveHoursText { get; }
 }
 
 public sealed class CyberAuditRow
