@@ -13,7 +13,7 @@ public static class LauncherInstanceGate
 
     public static Mutex? TryAcquireUiMutex()
     {
-        var mutex = new Mutex(initiallyOwned: true, UiMutexName, out var createdNew);
+        var mutex = new Mutex(true, UiMutexName, out var createdNew);
         if (createdNew)
             return mutex;
 
@@ -23,7 +23,7 @@ public static class LauncherInstanceGate
 
     public static bool IsUiRunning()
     {
-        using var mutex = new Mutex(initiallyOwned: false, UiMutexName);
+        using var mutex = new Mutex(false, UiMutexName);
         try
         {
             if (!mutex.WaitOne(0))
@@ -41,7 +41,7 @@ public static class LauncherInstanceGate
 
     public static void EnsureUiStarted()
     {
-        using var startMutex = new Mutex(initiallyOwned: false, StartMutexName);
+        using var startMutex = new Mutex(false, StartMutexName);
         var ownsStartMutex = false;
         try
         {
