@@ -288,11 +288,10 @@ application files. Shop data and backups under ProgramData are deliberately reta
 
 For a new shop, leave the pairing-code field empty on the first installation. The
 wizard creates the first Owner account from the credentials entered there, then
-opens Manager. Sign in with that account and create a one-time device invitation.
-Run the same Setup.exe again with that six-digit invitation to enroll this PC's
-Agent; the Agent service waits safely while no pairing code is configured. The
-one-time bootstrap secret is removed from the service configuration after the
-Owner is created. The Manager sign-in address is `https://SERVER-DNS-NAME:5180`. Use a DNS name resolvable
+creates a one-time pairing invitation and enrolls the local Agent automatically
+before opening Manager. If a pairing code is supplied, Setup uses that invitation
+instead. The one-time bootstrap secret is removed from the service configuration
+after the Owner is created. The Manager sign-in address is `https://SERVER-DNS-NAME:5180`. Use a DNS name resolvable
 by all shop PCs and matching the server certificate.
 
 `Start-Demo.ps1` remains unchanged for the local loopback demo. The legacy PowerShell
