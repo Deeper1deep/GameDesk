@@ -1,5 +1,3 @@
-using System.Diagnostics;
-
 namespace GameDesk.Cyber.Agent.Services;
 
 public sealed record LauncherStateSnapshot(
@@ -38,7 +36,7 @@ public sealed class LauncherStateStore
                 : SessionWorkspaceCleaner.GetWorkspaceDirectory(latestSession.DeviceId);
             availableGames = latestGames;
             lastUpdatedAtUtc = updatedAtUtc;
-            lastSuccessfulSyncTimestamp = Stopwatch.GetTimestamp();
+            lastSuccessfulSyncTimestamp = Environment.TickCount64;
             hasSuccessfulSync = true;
         }
     }
@@ -48,7 +46,7 @@ public sealed class LauncherStateStore
         lock (gate)
         {
             if (!hasSuccessfulSync ||
-                Stopwatch.GetElapsedTime(lastSuccessfulSyncTimestamp) > MaximumStateAge)
+                TimeSpan.FromMilliseconds(Math.Max(0, Environment.TickCount64 - lastSuccessfulSyncTimestamp)) > MaximumStateAge)
             {
                 return new LauncherStateSnapshot(
                     ServerConnected: false,
@@ -93,10 +91,10 @@ public sealed class LauncherStateStore
                     GameRunning: gameRunning);
             }
 
-            var runningMilliseconds = Stopwatch.GetElapsedTime(lastSuccessfulSyncTimestamp).TotalMilliseconds;
-            var activeMilliseconds = session.ActiveMilliseconds + Math.Max(0, (long)runningMilliseconds);
+            // ActiveMilliseconds is calculated by the authoritative server clock.
+            // The Agent only transports that snapshot; it must never add local elapsed time.
             var remaining = session.PlannedDurationMilliseconds is { } planned
-                ? Math.Max(0, planned - activeMilliseconds)
+                ? Math.Max(0, planned - session.ActiveMilliseconds)
                 : (long?)null;
 
             if (remaining is 0)
