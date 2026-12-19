@@ -116,7 +116,7 @@ $programDataRoot = Join-Path $env:ProgramData "GameDesk"
 New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
 # Remove inherited Users access and apply explicit ACLs recursively. Existing
 # database, -wal and -shm files are included by /T; future children inherit OI/CI.
-& icacls.exe $programDataRoot /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)M" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-19:(OI)(CI)M" "$($serviceSid):(OI)(CI)M" /T /C | Out-Null
+& icacls.exe $programDataRoot /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-19:(OI)(CI)M" "$($serviceSid):(OI)(CI)M" /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Could not restrict the GameDesk ProgramData tree ACL." }
 foreach ($databaseFile in @(
     (Join-Path $dataRoot "gamedesk-cyber.db"),
@@ -124,7 +124,7 @@ foreach ($databaseFile in @(
     (Join-Path $dataRoot "gamedesk-cyber.db-shm")
 )) {
     if (Test-Path -LiteralPath $databaseFile -PathType Leaf) {
-        & icacls.exe $databaseFile /inheritance:r /grant:r "*S-1-5-18:M" "*S-1-5-32-544:F" "*S-1-5-19:M" "$($serviceSid):M" | Out-Null
+        & icacls.exe $databaseFile /inheritance:r /grant:r "*S-1-5-18:F" "*S-1-5-32-544:F" "*S-1-5-19:M" "$($serviceSid):M" | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not secure SQLite database file: $databaseFile" }
     }
 }
