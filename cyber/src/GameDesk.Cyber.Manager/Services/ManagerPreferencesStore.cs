@@ -112,6 +112,8 @@ public sealed class ManagerPreferencesStore
 
     private sealed class ManagerPreferences
     {
+        public ManagerPreferences() { }
+
         public int ExpiryAlertLeadMinutes { get; set; } = 5;
         public Dictionary<Guid, long> AlertedSessionSchedules { get; set; } = [];
     }
