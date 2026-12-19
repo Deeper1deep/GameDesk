@@ -326,6 +326,7 @@ public sealed class CyberSessionService(
     public async Task<CyberSessionView> StartAsync(
         Guid deviceId,
         string? customerName,
+        string? customerPhoneNumber,
         long? plannedDurationMilliseconds,
         Guid idempotencyKey,
         Guid actorUserId,
@@ -333,7 +334,7 @@ public sealed class CyberSessionService(
     {
         if (deviceId == Guid.Empty || idempotencyKey == Guid.Empty ||
             (plannedDurationMilliseconds is <= 0 or > 86_400_000) ||
-            customerName?.Trim().Length > 120)
+            customerName?.Trim().Length > 120 || customerPhoneNumber?.Trim().Length > 40)
             throw new SessionServiceException(SessionServiceError.InvalidRequest, "Session start request is invalid.");
 
         await using var transaction = await database.Database.BeginTransactionAsync(
@@ -391,11 +392,44 @@ public sealed class CyberSessionService(
         var initialClock = SessionClock.Start(timeSource);
         var mark = initialClock.RunningSince ?? throw new InvalidOperationException("Session clock did not create a running mark.");
 
+        var normalizedCustomerName = customerName?.Trim();
+        var normalizedPhone = customerPhoneNumber?.Trim() ?? string.Empty;
+        CyberCustomer? customer = null;
+        if (!string.IsNullOrWhiteSpace(normalizedCustomerName))
+        {
+            var normalizedName = normalizedCustomerName.ToUpperInvariant();
+            customer = await database.Customers.SingleOrDefaultAsync(
+                x => x.NormalizedName == normalizedName &&
+                     x.NormalizedPhoneNumber == normalizedPhone,
+                cancellationToken);
+            if (customer is null)
+            {
+                customer = new CyberCustomer
+                {
+                    Name = normalizedCustomerName,
+                    NormalizedName = normalizedName,
+                    PhoneNumber = string.IsNullOrWhiteSpace(normalizedPhone) ? null : normalizedPhone,
+                    NormalizedPhoneNumber = normalizedPhone,
+                    CreatedAtUtc = timeProvider.GetUtcNow(),
+                    LastSeenAtUtc = timeProvider.GetUtcNow()
+                };
+                database.Customers.Add(customer);
+            }
+            else
+            {
+                customer.Name = normalizedCustomerName;
+                customer.PhoneNumber = string.IsNullOrWhiteSpace(normalizedPhone) ? null : normalizedPhone;
+                customer.LastSeenAtUtc = timeProvider.GetUtcNow();
+            }
+        }
+
         var session = new CyberSession
         {
             DeviceId = deviceId,
             ShiftId = shift.Id,
-            CustomerName = customerName?.Trim(),
+            CustomerId = customer?.Id,
+            Customer = customer,
+            CustomerName = normalizedCustomerName,
             Status = CyberSessionStatus.Running,
             StartedAtUtc = DateTimeOffset.FromUnixTimeMilliseconds(initialClock.StartedAtWallMilliseconds),
             AccumulatedActiveMilliseconds = initialClock.AccumulatedMilliseconds,
