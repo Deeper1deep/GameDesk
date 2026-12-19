@@ -16,7 +16,7 @@ $kiosk = Get-Content -LiteralPath (Join-Path $PSScriptRoot "Set-CyberKioskShell.
 $checks = @(
     @{ Name = "watchdog command mode"; Passed = $app.Contains('"--watchdog"') -and $app.Contains("EnsureUiStarted()") },
     @{ Name = "periodic launcher recovery"; Passed = $app.Contains("DispatcherTimer") -and $app.Contains("TimeSpan.FromSeconds(2)") },
-    @{ Name = "mutex-backed UI process detection"; Passed = $gate.Contains("TryCreateUiRunningSignal") -and $gate.Contains("IsUiRunning") },
+    @{ Name = "process-owned UI running signal detection"; Passed = $gate.Contains("TryCreateUiRunningSignal") -and $gate.Contains("IsUiRunning") },
     @{ Name = "window close keeps background process alive"; Passed = $window.Contains("e.Cancel = true;") -and $window.Contains("Hide();") -and -not $window.Contains("StopGameAfterCloseAsync") },
     @{ Name = "session/game state restores the launcher window"; Passed = $window.Contains("ShouldShowWindow") -and $window.Contains("ActivationSignal") },
     @{ Name = "interactive logon watchdog has failure recovery"; Passed = $installer.Contains('GetFolderPath("CommonStartup")') -and $installer.Contains("New-ScheduledTaskTrigger -AtLogOn") -and $installer.Contains("--watchdog") -and $installer.Contains("-RestartCount 999") },
