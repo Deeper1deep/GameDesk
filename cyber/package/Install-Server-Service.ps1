@@ -160,13 +160,24 @@ $stdout = "__OUT__"
 $stderr = "__ERR__"
 $result = "__RESULT__"
 try {
+    $port = [int]"__PORT__"
     $env:GameDesk__Cyber__Network__Mode = "Loopback"
-    $env:GameDesk__Cyber__Network__Port = "__PORT__"
+    $env:GameDesk__Cyber__Network__Port = [string]$port
     $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-    Start-Sleep -Seconds 12
-    $process.Refresh()
-    if ($process.HasExited) { throw "Server exited before SQLite probe completed; exit=$($process.ExitCode)" }
-    [IO.File]::WriteAllText($result, "PASS: LocalService opened and migrated SQLite database.")
+    $ready = $false
+    for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        $process.Refresh()
+        if ($process.HasExited) { throw "Server exited during LocalService SQLite probe; exit=$($process.ExitCode)" }
+        try {
+            $health = Invoke-RestMethod -Uri ("http://127.0.0.1:{0}/health/ready" -f $port) -TimeoutSec 2
+            if ($health.status -eq "ready") { $ready = $true; break }
+        }
+        catch { Start-Sleep -Seconds 1 }
+    }
+    if (-not $ready) { throw "LocalService server did not report database-backed readiness." }
+    $databasePath = Join-Path $env:ProgramData "GameDesk\\Cyber\\gamedesk-cyber.db"
+    if (-not (Test-Path -LiteralPath $databasePath -PathType Leaf)) { throw "LocalService server became ready but the expected SQLite database file was not created." }
+    [IO.File]::WriteAllText($result, "PASS: LocalService connected to SQLite and passed /health/ready.")
     Stop-Process -Id $process.Id -Force
 }
 catch {
