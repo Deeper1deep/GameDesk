@@ -116,9 +116,11 @@ New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
 # Remove inherited permissions (including BUILTIN\\Users:Read) and replace all
 # explicit grants with only SYSTEM, local Administrators, and this service SID.
 # Well-known SIDs avoid localized group-name differences on non-English Windows.
-& icacls.exe $dataRoot /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "$($serviceSid):(OI)(CI)M" /T /C | Out-Null
+& icacls.exe $dataRoot /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-19:(OI)(CI)M" "$($serviceSid):(OI)(CI)M" /T /C | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Could not restrict the server service data directory ACL." }
-& icacls.exe $privateKeyPath /grant "$($serviceSid):R" | Out-Null
+# LocalService is the configured logon identity; the service SID is an additional
+# per-service identity in its token. Grant both explicitly, without restoring Users.
+& icacls.exe $privateKeyPath /grant "*S-1-5-19:R" "$($serviceSid):R" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Could not grant the server service access to its TLS private key." }
 
 $serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$serviceName"
