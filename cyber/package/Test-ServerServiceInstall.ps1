@@ -95,9 +95,9 @@ try {
     Start-Sleep -Seconds 15
     $process.Refresh()
     if ($process.HasExited) { [IO.File]::WriteAllText($result, "Exited with code $($process.ExitCode)") }
-    else { [IO.File]::WriteAllText($env:GD_CYBER_PROBE_RESULT, "Still running after 15 seconds; stopping diagnostic process."); Stop-Process -Id $process.Id -Force }
+    else { [IO.File]::WriteAllText($result, "Still running after 15 seconds; stopping diagnostic process."); Stop-Process -Id $process.Id -Force }
 }
-catch { [IO.File]::WriteAllText($env:GD_CYBER_PROBE_RESULT, ($_ | Out-String)); throw }
+catch { [IO.File]::WriteAllText($result, ($_ | Out-String)); throw }
 '@
         Set-Content -LiteralPath $probeScript -Value $probeContent -Encoding utf8
         $taskName = "GameDeskCyberLocalServiceProbe-" + [Guid]::NewGuid().ToString("N")
