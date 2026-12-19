@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http.Json;
+using System.Net.Http.Headers;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -119,7 +120,6 @@ internal static class Program
             Run("icacls.exe", $"\"{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GameDesk")}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-19:(OI)(CI)M \"NT SERVICE\\{ServerService}:(OI)(CI)M\" /T /C");
             Run("icacls.exe", $"\"{keyPath}\" /grant *S-1-5-19:R \"NT SERVICE\\{ServerService}:R\"");
             CreateFirewallRule(port);
-            ConfigureAgent(pairingCode, deviceName, host, port);
             CreateService(AgentService, "GameDesk Cyber PC Agent",
                 Path.Combine(InstallRoot, "Agent", "GameDesk.Cyber.Agent.exe"), "LocalSystem", false);
             Run("icacls.exe", $"\"{Path.Combine(InstallRoot, "Agent", "appsettings.json")}\" /inheritance:r /grant:r SYSTEM:R BUILTIN\\Administrators:F");
@@ -128,7 +128,8 @@ internal static class Program
             RegisterLauncherWatchdog();
             RegisterUninstaller(cert.Thumbprint);
             StartService(ServerService);
-            WaitForServerReadyAndBootstrap(host, port, cert.Thumbprint, ownerUserName, ownerDisplayName, ownerPassword);
+            var invitationCode = WaitForServerReadyAndBootstrap(host, port, cert.Thumbprint, ownerUserName, ownerDisplayName, ownerPassword);
+            ConfigureAgent(string.IsNullOrWhiteSpace(pairingCode) ? invitationCode : pairingCode, deviceName, host, port);
             StartService(AgentService);
             cert.Dispose();
         }
@@ -138,7 +139,7 @@ internal static class Program
         }
     }
 
-    private static void WaitForServerReadyAndBootstrap(string host, int port, string thumbprint, string ownerUserName, string ownerDisplayName, string ownerPassword)
+    private static string WaitForServerReadyAndBootstrap(string host, int port, string thumbprint, string ownerUserName, string ownerDisplayName, string ownerPassword)
     {
         using var handler = new HttpClientHandler
         {
@@ -172,6 +173,21 @@ internal static class Program
         StopService(ServerService);
         StartService(ServerService);
         WaitUntilReady(client);
+
+        using var login = client.PostAsJsonAsync("api/v1/auth/login", new { userName = ownerUserName, password = ownerPassword }).GetAwaiter().GetResult();
+        if (!login.IsSuccessStatusCode)
+            throw new InvalidOperationException("تعذر تسجيل الدخول بحساب المالك لإنشاء دعوة ربط الجهاز.");
+        using var loginJson = JsonDocument.Parse(login.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+        var accessToken = loginJson.RootElement.GetProperty("accessToken").GetString();
+        if (string.IsNullOrWhiteSpace(accessToken))
+            throw new InvalidOperationException("السيرفر لم يرجع رمز دخول صالحًا لحساب المالك.");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+        using var invitation = client.PostAsync("api/v1/devices/pairing-invitations", null).GetAwaiter().GetResult();
+        if (!invitation.IsSuccessStatusCode)
+            throw new InvalidOperationException("تعذر إنشاء دعوة ربط تلقائية للجهاز.");
+        using var invitationJson = JsonDocument.Parse(invitation.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+        var code = invitationJson.RootElement.GetProperty("code").GetString();
+        return string.IsNullOrWhiteSpace(code) ? throw new InvalidOperationException("السيرفر لم يرجع كود ربط صالحًا.") : code;
     }
 
     private static void WaitUntilReady(HttpClient client)
@@ -438,7 +454,7 @@ internal sealed class SetupForm : Form
         AddRow(layout, 4, "اسم دخول المالك:", ownerUser);
         AddRow(layout, 5, "اسم المالك:", ownerDisplay);
         AddRow(layout, 6, "كلمة مرور المالك:", ownerPassword);
-        var note = new Label { Text = "اترك كود الربط فارغًا للتثبيت الأول. سيتم إنشاء حساب المالك تلقائيًا؛ بعد فتح Manager أنشئ دعوة للجهاز ثم أعد تشغيل Setup.exe بالكود لإكمال ربط Agent.", AutoSize = true, MaximumSize = new Size(390, 65) };
+        var note = new Label { Text = "اترك كود الربط فارغًا للتثبيت الأول؛ سيتم إنشاء حساب المالك ودعوة ربط الجهاز تلقائيًا. أدخل كودًا فقط عند ربط الجهاز بسيرفر موجود بالفعل.", AutoSize = true, MaximumSize = new Size(390, 65) };
         layout.Controls.Add(note, 0, 7); layout.SetColumnSpan(note, 2);
         var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
         var install = new Button { Text = "تثبيت", DialogResult = DialogResult.OK, AutoSize = true };
