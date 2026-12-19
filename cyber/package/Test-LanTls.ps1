@@ -1,4 +1,5 @@
 # CI integration smoke test for explicit, fail-closed LAN HTTPS hosting.
+. (Join-Path $PSScriptRoot "CyberBackup.Compatibility.ps1")
 $ErrorActionPreference = "Stop"
 $serverDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) "src\GameDesk.Cyber.Server"
 $serverDll = Join-Path $serverDirectory "bin\Release\net10.0-windows\GameDesk.Cyber.Server.dll"
@@ -64,10 +65,10 @@ try {
                 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
                 $previousValidationCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
                 try {
-                    [Net.ServicePointManager]::ServerCertificateValidationCallback = {
-                        param($sender, $serverCertificate, $chain, $sslPolicyErrors)
-                        return [string]::Equals($serverCertificate.GetCertHashString(), $certificate.Thumbprint, [StringComparison]::OrdinalIgnoreCase)
-                    }
+                    [GameDeskCyberCryptoCompat]::ExpectedCertificateThumbprint = $certificate.Thumbprint
+                    $validationMethod = [GameDeskCyberCryptoCompat].GetMethod("ValidateServerCertificate")
+                    $validationCallback = [Delegate]::CreateDelegate([Net.Security.RemoteCertificateValidationCallback], $validationMethod)
+                    [Net.ServicePointManager]::ServerCertificateValidationCallback = $validationCallback
                     $health = Invoke-RestMethod -Uri "https://localhost:$port/health/ready" -TimeoutSec 3
                 }
                 finally {
