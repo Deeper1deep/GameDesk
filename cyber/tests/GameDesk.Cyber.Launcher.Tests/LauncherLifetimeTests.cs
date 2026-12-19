@@ -13,17 +13,21 @@ public sealed class LauncherLifetimeTests
     }
 
     [Fact]
-    public void WatchdogDetectsUiProcessExitAndCanAcquireItsInstanceGateAgain()
+    public void WatchdogDetectsUiProcessExitAndCanRecreateItsRunningSignal()
     {
-        using (var firstInstance = LauncherInstanceGate.TryAcquireUiMutex())
+        using (var firstInstance = LauncherInstanceGate.TryCreateUiRunningSignal(out var createdNew))
         {
+            Assert.True(createdNew);
             Assert.NotNull(firstInstance);
             Assert.True(LauncherInstanceGate.IsUiRunning());
-            Assert.Null(LauncherInstanceGate.TryAcquireUiMutex());
+            using var duplicateInstance = LauncherInstanceGate.TryCreateUiRunningSignal(out var duplicateCreated);
+            Assert.False(duplicateCreated);
+            Assert.Null(duplicateInstance);
         }
 
         Assert.False(LauncherInstanceGate.IsUiRunning());
-        using var restartedInstance = LauncherInstanceGate.TryAcquireUiMutex();
+        using var restartedInstance = LauncherInstanceGate.TryCreateUiRunningSignal(out var restarted);
+        Assert.True(restarted);
         Assert.NotNull(restartedInstance);
     }
 
