@@ -52,9 +52,9 @@ public sealed class SessionStateFailurePolicyTests
     }
 
     [Theory]
-    [InlineData(30_000, true)]
-    [InlineData(1, true)]
-    [InlineData(0, false)]
+    [InlineData(30_000L, true)]
+    [InlineData(1L, true)]
+    [InlineData(0L, false)]
     [InlineData(null, false)]
     public void ExpiredSessionProfileCleanupWaitsForExtensionGrace(
         long? graceRemainingMilliseconds,
