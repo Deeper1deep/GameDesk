@@ -268,6 +268,8 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.Property(x => x.PaymentMethod).HasMaxLength(16).IsRequired();
             entity.Property(x => x.DeviceNameSnapshot).HasMaxLength(120).IsRequired();
             entity.Property(x => x.CashierDisplayNameSnapshot).HasMaxLength(120).IsRequired();
+            entity.Property(x => x.RefundReason).HasMaxLength(500);
+            entity.Property(x => x.CancellationReason).HasMaxLength(500);
             entity.HasOne<CyberSession>().WithMany().HasForeignKey(x => x.SessionId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<CyberShift>().WithMany().HasForeignKey(x => x.ShiftId)
@@ -279,6 +281,9 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.HasIndex(x => x.IdempotencyKey).IsUnique();
             entity.HasIndex(x => new { x.ShiftId, x.PaidAtUtcUnixMilliseconds });
             entity.HasIndex(x => new { x.PaymentMethod, x.PaidAtUtcUnixMilliseconds });
+            entity.HasIndex(x => x.RefundedAtUtcUnixMilliseconds);
+            entity.HasIndex(x => x.RefundShiftId);
+            entity.HasIndex(x => x.CancelledAtUtcUnixMilliseconds);
         });
 
         modelBuilder.Entity<CyberExpense>(entity =>

@@ -1243,6 +1243,52 @@ app.MapGet("/api/v1/invoices/{invoiceNumber}", async (
     return invoice is null ? Results.NotFound(new { error = "invoice-not-found" }) : Results.Ok(invoice);
 }).RequireAuthorization("ShopStaff");
 
+app.MapGet("/api/v1/invoices", async (
+    CyberCheckoutService checkout,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await checkout.GetInvoicesAsync(cancellationToken)))
+    .RequireAuthorization("ShopManagers");
+
+app.MapPost("/api/v1/invoices/{invoiceNumber}/refund", async (
+    string invoiceNumber,
+    AdjustCyberInvoiceRequest request,
+    ClaimsPrincipal user,
+    CyberCheckoutService checkout,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        return Results.Ok(await checkout.RefundInvoiceAsync(
+            invoiceNumber, request.Reason, actorId, cancellationToken));
+    }
+    catch (CheckoutServiceException exception)
+    {
+        return MapCheckoutError(exception);
+    }
+}).RequireAuthorization("ShopManagers");
+
+app.MapPost("/api/v1/invoices/{invoiceNumber}/cancel", async (
+    string invoiceNumber,
+    AdjustCyberInvoiceRequest request,
+    ClaimsPrincipal user,
+    CyberCheckoutService checkout,
+    CancellationToken cancellationToken) =>
+{
+    if (!TryGetActorId(user, out var actorId))
+        return Results.Unauthorized();
+    try
+    {
+        return Results.Ok(await checkout.CancelInvoiceAsync(
+            invoiceNumber, request.Reason, actorId, cancellationToken));
+    }
+    catch (CheckoutServiceException exception)
+    {
+        return MapCheckoutError(exception);
+    }
+}).RequireAuthorization("ShopManagers");
+
 app.MapGet("/api/v1/shifts/current", async (
     CyberCheckoutService checkout,
     CancellationToken cancellationToken) =>

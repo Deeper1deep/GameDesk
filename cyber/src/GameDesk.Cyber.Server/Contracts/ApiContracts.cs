@@ -24,6 +24,7 @@ public sealed record ExtendCyberSessionRequest(int AdditionalMinutes, Guid Idemp
 
 public sealed record CheckoutCyberSessionRequest(
     string PaymentMethod, long ReceivedMinor, Guid IdempotencyKey);
+public sealed record AdjustCyberInvoiceRequest(string Reason);
 public sealed record OpenCyberShiftRequest(long OpeningFloatMinor);
 public sealed record CloseCyberShiftRequest(long CountedCashMinor);
 public sealed record CreateCyberExpenseRequest(

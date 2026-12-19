@@ -37,7 +37,12 @@ public sealed record CyberInvoiceView(
     long ReceivedMinor,
     long ChangeMinor,
     string CashierDisplayName,
-    DateTimeOffset PaidAtUtc);
+    DateTimeOffset PaidAtUtc,
+    string Status,
+    DateTimeOffset? RefundedAtUtc,
+    string? RefundReason,
+    DateTimeOffset? CancelledAtUtc,
+    string? CancellationReason);
 
 public sealed record CyberShiftView(
     Guid? ShiftId,
@@ -46,6 +51,7 @@ public sealed record CyberShiftView(
     DateTimeOffset? OpenedAtUtc,
     long OpeningFloatMinor,
     long CashPaymentsMinor,
+    long CashRefundsMinor,
     long CashExpensesMinor,
     long ExpectedCashMinor,
     DateTimeOffset? ClosedAtUtc,
@@ -76,6 +82,8 @@ public sealed record CyberDailyReportView(
     long TransferSalesMinor,
     long TotalExpensesMinor,
     long CashExpensesMinor,
+    long TotalRefundsMinor,
+    long TotalCancelledMinor,
     long NetRevenueMinor,
     int PaidSessionsCount);
 
@@ -198,6 +206,84 @@ public sealed class CyberCheckoutService(
         return payment is null ? null : ToInvoice(payment);
     }
 
+    public async Task<IReadOnlyList<CyberInvoiceView>> GetInvoicesAsync(CancellationToken cancellationToken)
+    {
+        var payments = await database.Payments.AsNoTracking()
+            .OrderByDescending(x => x.PaidAtUtcUnixMilliseconds)
+            .Take(500)
+            .ToListAsync(cancellationToken);
+        return payments.Select(ToInvoice).ToArray();
+    }
+
+    public Task<CyberInvoiceView> RefundInvoiceAsync(
+        string invoiceNumber, string reason, Guid actorUserId, CancellationToken cancellationToken) =>
+        AdjustInvoiceAsync(invoiceNumber, reason, actorUserId, refund: true, cancellationToken);
+
+    public Task<CyberInvoiceView> CancelInvoiceAsync(
+        string invoiceNumber, string reason, Guid actorUserId, CancellationToken cancellationToken) =>
+        AdjustInvoiceAsync(invoiceNumber, reason, actorUserId, refund: false, cancellationToken);
+
+    private async Task<CyberInvoiceView> AdjustInvoiceAsync(
+        string invoiceNumber, string reason, Guid actorUserId, bool refund, CancellationToken cancellationToken)
+    {
+        var cleanReason = reason?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(invoiceNumber) || cleanReason.Length is < 3 or > 500 ||
+            actorUserId == Guid.Empty)
+            throw Invalid("A valid invoice number and reason (3–500 characters) are required.");
+
+        await using var transaction = await database.Database.BeginTransactionAsync(
+            IsolationLevel.Serializable, cancellationToken);
+        var payment = await database.Payments.SingleOrDefaultAsync(
+            x => x.InvoiceNumber == invoiceNumber.Trim(), cancellationToken);
+        if (payment is null)
+            throw new CheckoutServiceException(CheckoutServiceError.InvoiceNotFound, "Invoice was not found.");
+        if (payment.RefundedAtUtc is not null || payment.CancelledAtUtc is not null)
+            throw Invalid("This invoice has already been refunded or cancelled.");
+
+        var actor = await database.Users.SingleOrDefaultAsync(
+            x => x.Id == actorUserId && x.IsEnabled, cancellationToken);
+        if (actor is null)
+            throw Invalid("The manager account is unavailable.");
+
+        var now = timeProvider.GetUtcNow();
+        if (refund)
+        {
+            if (payment.PaymentMethod == "Cash")
+            {
+                var refundShift = await database.Shifts.SingleOrDefaultAsync(
+                    x => x.OpenShiftKey == 1, cancellationToken);
+                if (refundShift is null)
+                    throw new CheckoutServiceException(
+                        CheckoutServiceError.ShiftNotOpen,
+                        "Open a cashier shift before refunding a cash invoice.");
+                payment.RefundShiftId = refundShift.Id;
+            }
+            payment.RefundedAtUtc = now;
+            payment.RefundedAtUtcUnixMilliseconds = now.ToUnixTimeMilliseconds();
+            payment.RefundReason = cleanReason;
+            payment.RefundedByUserId = actor.Id;
+        }
+        else
+        {
+            payment.CancelledAtUtc = now;
+            payment.CancelledAtUtcUnixMilliseconds = now.ToUnixTimeMilliseconds();
+            payment.CancellationReason = cleanReason;
+            payment.CancelledByUserId = actor.Id;
+        }
+
+        WriteAudit(actor, refund ? "invoice.refunded" : "invoice.cancelled",
+            "invoice", payment.InvoiceNumber, new
+            {
+                payment.Id,
+                payment.InvoiceNumber,
+                payment.AmountMinor,
+                reason = cleanReason
+            }, now);
+        await database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return ToInvoice(payment);
+    }
+
     public async Task<CyberShiftView> GetCurrentShiftAsync(CancellationToken cancellationToken)
     {
         // OpenShiftKey is protected by a unique index, so there can be at most one
@@ -206,7 +292,7 @@ public sealed class CyberCheckoutService(
         var shift = await database.Shifts.AsNoTracking()
             .SingleOrDefaultAsync(x => x.OpenShiftKey == 1, cancellationToken);
         return shift is null
-            ? new CyberShiftView(null, false, null, null, 0, 0, 0, 0, null, null, null)
+            ? new CyberShiftView(null, false, null, null, 0, 0, 0, 0, 0, null, null, null)
             : await BuildShiftViewAsync(shift, cancellationToken);
     }
 
@@ -286,10 +372,13 @@ public sealed class CyberCheckoutService(
         var cashPayments = await database.Payments
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
+        var cashRefunds = await database.Payments
+            .Where(x => x.RefundShiftId == shift.Id && x.PaymentMethod == "Cash" && x.RefundedAtUtc != null)
+            .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
         var cashExpenses = await database.Expenses
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
-        var expectedCash = checked(shift.OpeningFloatMinor + cashPayments - cashExpenses);
+        var expectedCash = checked(shift.OpeningFloatMinor + cashPayments - cashRefunds - cashExpenses);
 
         shift.ClosedByUserId = actorUserId;
         shift.ClosedAtUtc = timeProvider.GetUtcNow();
@@ -399,7 +488,9 @@ public sealed class CyberCheckoutService(
         var toUnixMilliseconds = toUtc.ToUnixTimeMilliseconds();
         var payments = database.Payments.AsNoTracking()
             .Where(x => x.PaidAtUtcUnixMilliseconds >= fromUnixMilliseconds &&
-                        x.PaidAtUtcUnixMilliseconds < toUnixMilliseconds);
+                        x.PaidAtUtcUnixMilliseconds < toUnixMilliseconds &&
+                        (x.CancelledAtUtcUnixMilliseconds == 0 ||
+                         x.CancelledAtUtcUnixMilliseconds >= toUtc.ToUnixTimeMilliseconds()));
         var expenses = database.Expenses.AsNoTracking()
             .Where(x => x.CreatedAtUtcUnixMilliseconds >= fromUnixMilliseconds &&
                         x.CreatedAtUtcUnixMilliseconds < toUnixMilliseconds);
@@ -416,11 +507,20 @@ public sealed class CyberCheckoutService(
         var totalExpenses = await expenses.SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
         var cashExpenses = await expenses.Where(x => x.PaymentMethod == "Cash")
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
+        var totalRefunds = await database.Payments.AsNoTracking()
+            .Where(x => x.RefundedAtUtcUnixMilliseconds >= fromUnixMilliseconds &&
+                        x.RefundedAtUtcUnixMilliseconds < toUnixMilliseconds)
+            .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
+        var totalCancelled = await database.Payments.AsNoTracking()
+            .Where(x => x.CancelledAtUtcUnixMilliseconds >= fromUnixMilliseconds &&
+                        x.CancelledAtUtcUnixMilliseconds < toUnixMilliseconds)
+            .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
         var count = await payments.CountAsync(cancellationToken);
 
         return new CyberDailyReportView(
             date, total, cash, card, wallet, transfer,
-            totalExpenses, cashExpenses, total - totalExpenses, count);
+            totalExpenses, cashExpenses, totalRefunds, totalCancelled,
+            total - totalRefunds - totalExpenses, count);
     }
 
     private async Task<CyberShiftView> BuildShiftViewAsync(
@@ -430,6 +530,9 @@ public sealed class CyberCheckoutService(
         var cashPayments = await database.Payments.AsNoTracking()
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
+        var cashRefunds = await database.Payments.AsNoTracking()
+            .Where(x => x.RefundShiftId == shift.Id && x.PaymentMethod == "Cash" && x.RefundedAtUtc != null)
+            .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
         var cashExpenses = await database.Expenses.AsNoTracking()
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
@@ -438,11 +541,11 @@ public sealed class CyberCheckoutService(
             .Select(x => x.DisplayName)
             .SingleOrDefaultAsync(cancellationToken);
         var expectedCash = shift.ExpectedCashMinor ??
-            checked(shift.OpeningFloatMinor + cashPayments - cashExpenses);
+            checked(shift.OpeningFloatMinor + cashPayments - cashRefunds - cashExpenses);
 
         return new CyberShiftView(
             shift.Id, shift.OpenShiftKey == 1, openedBy, shift.OpenedAtUtc,
-            shift.OpeningFloatMinor, cashPayments, cashExpenses, expectedCash,
+            shift.OpeningFloatMinor, cashPayments, cashRefunds, cashExpenses, expectedCash,
             shift.ClosedAtUtc, shift.CountedCashMinor, shift.CashDifferenceMinor);
     }
 
@@ -471,7 +574,10 @@ public sealed class CyberCheckoutService(
         payment.Id, payment.InvoiceNumber, payment.SessionId, payment.DeviceNameSnapshot,
         payment.SessionStartedAtUtc, payment.SessionEndedAtUtc, payment.ActiveMilliseconds,
         payment.AmountMinor, payment.PaymentMethod, payment.ReceivedMinor, payment.ChangeMinor,
-        payment.CashierDisplayNameSnapshot, payment.PaidAtUtc);
+        payment.CashierDisplayNameSnapshot, payment.PaidAtUtc,
+        payment.RefundedAtUtc is not null ? "Refunded" :
+            payment.CancelledAtUtc is not null ? "Cancelled" : "Paid",
+        payment.RefundedAtUtc, payment.RefundReason, payment.CancelledAtUtc, payment.CancellationReason);
 
     private static string NormalizeMethod(string? paymentMethod) =>
         paymentMethod?.Trim().ToLowerInvariant() switch

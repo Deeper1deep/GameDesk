@@ -88,11 +88,13 @@ public sealed record CyberInvoice(
     Guid PaymentId, string InvoiceNumber, Guid SessionId, string DeviceName,
     DateTimeOffset SessionStartedAtUtc, DateTimeOffset SessionEndedAtUtc,
     long ActiveMilliseconds, long AmountMinor, string PaymentMethod,
-    long ReceivedMinor, long ChangeMinor, string CashierDisplayName, DateTimeOffset PaidAtUtc);
+    long ReceivedMinor, long ChangeMinor, string CashierDisplayName, DateTimeOffset PaidAtUtc,
+    string Status, DateTimeOffset? RefundedAtUtc, string? RefundReason,
+    DateTimeOffset? CancelledAtUtc, string? CancellationReason);
 
 public sealed record CyberShift(
     Guid? ShiftId, bool IsOpen, string? OpenedBy, DateTimeOffset? OpenedAtUtc,
-    long OpeningFloatMinor, long CashPaymentsMinor, long CashExpensesMinor,
+    long OpeningFloatMinor, long CashPaymentsMinor, long CashRefundsMinor, long CashExpensesMinor,
     long ExpectedCashMinor, DateTimeOffset? ClosedAtUtc,
     long? CountedCashMinor, long? CashDifferenceMinor);
 
@@ -107,7 +109,8 @@ public sealed record CyberCompletedSession(
 public sealed record CyberDailyReport(
     DateOnly Date, long TotalSalesMinor, long CashSalesMinor, long CardSalesMinor,
     long WalletSalesMinor, long TransferSalesMinor, long TotalExpensesMinor,
-    long CashExpensesMinor, long NetRevenueMinor, int PaidSessionsCount);
+    long CashExpensesMinor, long TotalRefundsMinor, long TotalCancelledMinor,
+    long NetRevenueMinor, int PaidSessionsCount);
 
 public sealed record CyberManagedUser(
     Guid Id, string UserName, string DisplayName, string Role, bool IsEnabled,
@@ -449,6 +452,21 @@ public sealed class CyberApiClient : IDisposable
         string invoiceNumber, CancellationToken cancellationToken = default) =>
         GetAuthorizedAsync<CyberInvoice>(
             $"api/v1/invoices/{Uri.EscapeDataString(invoiceNumber)}", cancellationToken);
+
+    public Task<IReadOnlyList<CyberInvoice>> GetInvoicesAsync(CancellationToken cancellationToken = default) =>
+        GetAuthorizedListAsync<CyberInvoice>("api/v1/invoices", cancellationToken);
+
+    public Task<CyberInvoice> RefundInvoiceAsync(
+        string invoiceNumber, string reason, CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<CyberInvoice>(
+            $"api/v1/invoices/{Uri.EscapeDataString(invoiceNumber)}/refund",
+            new { reason }, cancellationToken);
+
+    public Task<CyberInvoice> CancelInvoiceAsync(
+        string invoiceNumber, string reason, CancellationToken cancellationToken = default) =>
+        PostAuthorizedAsync<CyberInvoice>(
+            $"api/v1/invoices/{Uri.EscapeDataString(invoiceNumber)}/cancel",
+            new { reason }, cancellationToken);
 
     public Task<CyberExpense> AddExpenseAsync(
         string description, string paymentMethod, long amountMinor,

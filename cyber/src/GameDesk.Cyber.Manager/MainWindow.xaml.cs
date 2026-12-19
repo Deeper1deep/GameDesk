@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<UnpaidSessionRow> _unpaidSessions = [];
     private readonly ObservableCollection<CyberManagedUser> _managedUsers = [];
     private readonly ObservableCollection<CyberAuditRow> _auditRows = [];
+    private readonly ObservableCollection<InvoiceRow> _invoices = [];
     private readonly ObservableCollection<GameRow> _games = [];
     private readonly ObservableCollection<CyberGameReleaseView> _gameReleases = [];
     private readonly ObservableCollection<CyberGameDeploymentView> _gameDeployments = [];
@@ -49,6 +50,7 @@ public partial class MainWindow : Window
         UnpaidSessionsGrid.ItemsSource = _unpaidSessions;
         ManagedUsersGrid.ItemsSource = _managedUsers;
         AuditEntriesGrid.ItemsSource = _auditRows;
+        InvoicesGrid.ItemsSource = _invoices;
         DailyReportDatePicker.SelectedDate = DateTime.Today;
         GameCatalogGrid.ItemsSource = _games;
         GameTargetDeviceBox.ItemsSource = _devices;
@@ -191,6 +193,7 @@ public partial class MainWindow : Window
         CustomersTab.Visibility = Visibility.Visible;
         UsersTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         AuditTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
+        InvoicesTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         CashierTab.Visibility = Visibility.Visible;
         DailyReportBorder.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         if (!managerAccess)
@@ -216,6 +219,7 @@ public partial class MainWindow : Window
                 await RefreshCashierAsync();
                 await RefreshManagedUsersAsync();
                 await RefreshAuditAsync();
+                await RefreshInvoicesAsync();
                 await RefreshGamesAsync();
             }
             else
@@ -269,6 +273,7 @@ public partial class MainWindow : Window
         await RefreshCashierAsync();
         await RefreshManagedUsersAsync();
         await RefreshAuditAsync();
+        await RefreshInvoicesAsync();
         await RefreshGamesAsync();
         await RefreshGameDepotAsync();
     }
@@ -513,6 +518,97 @@ public partial class MainWindow : Window
 
         if (_unpaidSessions.Count == 0)
             CheckoutSelectionText.Text = "No completed unpaid sessions.";
+    }
+
+    private async Task RefreshInvoicesAsync()
+    {
+        if (_api is null || !IsShopManager) return;
+        var selectedId = (InvoicesGrid.SelectedItem as InvoiceRow)?.PaymentId;
+        var invoices = await _api.GetInvoicesAsync();
+        _invoices.Clear();
+        foreach (var invoice in invoices)
+            _invoices.Add(new InvoiceRow(invoice));
+        InvoicesGrid.SelectedItem = selectedId is { } id
+            ? _invoices.FirstOrDefault(x => x.PaymentId == id)
+            : null;
+        UpdateInvoiceActions();
+    }
+
+    private void UpdateInvoiceActions()
+    {
+        var selected = InvoicesGrid.SelectedItem as InvoiceRow;
+        var actionable = selected?.Status == "Paid";
+        RefundInvoiceButton.IsEnabled = actionable && !_busy;
+        CancelInvoiceButton.IsEnabled = actionable && !_busy;
+        InvoiceSelectionText.Text = selected is null
+            ? "Select a paid invoice."
+            : $"{selected.InvoiceNumber} • {selected.DeviceName} • {selected.AmountText} EGP • {selected.Status}";
+    }
+
+    private void InvoicesGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
+        UpdateInvoiceActions();
+
+    private async void RefreshInvoicesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _api is null) return;
+        SetBusy(true);
+        try { await RefreshInvoicesAsync(); }
+        catch (Exception exception) { InvoiceAdjustmentStatusText.Text = SafeMessage(exception); }
+        finally { SetBusy(false); UpdateInvoiceActions(); }
+    }
+
+    private async void RefundInvoiceButton_Click(object sender, RoutedEventArgs e) =>
+        await AdjustSelectedInvoiceAsync(refund: true);
+
+    private async void CancelInvoiceButton_Click(object sender, RoutedEventArgs e) =>
+        await AdjustSelectedInvoiceAsync(refund: false);
+
+    private async Task AdjustSelectedInvoiceAsync(bool refund)
+    {
+        if (_busy || _api is null) return;
+        if (InvoicesGrid.SelectedItem is not InvoiceRow selected || selected.Status != "Paid")
+        {
+            InvoiceAdjustmentStatusText.Text = "Select a paid invoice first.";
+            return;
+        }
+
+        var reason = InvoiceAdjustmentReasonBox.Text.Trim();
+        if (reason.Length is < 3 or > 500)
+        {
+            InvoiceAdjustmentStatusText.Text = "Enter a reason between 3 and 500 characters.";
+            return;
+        }
+
+        var action = refund ? "refund" : "cancel";
+        if (MessageBox.Show(
+                $"Are you sure you want to {action} invoice {selected.InvoiceNumber} for {selected.AmountText} EGP?\nReason: {reason}",
+                refund ? "Confirm invoice refund" : "Confirm invoice cancellation",
+                MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+
+        SetBusy(true);
+        try
+        {
+            var result = refund
+                ? await _api.RefundInvoiceAsync(selected.InvoiceNumber, reason)
+                : await _api.CancelInvoiceAsync(selected.InvoiceNumber, reason);
+            InvoiceAdjustmentReasonBox.Clear();
+            InvoiceAdjustmentStatusText.Text = refund
+                ? $"Invoice refunded. {result.InvoiceNumber} • {FromMinorUnits(result.AmountMinor)} EGP."
+                : $"Invoice cancelled. {result.InvoiceNumber}.";
+            await RefreshInvoicesAsync();
+            await RefreshAuditAsync();
+            await RefreshCashierAsync();
+        }
+        catch (Exception exception)
+        {
+            InvoiceAdjustmentStatusText.Text = SafeMessage(exception);
+        }
+        finally
+        {
+            SetBusy(false);
+            UpdateInvoiceActions();
+        }
     }
 
     private async Task RefreshGamesAsync()
@@ -1133,6 +1229,7 @@ public partial class MainWindow : Window
                 $"Sales: {FromMinorUnits(report.TotalSalesMinor)} EGP " +
                 $"(Cash {FromMinorUnits(report.CashSalesMinor)}, Card {FromMinorUnits(report.CardSalesMinor)}, " +
                 $"Wallet {FromMinorUnits(report.WalletSalesMinor)}, Transfer {FromMinorUnits(report.TransferSalesMinor)}) • " +
+                $"Refunds: {FromMinorUnits(report.TotalRefundsMinor)} EGP • Cancelled: {FromMinorUnits(report.TotalCancelledMinor)} EGP • " +
                 $"Expenses: {FromMinorUnits(report.TotalExpensesMinor)} EGP • " +
                 $"Net: {FromMinorUnits(report.NetRevenueMinor)} EGP • " +
                 $"Paid sessions: {report.PaidSessionsCount:N0}.";
@@ -1704,6 +1801,7 @@ public partial class MainWindow : Window
         LoginButton.IsEnabled = !busy;
         CreateOwnerButton.IsEnabled = !busy;
         SavePricingButton.IsEnabled = !busy;
+        UpdateInvoiceActions();
     }
 
     private static long ToMinorUnits(decimal amount)
@@ -1823,6 +1921,28 @@ public sealed class CyberAuditRow
     public string TargetText { get; }
     public string DetailsJson { get; }
     public string OccurredText { get; }
+}
+
+public sealed class InvoiceRow
+{
+    public InvoiceRow(CyberInvoice invoice)
+    {
+        PaymentId = invoice.PaymentId;
+        InvoiceNumber = invoice.InvoiceNumber;
+        DeviceName = invoice.DeviceName;
+        AmountText = (invoice.AmountMinor / 100m).ToString("N2", CultureInfo.CurrentCulture);
+        PaymentMethod = invoice.PaymentMethod;
+        PaidAtText = invoice.PaidAtUtc.ToLocalTime().ToString("g");
+        Status = invoice.Status;
+    }
+
+    public Guid PaymentId { get; }
+    public string InvoiceNumber { get; }
+    public string DeviceName { get; }
+    public string AmountText { get; }
+    public string PaymentMethod { get; }
+    public string PaidAtText { get; }
+    public string Status { get; }
 }
 
 public sealed class UnpaidSessionRow
