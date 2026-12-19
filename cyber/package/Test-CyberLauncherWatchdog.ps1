@@ -13,6 +13,19 @@ $state = Get-Content -LiteralPath (Join-Path $agentRoot "Services/LauncherStateS
 $installer = Get-Content -LiteralPath (Join-Path $PSScriptRoot "Install-Manager.ps1") -Raw
 $agentInstaller = Get-Content -LiteralPath (Join-Path $PSScriptRoot "Install-Agent-Service.ps1") -Raw
 $kiosk = Get-Content -LiteralPath (Join-Path $PSScriptRoot "Set-CyberKioskShell.ps1") -Raw
+$installerPaths = @(
+    (Join-Path $PSScriptRoot "Install-Agent-Service.ps1"),
+    (Join-Path $PSScriptRoot "Install-Manager.ps1")
+)
+foreach ($installerPath in $installerPaths) {
+    $tokens = $null
+    $parseErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseFile(
+        $installerPath, [ref]$tokens, [ref]$parseErrors) | Out-Null
+    if ($parseErrors.Count -gt 0) {
+        throw "PowerShell parse errors in '$installerPath': $($parseErrors -join '; ')"
+    }
+}
 
 $checks = @(
     @{ Name = "watchdog command mode"; Passed = $app.Contains('"--watchdog"') -and $app.Contains("EnsureUiStarted()") },
