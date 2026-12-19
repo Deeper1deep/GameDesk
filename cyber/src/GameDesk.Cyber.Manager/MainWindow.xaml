@@ -112,8 +112,20 @@
                                   BorderThickness="0" HorizontalGridLinesBrush="{StaticResource BorderBrush}"
                                   AlternatingRowBackground="#172438" RowBackground="#131D2D"
                                   ColumnHeaderHeight="40" RowHeight="42">
+                            <DataGrid.RowStyle>
+                                <Style TargetType="DataGridRow">
+                                    <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasExpiryAlert}" Value="True">
+                                            <Setter Property="Background" Value="#49351B"/>
+                                            <Setter Property="Foreground" Value="#FFD58A"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGrid.RowStyle>
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="DEVICE" Binding="{Binding DisplayName}" Width="1.5*"/>
+                                <DataGridTextColumn Header="SESSION ALERT" Binding="{Binding ExpiryAlertText}" Width="1.2*"/>
                                 <DataGridTextColumn Header="STATUS" Binding="{Binding Status}" Width="*"/>
                                 <DataGridTextColumn Header="CLEANUP" Binding="{Binding CleanupText}" Width="1.6*"/>
                                 <DataGridTextColumn Header="MACHINE" Binding="{Binding MachineName}" Width="*"/>
@@ -151,6 +163,34 @@
                                         Background="#8F3038"/>
                             </StackPanel>
                         </Border>
+                    </Grid>
+                </TabItem>
+                <TabItem x:Name="SessionAlertsTab" Header="Alerts">
+                    <Grid Margin="12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Text="Upcoming session endings" FontSize="16" FontWeight="SemiBold"
+                                   Foreground="{StaticResource SecondaryBrush}" Margin="2,0,0,10"/>
+                        <DataGrid x:Name="SessionAlertsGrid" Grid.Row="1" AutoGenerateColumns="False"
+                                  IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column"
+                                  Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"
+                                  BorderThickness="0" RowHeaderWidth="0" RowHeight="44"
+                                  AlternatingRowBackground="#172438" RowBackground="#131D2D">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="DEVICE" Binding="{Binding DeviceName}" Width="1.2*"/>
+                                <DataGridTextColumn Header="CUSTOMER" Binding="{Binding CustomerName}" Width="*"/>
+                                <DataGridTextColumn Header="TIME LEFT" Binding="{Binding RemainingText}" Width="*"/>
+                                <DataGridTextColumn Header="ALERTED AT" Binding="{Binding AlertedAtText}" Width="1.2*"/>
+                                <DataGridTextColumn Header="MESSAGE" Binding="{Binding Message}" Width="2*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <TextBlock x:Name="SessionAlertsEmptyText" Grid.Row="1"
+                                   Text="No upcoming session alerts"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Foreground="{StaticResource MutedBrush}" FontSize="15"
+                                   IsHitTestVisible="False"/>
                     </Grid>
                 </TabItem>
                 <TabItem x:Name="GameLibraryTab" Header="Game library">
@@ -401,6 +441,15 @@
                                     <TextBlock Text="Rounding minutes" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,6,0"/>
                                     <TextBox x:Name="RoundingMinutesBox" Text="1" Width="60" Margin="0,0,14,0"/>
                                     <Button x:Name="SavePricingButton" Content="Save pricing" Click="SavePricingButton_Click"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,10,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="Cashier warning before session ends (minutes)" VerticalAlignment="Center"
+                                               Foreground="{StaticResource MutedBrush}" Margin="0,0,8,0"/>
+                                    <TextBox x:Name="ExpiryAlertLeadMinutesBox" Text="5" Width="58" Margin="0,0,8,0"/>
+                                    <Button Content="Save alert setting" Click="SaveExpiryAlertSettingButton_Click"
+                                            Background="{StaticResource SurfaceRaisedBrush}"/>
+                                    <TextBlock x:Name="ExpiryAlertSettingStatusText" Margin="12,0,0,0"
+                                               VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}"/>
                                 </StackPanel>
                                 <TextBlock x:Name="PricingStatusText"
                                            Text="Set an hourly rate greater than zero before starting sessions."

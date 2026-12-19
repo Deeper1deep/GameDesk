@@ -8,4 +8,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../GameDesk.Cyber.Domain/GameDesk.Cyber.Domain.csproj" />
+  </ItemGroup>
 </Project>
