@@ -49,7 +49,8 @@ public sealed record CyberSessionView(
     long HourlyRateMinor,
     long? PlannedDurationMilliseconds,
     long ExtraPurchasedMilliseconds,
-    long? ExtraTimeRemainingMilliseconds);
+    long? ExtraTimeRemainingMilliseconds,
+    long? RemainingMilliseconds);
 
 public sealed class CyberSessionService(
     CyberDbContext database,
@@ -667,6 +668,12 @@ public sealed class CyberSessionService(
         var charge = session.FinalPlayChargeMinor ?? CalculateCharge(session, active).Minor;
         var extensionBase = session.PlannedDurationMilliseconds ??
                             session.ExtensionBaseActiveMilliseconds;
+        var effectiveLimit = extensionBase is null
+            ? (long?)null
+            : checked(extensionBase.Value + session.ExtraPurchasedMilliseconds);
+        var remaining = effectiveLimit is null
+            ? (long?)null
+            : Math.Max(0, effectiveLimit.Value - active);
         var extraRemaining = session.ExtraPurchasedMilliseconds <= 0 || extensionBase is null
             ? (long?)null
             : Math.Max(0, checked(extensionBase.Value + session.ExtraPurchasedMilliseconds - active));
@@ -674,7 +681,7 @@ public sealed class CyberSessionService(
             session.Id, session.DeviceId, session.Device.DisplayName, session.CustomerName,
             session.Status.ToString(), session.StartedAtUtc, session.EndedAtUtc,
             active, charge, session.HourlyRateMinor, session.PlannedDurationMilliseconds,
-            session.ExtraPurchasedMilliseconds, extraRemaining);
+            session.ExtraPurchasedMilliseconds, extraRemaining, remaining);
     }
 
     private static SessionClockState ToClockState(CyberSession session)
