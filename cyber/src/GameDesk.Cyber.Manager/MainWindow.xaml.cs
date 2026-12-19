@@ -507,7 +507,7 @@ public partial class MainWindow : Window
         {
             var decision = _expiryAlertTracker.Evaluate(
                 session.SessionId,
-                string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase),
+                _expiryAlertLeadMinutes > 0 && string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase),
                 session.PlannedDurationMilliseconds,
                 session.ExtraPurchasedMilliseconds,
                 session.RemainingMilliseconds,
@@ -2045,8 +2045,9 @@ public partial class MainWindow : Window
         };
 }
 
-public sealed class SessionExpiryAlertRow
+public sealed class SessionExpiryAlertRow : INotifyPropertyChanged
 {
+    public event PropertyChangedEventHandler? PropertyChanged;
     public SessionExpiryAlertRow(CyberSessionSummary session, DateTimeOffset alertedAt)
     {
         SessionId = session.SessionId;
@@ -2076,6 +2077,7 @@ public sealed class SessionExpiryAlertRow
 
         var remaining = TimeSpan.FromMilliseconds(Math.Max(0, remainingMilliseconds.Value));
         RemainingText = $"{(long)remaining.TotalMinutes:N0}m {remaining.Seconds:00}s";
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RemainingText)));
     }
 }
 
