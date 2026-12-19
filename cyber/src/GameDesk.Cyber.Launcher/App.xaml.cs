@@ -35,6 +35,7 @@ public partial class App : Application
         }
 
         _activationSignal = LauncherInstanceGate.CreateActivationSignal();
+        SessionEnding += (_, _) => (MainWindow as MainWindow)?.AllowShutdownClose();
         ShutdownMode = ShutdownMode.OnMainWindowClose;
         var window = new MainWindow();
         MainWindow = window;
