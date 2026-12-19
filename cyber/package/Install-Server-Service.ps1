@@ -161,6 +161,7 @@ $stderr = "__ERR__"
 $result = "__RESULT__"
 try {
     $env:GameDesk__Cyber__Network__Mode = "Loopback"
+    $env:GameDesk__Cyber__Network__Port = "__PORT__"
     $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     Start-Sleep -Seconds 12
     $process.Refresh()
@@ -173,7 +174,7 @@ catch {
     throw
 }
 '@
-$probeContent = $probeContent.Replace("__EXE__", $serverExe).Replace("__OUT__", $probeStdout).Replace("__ERR__", $probeStderr).Replace("__RESULT__", $probeResult)
+$probeContent = $probeContent.Replace("__EXE__", $serverExe).Replace("__PORT__", [string]$Port).Replace("__OUT__", $probeStdout).Replace("__ERR__", $probeStderr).Replace("__RESULT__", $probeResult)
 Set-Content -LiteralPath $probeScript -Value $probeContent -Encoding utf8
 $probeTaskName = "GameDeskCyberDatabaseProbe-" + [Guid]::NewGuid().ToString("N")
 try {
