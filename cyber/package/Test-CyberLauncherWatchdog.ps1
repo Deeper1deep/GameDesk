@@ -21,7 +21,7 @@ $checks = @(
     @{ Name = "session/game state restores the launcher window"; Passed = $window.Contains("ShouldShowWindow") -and $window.Contains("ActivationSignal") },
     @{ Name = "interactive logon watchdog has failure recovery"; Passed = $installer.Contains("GetFolderPath(\"CommonStartup\")") -and $installer.Contains("New-ScheduledTaskTrigger -AtLogOn") -and $installer.Contains("--watchdog") -and $installer.Contains("-RestartCount 999") },
     @{ Name = "kiosk shell runs persistent watchdog"; Passed = $kiosk.Contains('" --watchdog') -and $kiosk.Contains("SetCustomShell") },
-    @{ Name = "remaining time is server authoritative"; Passed = $state.Contains("planned - session.ActiveMilliseconds") -and -not $state.Contains("Stopwatch.GetElapsedTime") },
+    @{ Name = "remaining time is server authoritative"; Passed = $state.Contains("planned - session.ActiveMilliseconds") -and -not $state.Contains("Stopwatch.GetElapsedTime") -and -not $window.Contains("DateTime.Now") },
     @{ Name = "launcher lifetime regression tests exist"; Passed = Test-Path -LiteralPath $launcherTests },
     @{ Name = "server-time countdown regression tests exist"; Passed = Test-Path -LiteralPath $agentTests }
 )
