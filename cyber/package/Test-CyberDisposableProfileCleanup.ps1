@@ -31,7 +31,10 @@ if (-not ("GameDeskProfileCleanupNative" -as [type])) {
 
 $testId = [guid]::NewGuid().ToString("N")
 $userName = "GDCIT" + $testId.Substring(0, 10)
-$passwordBytes = (New-Object byte[] 36 | ForEach-Object { $_ })
+$passwordBytes = New-Object byte[] 36
+$rng = New-Object Security.Cryptography.RNGCryptoServiceProvider
+$rng.GetBytes($passwordBytes)
+$rng.Dispose()
 $passwordText = "Aa1!" + [Convert]::ToBase64String($passwordBytes).TrimEnd("=") + "z9!"
 [Array]::Clear($passwordBytes, 0, $passwordBytes.Length)
 $password = ConvertTo-SecureString -String $passwordText -AsPlainText -Force
