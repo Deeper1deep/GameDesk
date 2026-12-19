@@ -23,7 +23,7 @@ public sealed class LauncherProcessContainmentTests
         var startGate = Path.Combine(Path.GetTempPath(), $"gamedesk-job-start-{Guid.NewGuid():N}.gate");
         var childId = 0;
         using var game = StartPowerShell(powershell,
-            $"while (-not (Test-Path '{startGate.Replace("'", "''")}')) { Start-Sleep -Milliseconds 50 }; " +
+            $"while (-not (Test-Path '{startGate.Replace("'", "''")}')) {{ Start-Sleep -Milliseconds 50 }}; " +
             "$child = Start-Process -FilePath $PSHOME\\powershell.exe -ArgumentList @('-NoProfile','-NonInteractive','-Command','Start-Sleep -Seconds 600') -PassThru; " +
             $"[IO.File]::WriteAllText('{marker.Replace("'", "''")}', [string]$child.Id); Start-Sleep -Seconds 600");
 
