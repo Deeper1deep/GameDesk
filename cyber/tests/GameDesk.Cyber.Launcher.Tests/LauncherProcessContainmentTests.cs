@@ -29,6 +29,7 @@ public sealed class LauncherProcessContainmentTests
         {
             using var job = WindowsKillOnCloseJob.Create();
             job.Assign(game);
+            await File.WriteAllTextAsync(startGate, "start");
 
             var deadline = DateTime.UtcNow.AddSeconds(15);
             while (!File.Exists(marker) && DateTime.UtcNow < deadline)
@@ -62,6 +63,7 @@ public sealed class LauncherProcessContainmentTests
                 catch (ArgumentException) { }
             }
             try { File.Delete(marker); } catch (IOException) { }
+            try { File.Delete(startGate); } catch (IOException) { }
         }
     }
 
