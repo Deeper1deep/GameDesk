@@ -10,7 +10,7 @@ $serverExe = Join-Path $PSScriptRoot "Server\GameDesk.Cyber.Server.exe"
 $managerExe = Join-Path $PSScriptRoot "Manager\GameDesk.Cyber.Manager.exe"
 if (-not (Test-Path $serverExe)) { throw "Server executable is missing: $serverExe" }
 if (-not (Test-Path $managerExe)) { throw "Manager executable is missing: $managerExe" }
-$bootstrapSecret = [Convert]::ToBase64String((New-CyberPackageRandomBytes -Count 48))
+$bootstrapSecret = [Convert]::ToBase64String((New-CyberBackupRandomBytes -Count 48))
 $ownerPassword = "Gd!" + [Convert]::ToBase64String((New-CyberBackupRandomBytes -Count 18)) + "a9"
 $env:GameDesk__Cyber__Network__Port = "$Port"
 $env:GameDesk__Cyber__BootstrapSecret = $bootstrapSecret
