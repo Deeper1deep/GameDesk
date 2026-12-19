@@ -19,6 +19,8 @@ public sealed class InvoiceAdjustments : Migration
             name: "RefundReason", table: "CyberPayments", type: "TEXT", maxLength: 500, nullable: true);
         migrationBuilder.AddColumn<Guid>(
             name: "RefundedByUserId", table: "CyberPayments", type: "TEXT", nullable: true);
+        migrationBuilder.AddColumn<Guid>(
+            name: "RefundShiftId", table: "CyberPayments", type: "TEXT", nullable: true);
         migrationBuilder.AddColumn<DateTimeOffset>(
             name: "CancelledAtUtc", table: "CyberPayments", type: "TEXT", nullable: true);
         migrationBuilder.AddColumn<long>(
@@ -29,6 +31,7 @@ public sealed class InvoiceAdjustments : Migration
         migrationBuilder.AddColumn<Guid>(
             name: "CancelledByUserId", table: "CyberPayments", type: "TEXT", nullable: true);
 
+        migrationBuilder.CreateIndex("IX_CyberPayments_RefundShiftId", "CyberPayments", "RefundShiftId");
         migrationBuilder.CreateIndex("IX_CyberPayments_RefundedAtUtcUnixMilliseconds",
             "CyberPayments", "RefundedAtUtcUnixMilliseconds");
         migrationBuilder.CreateIndex("IX_CyberPayments_CancelledAtUtcUnixMilliseconds",
@@ -37,12 +40,14 @@ public sealed class InvoiceAdjustments : Migration
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.DropIndex("IX_CyberPayments_RefundShiftId", "CyberPayments");
         migrationBuilder.DropIndex("IX_CyberPayments_RefundedAtUtcUnixMilliseconds", "CyberPayments");
         migrationBuilder.DropIndex("IX_CyberPayments_CancelledAtUtcUnixMilliseconds", "CyberPayments");
         migrationBuilder.DropColumn("RefundedAtUtc", "CyberPayments");
         migrationBuilder.DropColumn("RefundedAtUtcUnixMilliseconds", "CyberPayments");
         migrationBuilder.DropColumn("RefundReason", "CyberPayments");
         migrationBuilder.DropColumn("RefundedByUserId", "CyberPayments");
+        migrationBuilder.DropColumn("RefundShiftId", "CyberPayments");
         migrationBuilder.DropColumn("CancelledAtUtc", "CyberPayments");
         migrationBuilder.DropColumn("CancelledAtUtcUnixMilliseconds", "CyberPayments");
         migrationBuilder.DropColumn("CancellationReason", "CyberPayments");
