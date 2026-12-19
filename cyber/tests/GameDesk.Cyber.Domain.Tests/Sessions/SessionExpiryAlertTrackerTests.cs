@@ -44,6 +44,20 @@ public sealed class SessionExpiryAlertTrackerTests
     }
 
     [Fact]
+    public void RestoringDeliveredSchedulePreventsDuplicateAfterManagerRestart()
+    {
+        var sessionId = Guid.NewGuid();
+        var tracker = new SessionExpiryAlertTracker();
+        tracker.RestoreAlertedSchedule(sessionId, 60 * 60_000);
+
+        var decision = tracker.Evaluate(sessionId, true, 60 * 60_000, 0,
+            2 * 60_000, 5 * 60_000);
+
+        Assert.False(decision.ShouldAlert);
+        Assert.False(decision.ScheduleChanged);
+    }
+
+    [Fact]
     public void PausedSessionsDoNotAlertAndRemovedSessionsForgetTheirSchedule()
     {
         var tracker = new SessionExpiryAlertTracker();
