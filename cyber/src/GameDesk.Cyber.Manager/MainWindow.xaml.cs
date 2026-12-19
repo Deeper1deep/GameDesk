@@ -1801,6 +1801,7 @@ public partial class MainWindow : Window
         LoginButton.IsEnabled = !busy;
         CreateOwnerButton.IsEnabled = !busy;
         SavePricingButton.IsEnabled = !busy;
+        UpdateInvoiceActions();
     }
 
     private static long ToMinorUnits(decimal amount)
