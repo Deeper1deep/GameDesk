@@ -282,6 +282,7 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.HasIndex(x => new { x.ShiftId, x.PaidAtUtcUnixMilliseconds });
             entity.HasIndex(x => new { x.PaymentMethod, x.PaidAtUtcUnixMilliseconds });
             entity.HasIndex(x => x.RefundedAtUtcUnixMilliseconds);
+            entity.HasIndex(x => x.RefundShiftId);
             entity.HasIndex(x => x.CancelledAtUtcUnixMilliseconds);
         });
 
