@@ -270,3 +270,29 @@ against automatic expiry and recorded in the session event ledger with the opera
 time, active-time checkpoint, and added duration. A repeated request with the same
 idempotency key cannot add time twice; reusing that key with a different amount is
 rejected. A session can have a planned duration of up to seven days in total.
+
+
+## One-click Windows installer
+
+The Windows package now includes `GameDesk-Cyber-Setup.exe`, a self-contained .NET 10
+installer for Windows 10/11 x64. Run it normally; Windows requests administrator
+approval through UAC. It embeds the Server, Agent, Manager, and Launcher payload and
+does not invoke PowerShell or require a separately installed .NET runtime.
+
+The installer configures the Server and Agent Windows services, creates/reuses the
+LAN TLS certificate, trusts that certificate on the local PC, applies the service
+and data ACLs, opens the HTTPS firewall port only for Domain/Private profiles and
+the local subnet, installs Manager shortcuts, and registers an uninstall entry.
+Uninstall removes the services, firewall rule, shortcuts, certificate trust and
+application files. Shop data and backups under ProgramData are deliberately retained.
+
+For a new shop, leave the pairing-code field empty on the first installation. Open
+Manager, complete the shop owner setup, and create a one-time device invitation.
+Run the same Setup.exe again with that six-digit invitation to enroll this PC's
+Agent; the Agent service waits safely while no pairing code is configured. The
+Manager sign-in address is `https://SERVER-DNS-NAME:5180`. Use a DNS name resolvable
+by all shop PCs and matching the server certificate.
+
+`Start-Demo.ps1` remains unchanged for the local loopback demo. The legacy PowerShell
+installation scripts remain in the package for controlled troubleshooting and
+existing pilot workflows; they are not used by Setup.exe.
