@@ -1049,12 +1049,11 @@ app.MapGet("/api/v1/customers", async (
     CancellationToken cancellationToken) =>
 {
     var customers = await database.Customers.AsNoTracking()
-        .OrderByDescending(x => x.LastSeenAtUtc)
         .Select(x => new CyberCustomerSummaryResponse(
             x.Id, x.Name, x.PhoneNumber, x.Sessions.Count,
             x.CreatedAtUtc, x.LastSeenAtUtc))
         .ToListAsync(cancellationToken);
-    return Results.Ok(customers);
+    return Results.Ok(customers.OrderByDescending(x => x.LastSeenAtUtc).ToList());
 }).RequireAuthorization("ShopStaff");
 
 app.MapGet("/api/v1/customers/{customerId:guid}", async (
@@ -1069,7 +1068,6 @@ app.MapGet("/api/v1/customers/{customerId:guid}", async (
 
     var sessions = await database.Sessions.AsNoTracking()
         .Where(x => x.CustomerId == customerId)
-        .OrderByDescending(x => x.StartedAtUtc)
         .Select(x => new CyberCustomerSessionHistoryResponse(
             x.Id,
             database.Devices.Where(d => d.Id == x.DeviceId).Select(d => d.DisplayName).FirstOrDefault() ?? "Unknown device",
@@ -1081,6 +1079,7 @@ app.MapGet("/api/v1/customers/{customerId:guid}", async (
             database.Payments.Where(p => p.SessionId == x.Id).Select(p => (long?)p.ChangeMinor).FirstOrDefault(),
             database.Payments.Where(p => p.SessionId == x.Id).Select(p => (DateTimeOffset?)p.PaidAtUtc).FirstOrDefault()))
         .ToListAsync(cancellationToken);
+    sessions = sessions.OrderByDescending(x => x.StartedAtUtc).ToList();
 
     return Results.Ok(new CyberCustomerHistoryResponse(
         customer.Id, customer.Name, customer.PhoneNumber,
