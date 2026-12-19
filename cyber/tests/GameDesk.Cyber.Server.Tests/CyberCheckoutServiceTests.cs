@@ -387,4 +387,97 @@ public sealed class CyberCheckoutServiceTests
         return (cashier, invoice);
     }
 
+    [Fact]
+    public async Task PeriodReportTotalsRefundsAndBreaksRevenueDownByDevice()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        var options = new DbContextOptionsBuilder<CyberDbContext>().UseSqlite(connection).Options;
+        await using var database = new CyberDbContext(options);
+        await database.Database.EnsureCreatedAsync();
+
+        var day = new DateOnly(2026, 12, 19);
+        var start = new DateTimeOffset(2026, 12, 19, 8, 0, 0, TimeSpan.Zero);
+        var paidAt = new DateTimeOffset(2026, 12, 19, 10, 0, 0, TimeSpan.Zero);
+        var cashier = new CyberUser
+        {
+            UserName = "report-owner", NormalizedUserName = "REPORT-OWNER",
+            DisplayName = "Report Owner", PasswordVerifier = "test-verifier",
+            Role = CyberUserRole.Owner
+        };
+        var firstDevice = new CyberDevice
+        {
+            DeviceCode = "report-01", DisplayName = "PC Report 01", MachineName = "REPORT-01",
+            OperatingSystem = "Windows", AgentVersion = "1.0.0", LauncherVersion = "1.0.0"
+        };
+        var secondDevice = new CyberDevice
+        {
+            DeviceCode = "report-02", DisplayName = "PC Report 02", MachineName = "REPORT-02",
+            OperatingSystem = "Windows", AgentVersion = "1.0.0", LauncherVersion = "1.0.0"
+        };
+        var firstSession = new CyberSession
+        {
+            Device = firstDevice, Status = CyberSessionStatus.Completed,
+            StartedAtUtc = start, EndedAtUtc = start.AddHours(1),
+            AccumulatedActiveMilliseconds = 3_600_000, FinalPlayChargeMinor = 1_000
+        };
+        var secondSession = new CyberSession
+        {
+            Device = secondDevice, Status = CyberSessionStatus.Completed,
+            StartedAtUtc = start.AddHours(2), EndedAtUtc = start.AddHours(2.5),
+            AccumulatedActiveMilliseconds = 1_800_000, FinalPlayChargeMinor = 500
+        };
+        var shift = new CyberShift
+        {
+            OpenedByUserId = cashier.Id, OpenedAtUtc = start,
+            OpeningFloatMinor = 0, OpenShiftKey = null
+        };
+        var firstPayment = new CyberPayment
+        {
+            SessionId = firstSession.Id, ShiftId = shift.Id, CashierUserId = cashier.Id,
+            IdempotencyKey = Guid.NewGuid(), InvoiceNumber = "REPORT-INV-001",
+            PaymentMethod = "Cash", AmountMinor = 1_000, ReceivedMinor = 1_000,
+            DeviceNameSnapshot = firstDevice.DisplayName, SessionStartedAtUtc = start,
+            SessionEndedAtUtc = start.AddHours(1), ActiveMilliseconds = 3_600_000,
+            CashierDisplayNameSnapshot = cashier.DisplayName, PaidAtUtc = paidAt,
+            PaidAtUtcUnixMilliseconds = paidAt.ToUnixTimeMilliseconds()
+        };
+        var secondPayment = new CyberPayment
+        {
+            SessionId = secondSession.Id, ShiftId = shift.Id, CashierUserId = cashier.Id,
+            IdempotencyKey = Guid.NewGuid(), InvoiceNumber = "REPORT-INV-002",
+            PaymentMethod = "Card", AmountMinor = 500, ReceivedMinor = 500,
+            DeviceNameSnapshot = secondDevice.DisplayName, SessionStartedAtUtc = secondSession.StartedAtUtc,
+            SessionEndedAtUtc = secondSession.EndedAtUtc!.Value, ActiveMilliseconds = 1_800_000,
+            CashierDisplayNameSnapshot = cashier.DisplayName, PaidAtUtc = paidAt.AddMinutes(5),
+            PaidAtUtcUnixMilliseconds = paidAt.AddMinutes(5).ToUnixTimeMilliseconds(),
+            RefundedAtUtc = paidAt.AddMinutes(30),
+            RefundedAtUtcUnixMilliseconds = paidAt.AddMinutes(30).ToUnixTimeMilliseconds(),
+            RefundReason = "Report test refund", RefundedByUserId = cashier.Id
+        };
+
+        database.Users.Add(cashier);
+        database.Shifts.Add(shift);
+        database.Sessions.AddRange(firstSession, secondSession);
+        database.Payments.AddRange(firstPayment, secondPayment);
+        await database.SaveChangesAsync();
+
+        var service = new CyberReportingService(database);
+        var report = await service.GetPeriodReportAsync(day, day, CancellationToken.None);
+
+        Assert.Equal(1_500, report.TotalRevenueMinor);
+        Assert.Equal(500, report.TotalRefundsMinor);
+        Assert.Equal(1_000, report.NetRevenueMinor);
+        Assert.Equal(2, report.SessionsCount);
+        Assert.Equal(2, report.Devices.Count);
+        var first = Assert.Single(report.Devices, x => x.DeviceId == firstDevice.Id);
+        var second = Assert.Single(report.Devices, x => x.DeviceId == secondDevice.Id);
+        Assert.Equal(1_000, first.RevenueMinor);
+        Assert.Equal(1, first.SessionsCount);
+        Assert.Equal(1d, first.ActiveHours, 3);
+        Assert.Equal(0, second.RevenueMinor);
+        Assert.Equal(1, second.SessionsCount);
+        Assert.Equal(0.5d, second.ActiveHours, 3);
+    }
+
 }
