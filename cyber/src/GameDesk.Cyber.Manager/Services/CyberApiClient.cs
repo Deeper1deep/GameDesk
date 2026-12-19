@@ -62,7 +62,11 @@ public sealed record CyberDeviceCommandView(
     string? ResultMessage);
 
 public sealed record CyberCustomerSummary(Guid CustomerId, string Name, string? PhoneNumber, int SessionCount, DateTimeOffset CreatedAtUtc, DateTimeOffset LastSeenAtUtc);
-public sealed record CyberCustomerSessionHistory(Guid SessionId, string DeviceName, string Status, DateTimeOffset StartedAtUtc, DateTimeOffset? EndedAtUtc, long ActiveMilliseconds, long? AmountMinor, string? InvoiceNumber, DateTimeOffset? PaidAtUtc);
+public sealed record CyberCustomerSessionHistory(Guid SessionId, string DeviceName, string Status, DateTimeOffset StartedAtUtc, DateTimeOffset? EndedAtUtc, long ActiveMilliseconds, long? AmountMinor, string? InvoiceNumber, string? PaymentMethod, long? ReceivedMinor, long? ChangeMinor, DateTimeOffset? PaidAtUtc)
+{
+    public string AmountText => AmountMinor is { } amount ? $"{amount / 100m:N2} EGP" : "—";
+    public string PaymentText => PaymentMethod is null ? "Unpaid" : $"{PaymentMethod} • {ReceivedMinor.GetValueOrDefault() / 100m:N2} EGP";
+}
 public sealed record CyberCustomerHistory(Guid CustomerId, string Name, string? PhoneNumber, DateTimeOffset CreatedAtUtc, DateTimeOffset LastSeenAtUtc, IReadOnlyList<CyberCustomerSessionHistory> Sessions);
 
 public sealed record CyberSessionSummary(
