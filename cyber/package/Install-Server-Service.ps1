@@ -1,5 +1,5 @@
 # Install the GameDesk Cyber server as an HTTPS-only Windows Service.
-# Run from an elevated PowerShell 7 session after extracting the Windows x64 package.
+# Run from an elevated Windows PowerShell 5.1 or PowerShell 7 session after extracting the Windows x64 package.
 [CmdletBinding()]
 param(
     [string]$InstallDirectory = (Join-Path $env:ProgramFiles "GameDesk Cyber"),
@@ -18,7 +18,7 @@ function Assert-Administrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw "Run this installer from an elevated PowerShell 7 session."
+        throw "Run this installer from an elevated Windows PowerShell 5.1 or PowerShell 7 session."
     }
 }
 
@@ -31,7 +31,6 @@ function Invoke-Sc {
 }
 
 Assert-Administrator
-if ($PSVersionTable.PSVersion.Major -lt 7) { throw "PowerShell 7 or later is required." }
 if (-not (Test-Path (Join-Path $sourceServer "GameDesk.Cyber.Server.exe"))) {
     throw "Server binaries were not found beside this installer: $sourceServer"
 }
@@ -189,7 +188,7 @@ $probeContent = $probeContent.Replace("__EXE__", $serverExe).Replace("__PORT__",
 Set-Content -LiteralPath $probeScript -Value $probeContent -Encoding utf8
 $probeTaskName = "GameDeskCyberDatabaseProbe-" + [Guid]::NewGuid().ToString("N")
 try {
-    $probeAction = New-ScheduledTaskAction -Execute (Join-Path $PSHOME "pwsh.exe") -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"' -f $probeScript)
+    $probeAction = New-ScheduledTaskAction -Execute ((Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe")) -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"' -f $probeScript)
     $probePrincipal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\LOCAL SERVICE" -LogonType ServiceAccount -RunLevel Limited
     Register-ScheduledTask -TaskName $probeTaskName -Action $probeAction -Principal $probePrincipal -Force | Out-Null
     Start-ScheduledTask -TaskName $probeTaskName
