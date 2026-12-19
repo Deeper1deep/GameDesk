@@ -202,16 +202,20 @@ catch { [IO.File]::WriteAllText($result, ($_ | Out-String)); throw }
             throw "The Cyber ProgramData directory is missing the required $requiredPrincipal ACL."
         }
     }
-    foreach ($modifyPrincipal in @("NT AUTHORITY\SYSTEM", "NT AUTHORITY\LOCAL SERVICE")) {
-        $modifyMask = [System.Security.AccessControl.FileSystemRights]::Modify
-        $fullMask = [System.Security.AccessControl.FileSystemRights]::FullControl
-        $modifyRules = @($allowedDataRules | Where-Object {
-            $_.IdentityReference.Value -eq $modifyPrincipal -and
-            (($_.FileSystemRights -band $modifyMask) -eq $modifyMask -or
-             ($_.FileSystemRights -band $fullMask) -eq $fullMask)
+    $requiredRights = [ordered]@{
+        "NT AUTHORITY\SYSTEM" = [System.Security.AccessControl.FileSystemRights]::FullControl
+        "BUILTIN\Administrators" = [System.Security.AccessControl.FileSystemRights]::FullControl
+        "NT AUTHORITY\LOCAL SERVICE" = [System.Security.AccessControl.FileSystemRights]::Modify
+        "NT SERVICE\GameDeskCyberServer" = [System.Security.AccessControl.FileSystemRights]::Modify
+    }
+    foreach ($requiredEntry in $requiredRights.GetEnumerator()) {
+        $requiredMask = [System.Security.AccessControl.FileSystemRights]$requiredEntry.Value
+        $matchingRules = @($allowedDataRules | Where-Object {
+            $_.IdentityReference.Value -eq $requiredEntry.Key -and
+            (($_.FileSystemRights -band $requiredMask) -eq $requiredMask)
         })
-        if ($modifyRules.Count -eq 0) {
-            throw "The Cyber ProgramData directory is missing explicit Modify access for $modifyPrincipal."
+        if ($matchingRules.Count -eq 0) {
+            throw "The Cyber ProgramData directory is missing $requiredMask access for $($requiredEntry.Key)."
         }
     }
 
