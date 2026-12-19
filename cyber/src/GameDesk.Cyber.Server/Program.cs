@@ -1076,6 +1076,9 @@ app.MapGet("/api/v1/customers/{customerId:guid}", async (
             x.Status.ToString(), x.StartedAtUtc, x.EndedAtUtc,
             x.AccumulatedActiveMilliseconds, x.FinalPlayChargeMinor,
             database.Payments.Where(p => p.SessionId == x.Id).Select(p => p.InvoiceNumber).FirstOrDefault(),
+            database.Payments.Where(p => p.SessionId == x.Id).Select(p => p.PaymentMethod).FirstOrDefault(),
+            database.Payments.Where(p => p.SessionId == x.Id).Select(p => (long?)p.ReceivedMinor).FirstOrDefault(),
+            database.Payments.Where(p => p.SessionId == x.Id).Select(p => (long?)p.ChangeMinor).FirstOrDefault(),
             database.Payments.Where(p => p.SessionId == x.Id).Select(p => (DateTimeOffset?)p.PaidAtUtc).FirstOrDefault()))
         .ToListAsync(cancellationToken);
 
