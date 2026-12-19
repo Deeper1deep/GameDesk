@@ -98,7 +98,7 @@ public sealed class CyberSessionLifecycleServiceTests
     {
         var databasePath = Path.Combine(Path.GetTempPath(), $"cyber-customer-history-{Guid.NewGuid():N}.db");
         var options = new DbContextOptionsBuilder<CyberDbContext>()
-            .UseSqlite($"Data Source={databasePath}")
+            .UseSqlite(new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString())
             .Options;
 
         try
