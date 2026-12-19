@@ -292,7 +292,7 @@ internal static class Program
         key.SetValue("Publisher", "GameDesk");
         key.SetValue("InstallLocation", InstallRoot);
         key.SetValue("CertificateThumbprint", thumbprint);
-        key.SetValue("UninstallString", $"\"{Environment.ProcessPath}\" --uninstall");
+        key.SetValue("UninstallString", $"\"{Path.Combine(InstallRoot, "GameDesk-Cyber-Setup.exe")}\" --uninstall");
         key.SetValue("NoModify", 1, Microsoft.Win32.RegistryValueKind.DWord);
         key.SetValue("NoRepair", 1, Microsoft.Win32.RegistryValueKind.DWord);
     }
@@ -324,7 +324,7 @@ internal static class Program
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                Arguments = $"/c timeout /t 2 /nobreak > nul & rmdir /s /q \\"{InstallRoot}\\""
+                Arguments = $"/c timeout /t 2 /nobreak > nul & rmdir /s /q \"{InstallRoot}\""
             };
             Process.Start(cleanup);
         }
