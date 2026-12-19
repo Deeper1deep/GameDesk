@@ -134,6 +134,44 @@ internal static class Program
         }
     }
 
+    private static void WaitForServerReadyAndBootstrap(string host, int port, string thumbprint, string ownerUserName, string ownerDisplayName, string ownerPassword)
+    {
+        using var handler = new HttpClientHandler
+        {
+            ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
+                certificate is not null && string.Equals(certificate.GetCertHashString(), thumbprint, StringComparison.OrdinalIgnoreCase)
+        };
+        using var client = new HttpClient(handler)
+        {
+            BaseAddress = new Uri($"https://{host}:{port}/"),
+            Timeout = TimeSpan.FromSeconds(3)
+        };
+        var ready = false;
+        for (var attempt = 0; attempt < 45; attempt++)
+        {
+            try
+            {
+                using var response = client.GetAsync("health/ready").GetAwaiter().GetResult();
+                if (response.IsSuccessStatusCode) { ready = true; break; }
+            }
+            catch (HttpRequestException) { }
+            catch (TaskCanceledException) { }
+            Thread.Sleep(1000);
+        }
+        if (!ready) throw new InvalidOperationException("خدمة السيرفر لم تصل إلى حالة Ready خلال 45 ثانية.");
+
+        using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServerService}");
+        var values = key?.GetValue("Environment") as string[] ?? [];
+        var prefix = "GameDesk__Cyber__BootstrapSecret=";
+        var entry = values.FirstOrDefault(value => value.StartsWith(prefix, StringComparison.Ordinal));
+        var secret = entry is null ? throw new InvalidOperationException("مفتاح إعداد المالك الأول غير موجود.") : entry[prefix.Length..];
+        var request = new { bootstrapSecret = secret, userName = ownerUserName, displayName = ownerDisplayName, password = ownerPassword };
+        using var response = client.PostAsJsonAsync("api/v1/auth/bootstrap", request).GetAwaiter().GetResult();
+        if (response.StatusCode == System.Net.HttpStatusCode.Conflict) return;
+        if (!response.IsSuccessStatusCode)
+            throw new InvalidOperationException("تعذر إنشاء حساب المالك الأول. استجابة السيرفر: " + (int)response.StatusCode);
+    }
+
     private static X509Certificate2 EnsureServerCertificate(string dnsName)
     {
         using var store = new X509Store(StoreName.My, StoreLocation.LocalMachine);
