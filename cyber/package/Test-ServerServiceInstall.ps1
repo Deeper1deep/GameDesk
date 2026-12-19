@@ -42,7 +42,7 @@ try {
 
     Copy-Item -LiteralPath $installerSource -Destination (Join-Path $packageRoot "Install-Server-Service.ps1")
     Copy-Item -LiteralPath $trustInstallerSource -Destination (Join-Path $packageRoot "Install-Server-Trust.ps1")
-    foreach ($backupScript in @("CyberBackup.Common.ps1", "Backup-Cyber.ps1", "Test-CyberBackup.ps1", "Restore-Cyber.ps1")) {
+    foreach ($backupScript in @("CyberBackup.Compatibility.ps1", "CyberBackup.Common.ps1", "Backup-Cyber.ps1", "Test-CyberBackup.ps1", "Restore-Cyber.ps1")) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $backupScript) -Destination (Join-Path $packageRoot $backupScript)
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Get-CyberDiagnostics.ps1") -Destination (Join-Path $packageRoot "Get-CyberDiagnostics.ps1")
