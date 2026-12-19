@@ -94,7 +94,7 @@ public sealed record CyberInvoice(
 
 public sealed record CyberShift(
     Guid? ShiftId, bool IsOpen, string? OpenedBy, DateTimeOffset? OpenedAtUtc,
-    long OpeningFloatMinor, long CashPaymentsMinor, long CashExpensesMinor,
+    long OpeningFloatMinor, long CashPaymentsMinor, long CashRefundsMinor, long CashExpensesMinor,
     long ExpectedCashMinor, DateTimeOffset? ClosedAtUtc,
     long? CountedCashMinor, long? CashDifferenceMinor);
 
