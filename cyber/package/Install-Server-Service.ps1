@@ -110,16 +110,24 @@ Invoke-Sc description $serviceName "GameDesk Cyber local shop management API and
 Invoke-Sc failure $serviceName 'reset=' '86400' 'actions=' 'restart/5000/restart/30000/restart/60000'
 Invoke-Sc failureflag $serviceName 1
 
-# Grant the dedicated service SID access only to its data root and certificate private key.
-$dataRoot = Join-Path $env:ProgramData "GameDesk\Cyber"
+# Protect the complete ProgramData\\GameDesk tree, not only Cyber.
+$dataRoot = Join-Path $env:ProgramData "GameDesk\\Cyber"
+$programDataRoot = Join-Path $env:ProgramData "GameDesk"
 New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
-# Remove inherited permissions (including BUILTIN\\Users:Read) and replace all
-# explicit grants with only SYSTEM, local Administrators, and this service SID.
-# Well-known SIDs avoid localized group-name differences on non-English Windows.
-& icacls.exe $dataRoot /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-19:(OI)(CI)M" "$($serviceSid):(OI)(CI)M" /T /C | Out-Null
-if ($LASTEXITCODE -ne 0) { throw "Could not restrict the server service data directory ACL." }
-# LocalService is the configured logon identity; the service SID is an additional
-# per-service identity in its token. Grant both explicitly, without restoring Users.
+# Remove inherited Users access and apply explicit ACLs recursively. Existing
+# database, -wal and -shm files are included by /T; future children inherit OI/CI.
+& icacls.exe $programDataRoot /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)M" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-19:(OI)(CI)M" "$($serviceSid):(OI)(CI)M" /T /C | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Could not restrict the GameDesk ProgramData tree ACL." }
+foreach ($databaseFile in @(
+    (Join-Path $dataRoot "gamedesk-cyber.db"),
+    (Join-Path $dataRoot "gamedesk-cyber.db-wal"),
+    (Join-Path $dataRoot "gamedesk-cyber.db-shm")
+)) {
+    if (Test-Path -LiteralPath $databaseFile -PathType Leaf) {
+        & icacls.exe $databaseFile /inheritance:r /grant:r "*S-1-5-18:M" "*S-1-5-32-544:F" "*S-1-5-19:M" "$($serviceSid):M" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not secure SQLite database file: $databaseFile" }
+    }
+}
 & icacls.exe $privateKeyPath /grant "*S-1-5-19:R" "$($serviceSid):R" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "Could not grant the server service access to its TLS private key." }
 
@@ -136,6 +144,57 @@ New-ItemProperty -Path $serviceKey -Name Environment -PropertyType MultiString -
 $firewallRule = "GameDesk Cyber HTTPS $Port"
 Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
 New-NetFirewallRule -DisplayName $firewallRule -Description "HTTPS access to the GameDesk Cyber server from the local shop subnet only." -Direction Inbound -Action Allow -Protocol TCP -LocalPort $Port -RemoteAddress LocalSubnet -Profile Domain,Private | Out-Null
+
+# Verify SQLite access under the actual LocalService identity before SCM startup.
+$probeRoot = Join-Path $env:TEMP ("GameDeskCyberDbProbe-" + [Guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Force -Path $probeRoot | Out-Null
+& icacls.exe $probeRoot /grant "*S-1-5-19:(OI)(CI)M" | Out-Null
+$probeScript = Join-Path $probeRoot "Probe-Database.ps1"
+$probeResult = Join-Path $probeRoot "result.txt"
+$probeStdout = Join-Path $probeRoot "stdout.log"
+$probeStderr = Join-Path $probeRoot "stderr.log"
+$probeContent = @'
+$ErrorActionPreference = "Stop"
+$exe = "__EXE__"
+$stdout = "__OUT__"
+$stderr = "__ERR__"
+$result = "__RESULT__"
+try {
+    $env:GameDesk__Cyber__Network__Mode = "Loopback"
+    $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    Start-Sleep -Seconds 12
+    $process.Refresh()
+    if ($process.HasExited) { throw "Server exited before SQLite probe completed; exit=$($process.ExitCode)" }
+    [IO.File]::WriteAllText($result, "PASS: LocalService opened and migrated SQLite database.")
+    Stop-Process -Id $process.Id -Force
+}
+catch {
+    [IO.File]::WriteAllText($result, ($_ | Out-String))
+    throw
+}
+'@
+$probeContent = $probeContent.Replace("__EXE__", $serverExe).Replace("__OUT__", $probeStdout).Replace("__ERR__", $probeStderr).Replace("__RESULT__", $probeResult)
+Set-Content -LiteralPath $probeScript -Value $probeContent -Encoding utf8
+$probeTaskName = "GameDeskCyberDatabaseProbe-" + [Guid]::NewGuid().ToString("N")
+try {
+    $probeAction = New-ScheduledTaskAction -Execute (Join-Path $PSHOME "pwsh.exe") -Argument ('-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}"' -f $probeScript)
+    $probePrincipal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\LOCAL SERVICE" -LogonType ServiceAccount -RunLevel Limited
+    Register-ScheduledTask -TaskName $probeTaskName -Action $probeAction -Principal $probePrincipal -Force | Out-Null
+    Start-ScheduledTask -TaskName $probeTaskName
+    $probeDeadline = (Get-Date).AddSeconds(45)
+    do { Start-Sleep -Milliseconds 500; $probeState = (Get-ScheduledTask -TaskName $probeTaskName).State } while ($probeState -eq "Running" -and (Get-Date) -lt $probeDeadline)
+    if (-not (Test-Path -LiteralPath $probeResult)) { throw "LocalService database probe produced no result. Task state: $probeState" }
+    $probeText = Get-Content -LiteralPath $probeResult -Raw
+    if (-not $probeText.StartsWith("PASS:")) {
+        $outText = Get-Content -LiteralPath $probeStdout -Raw -ErrorAction SilentlyContinue
+        $errText = Get-Content -LiteralPath $probeStderr -Raw -ErrorAction SilentlyContinue
+        throw "LocalService database probe failed: $probeText STDOUT: $outText STDERR: $errText"
+    }
+}
+finally {
+    Unregister-ScheduledTask -TaskName $probeTaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $probeRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 Start-Service -Name $serviceName
 (Get-Service -Name $serviceName).WaitForStatus("Running", [TimeSpan]::FromSeconds(30))
