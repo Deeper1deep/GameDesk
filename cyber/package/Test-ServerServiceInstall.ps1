@@ -84,21 +84,22 @@ foreach ($entry in $serviceEnvironment) {
     $separator = $entry.IndexOf("=")
     if ($separator -gt 0) { [Environment]::SetEnvironmentVariable($entry.Substring(0, $separator), $entry.Substring($separator + 1), "Process") }
 }
-$exe = $env:GD_CYBER_PROBE_EXE
+$probeRoot = $PSScriptRoot
+$installRoot = Join-Path (Split-Path -Parent $probeRoot) "Installed"
+$exe = Join-Path $installRoot "Server\GameDesk.Cyber.Server.exe"
+$stdout = Join-Path $probeRoot "server.stdout.log"
+$stderr = Join-Path $probeRoot "server.stderr.log"
+$result = Join-Path $probeRoot "server.result.log"
 try {
-    $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru -RedirectStandardOutput $env:GD_CYBER_PROBE_STDOUT -RedirectStandardError $env:GD_CYBER_PROBE_STDERR
+    $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     Start-Sleep -Seconds 15
     $process.Refresh()
-    if ($process.HasExited) { [IO.File]::WriteAllText($env:GD_CYBER_PROBE_RESULT, "Exited with code $($process.ExitCode)") }
+    if ($process.HasExited) { [IO.File]::WriteAllText($result, "Exited with code $($process.ExitCode)") }
     else { [IO.File]::WriteAllText($env:GD_CYBER_PROBE_RESULT, "Still running after 15 seconds; stopping diagnostic process."); Stop-Process -Id $process.Id -Force }
 }
 catch { [IO.File]::WriteAllText($env:GD_CYBER_PROBE_RESULT, ($_ | Out-String)); throw }
 '@
         Set-Content -LiteralPath $probeScript -Value $probeContent -Encoding utf8
-        $env:GD_CYBER_PROBE_EXE = Join-Path $installRoot "Server\GameDesk.Cyber.Server.exe"
-        $env:GD_CYBER_PROBE_STDOUT = $probeStdout
-        $env:GD_CYBER_PROBE_STDERR = $probeStderr
-        $env:GD_CYBER_PROBE_RESULT = $probeResult
         $taskName = "GameDeskCyberLocalServiceProbe-" + [Guid]::NewGuid().ToString("N")
         try {
             $action = New-ScheduledTaskAction -Execute (Join-Path $PSHOME "pwsh.exe") -Argument ("-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"{0}`"" -f $probeScript)
@@ -111,7 +112,6 @@ catch { [IO.File]::WriteAllText($env:GD_CYBER_PROBE_RESULT, ($_ | Out-String)); 
         }
         catch { Write-Host "LocalService direct EXE probe could not run: $($_ | Out-String)" -ForegroundColor Red }
         finally {
-            foreach ($name in @("GD_CYBER_PROBE_EXE","GD_CYBER_PROBE_STDOUT","GD_CYBER_PROBE_STDERR","GD_CYBER_PROBE_RESULT")) { Remove-Item ("Env:" + $name) -ErrorAction SilentlyContinue }
             Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
         }
         if (Test-Path $probeResult) { Write-Host "LocalService probe result: $(Get-Content -LiteralPath $probeResult -Raw)" }
