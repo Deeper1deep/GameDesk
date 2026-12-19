@@ -112,6 +112,12 @@ public sealed record CyberDailyReport(
     long CashExpensesMinor, long TotalRefundsMinor, long TotalCancelledMinor,
     long NetRevenueMinor, int PaidSessionsCount);
 
+public sealed record CyberDevicePeriodReport(
+    Guid DeviceId, string DeviceName, long RevenueMinor, int SessionsCount, double ActiveHours);
+public sealed record CyberPeriodReport(
+    DateOnly FromDate, DateOnly ToDate, long TotalRevenueMinor, long TotalRefundsMinor,
+    long NetRevenueMinor, int SessionsCount, IReadOnlyList<CyberDevicePeriodReport> Devices);
+
 public sealed record CyberManagedUser(
     Guid Id, string UserName, string DisplayName, string Role, bool IsEnabled,
     DateTimeOffset CreatedAtUtc, DateTimeOffset? LastLoginAtUtc);
@@ -478,6 +484,12 @@ public sealed class CyberApiClient : IDisposable
         DateOnly date, CancellationToken cancellationToken = default) =>
         GetAuthorizedAsync<CyberDailyReport>(
             $"api/v1/reports/day?date={date:yyyy-MM-dd}", cancellationToken);
+
+    public Task<CyberPeriodReport> GetPeriodReportAsync(
+        DateOnly fromDate, DateOnly toDate, CancellationToken cancellationToken = default) =>
+        GetAuthorizedAsync<CyberPeriodReport>(
+            $"api/v1/reports/period?fromDate={fromDate:yyyy-MM-dd}&toDate={toDate:yyyy-MM-dd}",
+            cancellationToken);
 
     public Task<IReadOnlyList<CyberManagedUser>> GetManagedUsersAsync(
         CancellationToken cancellationToken = default) =>
