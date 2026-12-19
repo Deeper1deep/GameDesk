@@ -565,6 +565,9 @@ public partial class MainWindow : Window
         foreach (var session in sessions)
             _sessions.Add(new SessionRow(session));
 
+        SessionAlertsEmptyText.Visibility = _sessionAlerts.Count == 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
         var alertByDevice = _sessionAlerts.ToDictionary(x => x.DeviceId);
         foreach (var device in _devices)
             device.SetExpiryAlert(alertByDevice.TryGetValue(device.Id, out var alert) ? alert : null);
