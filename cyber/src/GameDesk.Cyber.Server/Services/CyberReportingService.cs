@@ -1,4 +1,3 @@
-using GameDesk.Cyber.Server.Domain;
 using GameDesk.Cyber.Server.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -51,7 +50,6 @@ public sealed class CyberReportingService(CyberDbContext database)
             .Select(device =>
             {
                 var deviceSessions = periodSessions.Where(x => x.DeviceId == device.Id).ToArray();
-                var deviceSessionIds = deviceSessions.Select(x => x.Id).ToHashSet();
                 var revenue = periodPayments.Where(x =>
                     sessionDevices.TryGetValue(x.SessionId, out var deviceId) && deviceId == device.Id)
                     .Sum(x => x.AmountMinor);
