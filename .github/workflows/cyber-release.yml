@@ -1,0 +1,49 @@
+name: Publish Cyber Windows package as release asset
+
+# Manual only. Takes the newest successful Windows package artifact built from
+# main and publishes it as a downloadable asset on the Cyber test release tag,
+# so the package has a permanent direct download link that needs no sign-in.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    name: Publish package asset
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: cyber-package-test-2026-12-19
+    steps:
+      - name: Download the newest Windows package artifact from main
+        run: |
+          set -euo pipefail
+          run_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/cyber-package.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].id')
+          if [ -z "$run_id" ] || [ "$run_id" = "null" ]; then
+            echo "No successful Cyber package run found on main." >&2
+            exit 1
+          fi
+          echo "Using Cyber package run ${run_id}"
+          gh run download "$run_id" --repo "${GITHUB_REPOSITORY}" --name GameDesk-Cyber-Windows-x64-Test --dir out
+          ls -l out
+
+      - name: Create or update the release with the package asset
+        run: |
+          set -euo pipefail
+          asset=$(find out -maxdepth 1 -name '*.zip' -type f | head -n 1)
+          if [ -z "$asset" ]; then
+            echo "Package ZIP was not found in the downloaded artifact." >&2
+            exit 1
+          fi
+          echo "Publishing ${asset}"
+          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$asset" --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "$TAG" "$asset" --repo "${GITHUB_REPOSITORY}" \
+              --title "GameDesk Cyber Windows test package" \
+              --notes "Windows x64 test package built from main. Direct download: GameDesk-Cyber-Windows-x64-Test.zip"
+          fi
+          gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[] | "\(.name) \(.size) \(.url)"'
