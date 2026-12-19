@@ -14,7 +14,7 @@ public static class GameDeskCyberCryptoCompat {
  [DllImport("bcrypt.dll",CharSet=CharSet.Unicode)] private static extern int BCryptGetProperty(IntPtr h,string p,[Out] byte[] b,int n,out int got,int flags);
  [DllImport("bcrypt.dll")] private static extern int BCryptGenerateSymmetricKey(IntPtr h,out IntPtr k,[In,Out] byte[] obj,int objLen,byte[] secret,int secretLen,int flags);
  [DllImport("bcrypt.dll")] private static extern int BCryptEncrypt(IntPtr k,byte[] input,int inputLen,ref AuthInfo info,IntPtr padding,int paddingLen,[Out] byte[] output,int outputLen,out int written,int flags);
- [DllImport("bcrypt.dll")] private static extern int BCryptDecrypt(IntPtr k,byte[] input,int inputLen,ref AuthInfo info,IntPtr padding,int paddingLen,byte[] output,int outputLen,out int written,int flags);
+ [DllImport("bcrypt.dll")] private static extern int BCryptDecrypt(IntPtr k,byte[] input,int inputLen,ref AuthInfo info,IntPtr padding,int paddingLen,[Out] byte[] output,int outputLen,out int written,int flags);
  [DllImport("bcrypt.dll")] private static extern int BCryptDestroyKey(IntPtr k);
  [DllImport("bcrypt.dll")] private static extern int BCryptCloseAlgorithmProvider(IntPtr h,int flags);
  private static void Check(int s,string op){if(s!=0)throw new CryptographicException(op+" failed (NTSTATUS 0x"+s.ToString("X8")+").");}
