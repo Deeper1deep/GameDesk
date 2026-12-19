@@ -39,8 +39,24 @@ jobs:
             }
           }
           Write-Host ("Windows PowerShell 5.1 parsed all {0} Cyber package scripts." -f $packageScripts.Count)
-          & (Join-Path $PWD "cyber/package/Test-CyberBackupEncryption.ps1")
+          & (Join-Path $PWD "cyber/package/Test-CyberBackupEncryption.ps1") -InteropOutputPath (Join-Path $env:RUNNER_TEMP "cyber-backup-created-by-powershell-51.gdbak")
           if ($LASTEXITCODE -ne 0) { throw "Encrypted backup regression test failed under Windows PowerShell 5.1." }
+      - name: Verify encrypted backup interoperability with PowerShell 7
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $fixture51 = Join-Path $env:RUNNER_TEMP "cyber-backup-created-by-powershell-51.gdbak"
+          $fixture7 = Join-Path $env:RUNNER_TEMP "cyber-backup-created-by-powershell-7.gdbak"
+          if (-not (Test-Path -LiteralPath $fixture51 -PathType Leaf)) { throw "PowerShell 5.1 did not produce its encrypted backup fixture." }
+          & (Join-Path $PWD "cyber/package/Test-CyberBackupEncryption.ps1") -InteropInputPath $fixture51 -InteropOutputPath $fixture7
+          if (-not (Test-Path -LiteralPath $fixture7 -PathType Leaf)) { throw "PowerShell 7 did not produce its encrypted backup fixture." }
+      - name: Verify PowerShell 5.1 reads PowerShell 7 encrypted backups
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $fixture7 = Join-Path $env:RUNNER_TEMP "cyber-backup-created-by-powershell-7.gdbak"
+          if (-not (Test-Path -LiteralPath $fixture7 -PathType Leaf)) { throw "PowerShell 7 encrypted backup fixture is missing." }
+          & (Join-Path $PWD "cyber/package/Test-CyberBackupEncryption.ps1") -InteropInputPath $fixture7
       - name: Restore all Cyber projects for Windows x64
         working-directory: cyber
         shell: pwsh
