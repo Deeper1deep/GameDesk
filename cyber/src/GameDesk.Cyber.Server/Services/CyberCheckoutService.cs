@@ -248,6 +248,16 @@ public sealed class CyberCheckoutService(
         var now = timeProvider.GetUtcNow();
         if (refund)
         {
+            if (payment.PaymentMethod == "Cash")
+            {
+                var refundShift = await database.Shifts.SingleOrDefaultAsync(
+                    x => x.OpenShiftKey == 1, cancellationToken);
+                if (refundShift is null)
+                    throw new CheckoutServiceException(
+                        CheckoutServiceError.ShiftNotOpen,
+                        "Open a cashier shift before refunding a cash invoice.");
+                payment.RefundShiftId = refundShift.Id;
+            }
             payment.RefundedAtUtc = now;
             payment.RefundedAtUtcUnixMilliseconds = now.ToUnixTimeMilliseconds();
             payment.RefundReason = cleanReason;
@@ -363,7 +373,7 @@ public sealed class CyberCheckoutService(
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
         var cashRefunds = await database.Payments
-            .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash" && x.RefundedAtUtc != null)
+            .Where(x => x.RefundShiftId == shift.Id && x.PaymentMethod == "Cash" && x.RefundedAtUtc != null)
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
         var cashExpenses = await database.Expenses
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")
