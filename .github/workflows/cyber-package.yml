@@ -3,6 +3,7 @@ name: GameDesk Cyber Test Package (Backup Restore Diagnostics v7)
 on:
   push:
     branches:
+      - main
       - feature/cyber-foundation
       - feature/cyber-depot-session-privacy
     paths:
