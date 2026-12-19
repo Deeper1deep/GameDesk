@@ -202,6 +202,15 @@ catch { [IO.File]::WriteAllText($result, ($_ | Out-String)); throw }
             throw "The Cyber ProgramData directory is missing the required $requiredPrincipal ACL."
         }
     }
+    foreach ($modifyPrincipal in @("NT AUTHORITY\\SYSTEM", "NT AUTHORITY\\LOCAL SERVICE")) {
+        $modifyRules = @($allowedDataRules | Where-Object {
+            $_.IdentityReference.Value -eq $modifyPrincipal -and
+            (($_.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Modify) -eq [System.Security.AccessControl.FileSystemRights]::Modify)
+        })
+        if ($modifyRules.Count -eq 0) {
+            throw "The Cyber ProgramData directory is missing explicit Modify access for $modifyPrincipal."
+        }
+    }
 
     $firewall = Get-NetFirewallRule -DisplayName $firewallRule -ErrorAction Stop
     if ($firewall.Direction -ne "Inbound" -or $firewall.Action -ne "Allow") {
