@@ -371,18 +371,24 @@ internal sealed class SetupForm : Form
     private readonly TextBox host = new() { Text = Environment.MachineName, Width = 260 };
     private readonly TextBox code = new() { MaxLength = 6, Width = 100 };
     private readonly TextBox device = new() { Text = Environment.MachineName, Width = 260 };
+    private readonly TextBox ownerUser = new() { Text = "owner", Width = 260 };
+    private readonly TextBox ownerDisplay = new() { Text = "Shop Owner", Width = 260 };
+    private readonly TextBox ownerPassword = new() { Width = 260, UseSystemPasswordChar = true };
     private readonly NumericUpDown port = new() { Minimum = 1024, Maximum = 65535, Value = 5180, Width = 100 };
 
     public string ServerHost => host.Text.Trim();
     public string PairingCode => code.Text.Trim();
     public string DeviceName => device.Text.Trim();
+    public string OwnerUserName => ownerUser.Text.Trim();
+    public string OwnerDisplayName => ownerDisplay.Text.Trim();
+    public string OwnerPassword => ownerPassword.Text;
     public int Port => (int)port.Value;
 
     public SetupForm()
     {
         Text = "تثبيت GameDesk Cyber";
         Width = 470;
-        Height = 330;
+        Height = 440;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -394,13 +400,16 @@ internal sealed class SetupForm : Form
         AddRow(layout, 1, "منفذ HTTPS:", port);
         AddRow(layout, 2, "كود ربط الجهاز:", code);
         AddRow(layout, 3, "اسم الجهاز:", device);
-        var note = new Label { Text = "اترك كود الربط فارغًا للتثبيت الأول، ثم أنشئ دعوة من Manager وأعد تشغيل Setup.exe بالكود لربط Agent. سيتم تثبيت السيرفر والخدمات وManager والLauncher.", AutoSize = true, MaximumSize = new Size(390, 65) };
-        layout.Controls.Add(note, 0, 4); layout.SetColumnSpan(note, 2);
+        AddRow(layout, 4, "اسم دخول المالك:", ownerUser);
+        AddRow(layout, 5, "اسم المالك:", ownerDisplay);
+        AddRow(layout, 6, "كلمة مرور المالك:", ownerPassword);
+        var note = new Label { Text = "اترك كود الربط فارغًا للتثبيت الأول. سيتم إنشاء حساب المالك تلقائيًا؛ بعد فتح Manager أنشئ دعوة للجهاز ثم أعد تشغيل Setup.exe بالكود لإكمال ربط Agent.", AutoSize = true, MaximumSize = new Size(390, 65) };
+        layout.Controls.Add(note, 0, 7); layout.SetColumnSpan(note, 2);
         var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
         var install = new Button { Text = "تثبيت", DialogResult = DialogResult.OK, AutoSize = true };
         var cancel = new Button { Text = "إلغاء", DialogResult = DialogResult.Cancel, AutoSize = true };
         buttons.Controls.Add(install); buttons.Controls.Add(cancel);
-        layout.Controls.Add(buttons, 0, 5); layout.SetColumnSpan(buttons, 2);
+        layout.Controls.Add(buttons, 0, 8); layout.SetColumnSpan(buttons, 2);
         Controls.Add(layout);
         AcceptButton = install;
         CancelButton = cancel;
