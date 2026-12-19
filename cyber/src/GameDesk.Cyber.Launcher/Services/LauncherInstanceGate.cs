@@ -4,37 +4,32 @@ namespace GameDesk.Cyber.Launcher.Services;
 
 public static class LauncherInstanceGate
 {
-    private static readonly string UiMutexName =
-        $@"Local\GameDeskCyberLauncher-{Environment.UserName}";
+    private static readonly string UiRunningEventName =
+        $@"Local\GameDeskCyberLauncherRunning-{Environment.UserName}";
     private static readonly string StartMutexName =
         $@"Local\GameDeskCyberLauncherStart-{Environment.UserName}";
     private static readonly string ActivationEventName =
         $@"Local\GameDeskCyberLauncherActivate-{Environment.UserName}";
 
-    public static Mutex? TryAcquireUiMutex()
+    public static EventWaitHandle? TryCreateUiRunningSignal(out bool createdNew)
     {
-        var mutex = new Mutex(true, UiMutexName, out var createdNew);
+        var signal = new EventWaitHandle(true, EventResetMode.ManualReset, UiRunningEventName, out createdNew);
         if (createdNew)
-            return mutex;
+            return signal;
 
-        mutex.Dispose();
+        signal.Dispose();
         return null;
     }
 
     public static bool IsUiRunning()
     {
-        using var mutex = new Mutex(false, UiMutexName);
         try
         {
-            if (!mutex.WaitOne(0))
-                return true;
-
-            mutex.ReleaseMutex();
-            return false;
+            using var signal = EventWaitHandle.OpenExisting(UiRunningEventName);
+            return signal.WaitOne(0);
         }
-        catch (AbandonedMutexException)
+        catch (WaitHandleCannotBeOpenedException)
         {
-            mutex.ReleaseMutex();
             return false;
         }
     }
