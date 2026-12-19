@@ -68,8 +68,8 @@ internal static class Program
             host.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '-')) ||
             host.StartsWith('.') || host.EndsWith('.'))
             throw new InvalidOperationException("اكتب اسم DNS صالح للسيرفر.");
-        if (pairingCode.Length != 6 || pairingCode.Any(c => !char.IsAsciiDigit(c)))
-            throw new InvalidOperationException("كود الربط يجب أن يتكون من 6 أرقام.");
+        if (pairingCode.Length != 0 && (pairingCode.Length != 6 || pairingCode.Any(c => !char.IsAsciiDigit(c))))
+            throw new InvalidOperationException("كود الربط يجب أن يكون فارغًا أو مكونًا من 6 أرقام.");
         if (string.IsNullOrWhiteSpace(deviceName) || deviceName.Length > 80)
             throw new InvalidOperationException("اسم الجهاز غير صالح.");
 
@@ -349,7 +349,7 @@ internal sealed class SetupForm : Form
         AddRow(layout, 1, "منفذ HTTPS:", port);
         AddRow(layout, 2, "كود ربط الجهاز:", code);
         AddRow(layout, 3, "اسم الجهاز:", device);
-        var note = new Label { Text = "يجب إنشاء كود ربط صالح من Manager قبل التثبيت. سيتم تثبيت السيرفر والخدمات وManager والLauncher.", AutoSize = true, MaximumSize = new Size(390, 55) };
+        var note = new Label { Text = "اترك كود الربط فارغًا للتثبيت الأول، ثم أنشئ دعوة من Manager وأعد تشغيل Setup.exe بالكود لربط Agent. سيتم تثبيت السيرفر والخدمات وManager والLauncher.", AutoSize = true, MaximumSize = new Size(390, 65) };
         layout.Controls.Add(note, 0, 4); layout.SetColumnSpan(note, 2);
         var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
         var install = new Button { Text = "تثبيت", DialogResult = DialogResult.OK, AutoSize = true };
