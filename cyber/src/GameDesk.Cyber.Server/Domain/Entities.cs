@@ -154,6 +154,7 @@ public sealed class CyberPayment
     public long RefundedAtUtcUnixMilliseconds { get; set; }
     public string? RefundReason { get; set; }
     public Guid? RefundedByUserId { get; set; }
+    public Guid? RefundShiftId { get; set; }
     public DateTimeOffset? CancelledAtUtc { get; set; }
     public long CancelledAtUtcUnixMilliseconds { get; set; }
     public string? CancellationReason { get; set; }
