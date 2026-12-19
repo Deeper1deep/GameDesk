@@ -4,10 +4,14 @@ if (-not ("GameDeskCyberCryptoCompat" -as [type])) {
 $source = @'
 using System;
 using System.IO;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 public static class GameDeskCyberCryptoCompat {
+ public static string ExpectedCertificateThumbprint { get; set; }
+ public static bool ValidateServerCertificate(object sender,X509Certificate certificate,X509Chain chain,SslPolicyErrors errors){string expected=ExpectedCertificateThumbprint;return certificate!=null&&!String.IsNullOrWhiteSpace(expected)&&String.Equals(certificate.GetCertHashString(),expected,StringComparison.OrdinalIgnoreCase);}
  [StructLayout(LayoutKind.Sequential)] private struct AuthInfo { public int cbSize,dwInfoVersion; public IntPtr pbNonce; public int cbNonce; public IntPtr pbAuthData; public int cbAuthData; public IntPtr pbTag; public int cbTag; public IntPtr pbMacContext; public int cbMacContext,cbAAD; public long cbData; public int dwFlags; }
  [DllImport("bcrypt.dll",CharSet=CharSet.Unicode)] private static extern int BCryptOpenAlgorithmProvider(out IntPtr h,string id,string impl,int flags);
  [DllImport("bcrypt.dll",CharSet=CharSet.Unicode)] private static extern int BCryptSetProperty(IntPtr h,string p,byte[] b,int n,int flags);
