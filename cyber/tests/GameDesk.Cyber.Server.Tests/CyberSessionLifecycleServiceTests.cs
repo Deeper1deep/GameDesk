@@ -49,6 +49,146 @@ public sealed class CyberSessionLifecycleServiceTests
     }
 
     [Fact]
+    public async Task StartingNamedCustomerSessionPersistsCustomerAndPhoneForHistory()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var now = DateTimeOffset.UtcNow;
+        var owner = CreateOwner();
+        var device = CreateDevice("customer-history-persistence");
+        device.Status = CyberDeviceStatus.Online;
+        database.Users.Add(owner);
+        database.Devices.Add(device);
+        database.PricingSettings.Add(new CyberPricingSettings
+        {
+            Id = 1, HourlyRateMinor = 6000, MinimumChargeMinor = 100,
+            RoundingBucketMilliseconds = 60_000, RoundingMode = "Nearest"
+        });
+        database.Shifts.Add(new CyberShift
+        {
+            OpenedByUserId = owner.Id, OpenedAtUtc = now,
+            OpeningFloatMinor = 0, OpenShiftKey = 1
+        });
+        await database.SaveChangesAsync();
+
+        var service = new CyberSessionService(database,
+            new FakeTimeSource(now.ToUnixTimeMilliseconds(), 10_000, 11), TimeProvider.System);
+        var started = await service.StartAsync(
+            device.Id, "  Alex Customer  ", "+1 212 555 0100",
+            60 * 60_000, Guid.NewGuid(), owner.Id, CancellationToken.None);
+
+        var customer = await database.Customers.SingleAsync();
+        var session = await database.Sessions.SingleAsync();
+        Assert.Equal("Alex Customer", customer.Name);
+        Assert.Equal("+1 212 555 0100", customer.PhoneNumber);
+        Assert.Equal(customer.Id, session.CustomerId);
+        Assert.Equal("Alex Customer", started.CustomerName);
+
+        // Customer identity is retained even when the active-session label is cleared
+        // as part of disposable customer-profile cleanup.
+        session.CustomerName = null;
+        await database.SaveChangesAsync();
+        var persisted = await database.Customers.AsNoTracking().SingleAsync();
+        Assert.Equal(customer.Id, persisted.Id);
+        Assert.Equal("+1 212 555 0100", persisted.PhoneNumber);
+        Assert.Equal(customer.Id, (await database.Sessions.AsNoTracking().SingleAsync()).CustomerId);
+    }
+
+    [Fact]
+    public async Task CustomerSessionAndInvoicePaymentHistorySurviveDatabaseRestart()
+    {
+        var databasePath = Path.Combine(Path.GetTempPath(), $"cyber-customer-history-{Guid.NewGuid():N}.db");
+        var options = new DbContextOptionsBuilder<CyberDbContext>()
+            .UseSqlite(new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString())
+            .Options;
+
+        try
+        {
+            var owner = CreateOwner();
+            var device = CreateDevice("customer-history-restart");
+            var customer = new CyberCustomer
+            {
+                Name = "Persistent Customer",
+                NormalizedName = "PERSISTENT CUSTOMER",
+                PhoneNumber = "+1 212 555 0100",
+                NormalizedPhoneNumber = "+12125550100"
+            };
+            var session = CreateSession(device, CyberSessionStatus.Completed, DateTimeOffset.UtcNow, 30 * 60_000);
+            session.CustomerId = customer.Id;
+            session.Customer = customer;
+            session.CustomerName = null;
+
+            var shift = new CyberShift
+            {
+                OpenedByUserId = owner.Id,
+                OpenedAtUtc = DateTimeOffset.UtcNow,
+                OpeningFloatMinor = 0
+            };
+            var payment = new CyberPayment
+            {
+                SessionId = session.Id,
+                ShiftId = shift.Id,
+                CashierUserId = owner.Id,
+                IdempotencyKey = Guid.NewGuid(),
+                InvoiceNumber = "CI-CUSTOMER-0001",
+                PaymentMethod = "Cash",
+                AmountMinor = 1500,
+                ReceivedMinor = 1500,
+                ChangeMinor = 0,
+                DeviceNameSnapshot = device.DisplayName,
+                SessionStartedAtUtc = session.StartedAtUtc,
+                SessionEndedAtUtc = session.EndedAtUtc ?? DateTimeOffset.UtcNow,
+                ActiveMilliseconds = session.AccumulatedActiveMilliseconds,
+                CashierDisplayNameSnapshot = owner.DisplayName,
+                PaidAtUtc = DateTimeOffset.UtcNow,
+                PaidAtUtcUnixMilliseconds = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+            };
+
+            await using (var firstRun = new CyberDbContext(options))
+            {
+                await firstRun.Database.EnsureCreatedAsync();
+                firstRun.Users.Add(owner);
+                firstRun.Devices.Add(device);
+                firstRun.Customers.Add(customer);
+                firstRun.Sessions.Add(session);
+                firstRun.Shifts.Add(shift);
+                firstRun.Payments.Add(payment);
+                await firstRun.SaveChangesAsync();
+            }
+
+            // A new DbContext and SQLite connection model a full server process restart.
+            await using (var afterRestart = new CyberDbContext(options))
+            {
+                var restoredCustomer = await afterRestart.Customers.AsNoTracking().SingleAsync();
+                var restoredSession = await afterRestart.Sessions.AsNoTracking().SingleAsync();
+                var restoredPayment = await afterRestart.Payments.AsNoTracking().SingleAsync();
+
+                Assert.Equal(customer.Id, restoredCustomer.Id);
+                Assert.Equal("Persistent Customer", restoredCustomer.Name);
+                Assert.Equal("+1 212 555 0100", restoredCustomer.PhoneNumber);
+                Assert.Equal(customer.Id, restoredSession.CustomerId);
+                Assert.Null(restoredSession.CustomerName);
+                Assert.Equal(session.Id, restoredPayment.SessionId);
+                Assert.Equal("CI-CUSTOMER-0001", restoredPayment.InvoiceNumber);
+                Assert.Equal(1500, restoredPayment.AmountMinor);
+
+                var customerInvoices = await (
+                    from invoicePayment in afterRestart.Payments.AsNoTracking()
+                    join customerSession in afterRestart.Sessions.AsNoTracking()
+                        on invoicePayment.SessionId equals customerSession.Id
+                    where customerSession.CustomerId == restoredCustomer.Id
+                    select invoicePayment.InvoiceNumber).ToListAsync();
+
+                Assert.Equal(new[] { "CI-CUSTOMER-0001" }, customerInvoices);
+            }
+        }
+        finally
+        {
+            if (File.Exists(databasePath))
+                File.Delete(databasePath);
+        }
+    }
+
+    [Fact]
     public async Task SessionCanBeExtendedAfterOriginalLimitHasElapsed()
     {
         await using var database = await CreateDatabaseAsync();

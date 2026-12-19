@@ -61,6 +61,14 @@ public sealed record CyberDeviceCommandView(
     string? ResultCode,
     string? ResultMessage);
 
+public sealed record CyberCustomerSummary(Guid CustomerId, string Name, string? PhoneNumber, int SessionCount, DateTimeOffset CreatedAtUtc, DateTimeOffset LastSeenAtUtc);
+public sealed record CyberCustomerSessionHistory(Guid SessionId, string DeviceName, string Status, DateTimeOffset StartedAtUtc, DateTimeOffset? EndedAtUtc, long ActiveMilliseconds, long? AmountMinor, string? InvoiceNumber, string? PaymentMethod, long? ReceivedMinor, long? ChangeMinor, DateTimeOffset? PaidAtUtc)
+{
+    public string AmountText => AmountMinor is { } amount ? $"{amount / 100m:N2} EGP" : "—";
+    public string PaymentText => PaymentMethod is null ? "Unpaid" : $"{PaymentMethod} • {ReceivedMinor.GetValueOrDefault() / 100m:N2} EGP";
+}
+public sealed record CyberCustomerHistory(Guid CustomerId, string Name, string? PhoneNumber, DateTimeOffset CreatedAtUtc, DateTimeOffset LastSeenAtUtc, IReadOnlyList<CyberCustomerSessionHistory> Sessions);
+
 public sealed record CyberSessionSummary(
     Guid SessionId,
     Guid DeviceId,
@@ -404,6 +412,12 @@ public sealed class CyberApiClient : IDisposable
             new { hourlyRateMinor, minimumChargeMinor, roundingBucketMilliseconds, roundingMode },
             cancellationToken);
 
+    public Task<IReadOnlyList<CyberCustomerSummary>> GetCustomersAsync(CancellationToken cancellationToken = default) =>
+        GetAuthorizedListAsync<CyberCustomerSummary>("api/v1/customers", cancellationToken);
+
+    public Task<CyberCustomerHistory> GetCustomerHistoryAsync(Guid customerId, CancellationToken cancellationToken = default) =>
+        GetAuthorizedAsync<CyberCustomerHistory>($"api/v1/customers/{customerId:D}", cancellationToken);
+
     public Task<IReadOnlyList<CyberSessionSummary>> GetOpenSessionsAsync(
         CancellationToken cancellationToken = default) =>
         GetAuthorizedListAsync<CyberSessionSummary>("api/v1/sessions/open", cancellationToken);
@@ -476,6 +490,7 @@ public sealed class CyberApiClient : IDisposable
     public Task<CyberSessionSummary> StartSessionAsync(
         Guid deviceId,
         string? customerName,
+        string? customerPhoneNumber,
         long? plannedDurationMilliseconds,
         CancellationToken cancellationToken = default) =>
         PostAuthorizedAsync<CyberSessionSummary>(
@@ -484,6 +499,7 @@ public sealed class CyberApiClient : IDisposable
             {
                 deviceId,
                 customerName,
+                customerPhoneNumber,
                 plannedDurationMilliseconds,
                 idempotencyKey = Guid.NewGuid()
             },

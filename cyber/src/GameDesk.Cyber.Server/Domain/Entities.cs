@@ -74,6 +74,18 @@ public sealed class CyberDevice
     public ICollection<CyberDeviceCommand> Commands { get; } = new List<CyberDeviceCommand>();
 }
 
+public sealed class CyberCustomer
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = string.Empty;
+    public string NormalizedName { get; set; } = string.Empty;
+    public string? PhoneNumber { get; set; }
+    public string NormalizedPhoneNumber { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset LastSeenAtUtc { get; set; } = DateTimeOffset.UtcNow;
+    public ICollection<CyberSession> Sessions { get; } = new List<CyberSession>();
+}
+
 public sealed class CyberSession
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -81,6 +93,8 @@ public sealed class CyberSession
     public CyberDevice Device { get; set; } = null!;
     // Nullable only for sessions created before cashier-shift binding was introduced.
     public Guid? ShiftId { get; set; }
+    public Guid? CustomerId { get; set; }
+    public CyberCustomer? Customer { get; set; }
     public string? CustomerName { get; set; }
     public CyberSessionStatus Status { get; set; } = CyberSessionStatus.Running;
     public DateTimeOffset StartedAtUtc { get; set; } = DateTimeOffset.UtcNow;

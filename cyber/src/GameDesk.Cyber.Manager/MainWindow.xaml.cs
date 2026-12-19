@@ -17,6 +17,8 @@ public partial class MainWindow : Window
     private readonly ManagerSessionStore _sessionStore = new();
     private readonly ObservableCollection<DeviceRow> _devices = [];
     private readonly ObservableCollection<SessionRow> _sessions = [];
+    private readonly ObservableCollection<CyberCustomerSummary> _customers = [];
+    private readonly ObservableCollection<CyberCustomerSessionHistory> _customerHistory = [];
     private readonly ObservableCollection<UnpaidSessionRow> _unpaidSessions = [];
     private readonly ObservableCollection<CyberManagedUser> _managedUsers = [];
     private readonly ObservableCollection<CyberAuditRow> _auditRows = [];
@@ -42,6 +44,8 @@ public partial class MainWindow : Window
         SetupServerUrlBox.Text = defaultServerUrl;
         DevicesGrid.ItemsSource = _devices;
         SessionsGrid.ItemsSource = _sessions;
+        CustomersGrid.ItemsSource = _customers;
+        CustomerHistoryGrid.ItemsSource = _customerHistory;
         UnpaidSessionsGrid.ItemsSource = _unpaidSessions;
         ManagedUsersGrid.ItemsSource = _managedUsers;
         AuditEntriesGrid.ItemsSource = _auditRows;
@@ -184,6 +188,7 @@ public partial class MainWindow : Window
         DevicesTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         GameLibraryTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         SessionsPricingTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
+        CustomersTab.Visibility = Visibility.Visible;
         UsersTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         AuditTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         CashierTab.Visibility = Visibility.Visible;
@@ -207,6 +212,7 @@ public partial class MainWindow : Window
             {
                 await RefreshDevicesAsync();
                 await RefreshSessionsAsync();
+                await RefreshCustomersAsync();
                 await RefreshCashierAsync();
                 await RefreshManagedUsersAsync();
                 await RefreshAuditAsync();
@@ -258,6 +264,7 @@ public partial class MainWindow : Window
 
         await RefreshDevicesAsync();
         await RefreshSessionsAsync();
+        await RefreshCustomersAsync();
         await RefreshPricingAsync();
         await RefreshCashierAsync();
         await RefreshManagedUsersAsync();
@@ -426,6 +433,44 @@ public partial class MainWindow : Window
         finally
         {
             SetBusy(false);
+        }
+    }
+
+    private async Task RefreshCustomersAsync()
+    {
+        if (_api is null) return;
+        var selectedId = (CustomersGrid.SelectedItem as CyberCustomerSummary)?.CustomerId;
+        var customers = await _api.GetCustomersAsync();
+        _customers.Clear();
+        foreach (var customer in customers)
+            _customers.Add(customer);
+        CustomersGrid.SelectedItem = selectedId is { } id
+            ? _customers.FirstOrDefault(x => x.CustomerId == id)
+            : null;
+        CustomerListStatusText.Text = $"{_customers.Count:N0} saved customer(s)";
+        if (CustomersGrid.SelectedItem is null)
+        {
+            _customerHistory.Clear();
+            CustomerHistoryTitleText.Text = "Select a customer to view their history";
+        }
+    }
+
+    private async void CustomersGrid_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (_api is null || CustomersGrid.SelectedItem is not CyberCustomerSummary customer)
+            return;
+        try
+        {
+            var history = await _api.GetCustomerHistoryAsync(customer.CustomerId);
+            _customerHistory.Clear();
+            foreach (var session in history.Sessions)
+                _customerHistory.Add(session);
+            CustomerHistoryTitleText.Text =
+                $"{history.Name} • {history.PhoneNumber ?? "No phone"} • {history.Sessions.Count:N0} session(s)";
+        }
+        catch (Exception exception)
+        {
+            CustomerHistoryTitleText.Text = SafeMessage(exception);
         }
     }
 
@@ -1322,8 +1367,14 @@ public partial class MainWindow : Window
             var customer = string.IsNullOrWhiteSpace(NewSessionCustomerBox.Text)
                 ? null
                 : NewSessionCustomerBox.Text.Trim();
+            var customerPhone = string.IsNullOrWhiteSpace(NewSessionCustomerPhoneBox.Text)
+                ? null
+                : NewSessionCustomerPhoneBox.Text.Trim();
 
-            await _api.StartSessionAsync(device.Id, customer, duration);
+            await _api.StartSessionAsync(device.Id, customer, customerPhone, duration);
+            NewSessionCustomerBox.Clear();
+            NewSessionCustomerPhoneBox.Clear();
+            await RefreshCustomersAsync();
             await RefreshDevicesAsync();
             await RefreshSessionsAsync();
             DashboardMessageText.Text = $"Session started on {device.DisplayName}.";

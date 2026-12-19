@@ -129,7 +129,9 @@
                                 <TextBlock Text="Start session on selected PC" VerticalAlignment="Center"
                                            FontWeight="SemiBold" Margin="0,0,18,0"/>
                                 <TextBlock Text="Customer" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,6,0"/>
-                                <TextBox x:Name="NewSessionCustomerBox" Width="150" Margin="0,0,12,0"/>
+                                <TextBox x:Name="NewSessionCustomerBox" Width="135" Margin="0,0,8,0"/>
+                                <TextBlock Text="Phone (optional)" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,6,0"/>
+                                <TextBox x:Name="NewSessionCustomerPhoneBox" Width="120" Margin="0,0,12,0"/>
                                 <TextBlock Text="Minutes (0 = open)" VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" Margin="0,0,6,0"/>
                                 <TextBox x:Name="NewSessionMinutesBox" Text="60" Width="70" Margin="0,0,12,0"/>
                                 <Button Content="Start session" Click="StartSessionButton_Click" Margin="0,0,12,0"/>
@@ -328,6 +330,57 @@
                                            Margin="0,8,0,0"/>
                             </Grid>
                         </Border>
+                    </Grid>
+                </TabItem>
+                <TabItem x:Name="CustomersTab" Header="Customers">
+                    <Grid Margin="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.1*"/>
+                            <ColumnDefinition Width="1.9*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid Grid.Column="0" Margin="0,0,10,0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" x:Name="CustomerListStatusText" Text="Saved customer records"
+                                       Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"/>
+                            <DataGrid x:Name="CustomersGrid" Grid.Row="1" AutoGenerateColumns="False"
+                                      IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single"
+                                      SelectionChanged="CustomersGrid_SelectionChanged"
+                                      Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"
+                                      BorderThickness="0" RowHeaderWidth="0" RowHeight="40"
+                                      AlternatingRowBackground="#172438" RowBackground="#131D2D">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="CUSTOMER" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTextColumn Header="PHONE" Binding="{Binding PhoneNumber}" Width="*"/>
+                                    <DataGridTextColumn Header="SESSIONS" Binding="{Binding SessionCount}" Width="75"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
+                        <Grid Grid.Column="1">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" x:Name="CustomerHistoryTitleText" Text="Select a customer to view their history"
+                                       Foreground="{StaticResource MutedBrush}" Margin="0,0,0,8"/>
+                            <DataGrid x:Name="CustomerHistoryGrid" Grid.Row="1" AutoGenerateColumns="False"
+                                      IsReadOnly="True" CanUserAddRows="False"
+                                      Background="{StaticResource SurfaceBrush}" Foreground="{StaticResource TextBrush}"
+                                      BorderThickness="0" RowHeaderWidth="0" RowHeight="40"
+                                      AlternatingRowBackground="#172438" RowBackground="#131D2D">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="DEVICE" Binding="{Binding DeviceName}" Width="*"/>
+                                    <DataGridTextColumn Header="STARTED" Binding="{Binding StartedAtUtc, StringFormat={}{0:yyyy-MM-dd HH:mm}}" Width="1.2*"/>
+                                    <DataGridTextColumn Header="STATUS" Binding="{Binding Status}" Width="*"/>
+                                    <DataGridTextColumn Header="AMOUNT" Binding="{Binding AmountText}" Width="100"/>
+                                    <DataGridTextColumn Header="PAYMENT" Binding="{Binding PaymentText}" Width="1.2*"/>
+                                    <DataGridTextColumn Header="INVOICE" Binding="{Binding InvoiceNumber}" Width="1.2*"/>
+                                    <DataGridTextColumn Header="PAID AT" Binding="{Binding PaidAtUtc, StringFormat={}{0:yyyy-MM-dd HH:mm}}" Width="1.2*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Grid>
                     </Grid>
                 </TabItem>
                 <TabItem x:Name="SessionsPricingTab" Header="Sessions and pricing">
