@@ -10,6 +10,13 @@ public sealed class SessionExpiryAlertTracker
 {
     private readonly Dictionary<Guid, ScheduleState> _sessions = [];
 
+    public void RestoreAlertedSchedule(Guid sessionId, long scheduleMilliseconds)
+    {
+        if (sessionId == Guid.Empty || scheduleMilliseconds < 0)
+            throw new ArgumentOutOfRangeException(nameof(scheduleMilliseconds));
+        _sessions[sessionId] = new ScheduleState(scheduleMilliseconds, true);
+    }
+
     public SessionExpiryAlertDecision Evaluate(
         Guid sessionId,
         bool isRunning,
