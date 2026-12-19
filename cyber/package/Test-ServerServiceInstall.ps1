@@ -161,6 +161,18 @@ catch { [IO.File]::WriteAllText($result, ($_ | Out-String)); throw }
     }
     if (-not $ready) { throw "The installed Windows Service did not become healthy over HTTPS." }
 
+    # The database directory itself must not grant BUILTIN\\Users Read.
+    $databaseDirectory = Join-Path $env:ProgramData "GameDesk\\Cyber"
+    $databaseDirectoryAcl = Get-Acl -LiteralPath $databaseDirectory
+    $usersReadRules = @($databaseDirectoryAcl.Access | Where-Object {
+        $_.IdentityReference.Value -in @("BUILTIN\\Users", "*S-1-5-32-545") -and
+        $_.AccessControlType -eq [System.Security.AccessControl.AccessControlType]::Allow -and
+        (($_.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::Read) -ne 0 -or
+         ($_.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::ReadAndExecute) -ne 0 -or
+         ($_.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::FullControl) -ne 0)
+    })
+    if ($usersReadRules.Count -gt 0) { throw "The database directory still grants BUILTIN\\Users Read access." }
+
     # Verify the ProgramData root no longer inherits broad local-user access.
     $dataRootAcl = Get-Acl -LiteralPath $dataRoot
     if ($dataRootAcl.AreAccessRulesProtected -ne $true) {
