@@ -269,6 +269,43 @@ public sealed class CyberSessionLifecycleServiceTests
             x.SessionId == batchSession.Id && x.EventType == "Expired").ToListAsync());
     }
 
+    [Fact]
+    public async Task OfflineDevicePausesRunningSessionAtLastHeartbeatWithoutChargingOutage()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var now = DateTimeOffset.UtcNow;
+        const long bootId = 77;
+        const long outageMilliseconds = 6 * 60_000;
+        const long runningMilliseconds = 30 * 60_000;
+        var device = CreateDevice("session-agent-offline-pause");
+        device.Status = CyberDeviceStatus.Offline;
+        device.LastSeenAtUtc = now.AddMilliseconds(-outageMilliseconds);
+        var session = CreateSession(device, CyberSessionStatus.Running, now, 0);
+        session.StartedAtUtc = now.AddMilliseconds(-runningMilliseconds);
+        session.RunningSinceWallMilliseconds = session.StartedAtUtc.ToUnixTimeMilliseconds();
+        session.RunningSinceMonotonicMilliseconds = 0;
+        session.RunningSinceBootId = bootId;
+        database.Sessions.Add(session);
+        await database.SaveChangesAsync();
+
+        var time = new FakeTimeSource(now.ToUnixTimeMilliseconds(), runningMilliseconds, bootId);
+        var clock = new MutableTimeProvider(now);
+        var service = new CyberSessionService(database, time, clock);
+
+        Assert.Equal(1, await service.PauseSessionsForOfflineDevicesAsync(CancellationToken.None));
+
+        Assert.Equal(CyberSessionStatus.Paused, session.Status);
+        Assert.Equal(runningMilliseconds - outageMilliseconds, session.AccumulatedActiveMilliseconds);
+        Assert.Null(session.RunningSinceMonotonicMilliseconds);
+        Assert.Contains(await database.SessionEvents.ToListAsync(),
+            x => x.SessionId == session.Id && x.EventType == "AgentOfflinePaused");
+
+        clock.Advance(TimeSpan.FromMinutes(10));
+        var snapshot = await service.GetAgentSessionSnapshotAsync(device.Id, CancellationToken.None);
+        Assert.Equal("Paused", snapshot.Session!.Status);
+        Assert.Equal(runningMilliseconds - outageMilliseconds, snapshot.Session.ActiveMilliseconds);
+    }
+
     private static async Task<CyberDbContext> CreateDatabaseAsync()
     {
         var connection = new SqliteConnection("Data Source=:memory:");
