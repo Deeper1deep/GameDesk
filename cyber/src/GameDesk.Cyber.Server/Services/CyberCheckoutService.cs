@@ -263,7 +263,7 @@ public sealed class CyberCheckoutService(
         WriteAudit(actor, refund ? "invoice.refunded" : "invoice.cancelled",
             "invoice", payment.InvoiceNumber, new
             {
-                payment.PaymentId,
+                payment.Id,
                 payment.InvoiceNumber,
                 payment.AmountMinor,
                 reason = cleanReason
