@@ -250,8 +250,10 @@ try {
     }
     Invoke-WeslResult -Result $shellLauncher.SetDefaultShell("explorer.exe", 0) -Operation "Set safe default shell"
     Invoke-WeslResult -Result $shellLauncher.SetCustomShell($recoverySid, "explorer.exe", $null, $null, 0) -Operation "Configure recovery administrator shell"
-    $quotedLauncher = '"' + $resolvedLauncherPath + '"'
-    Invoke-WeslResult -Result $shellLauncher.SetCustomShell($kioskSid, $quotedLauncher, $null, $null, 0) -Operation "Configure GameDesk kiosk shell"
+    # Shell Launcher owns the watchdog process, not the short-lived UI window.
+    # If the watchdog itself exits, action 0 asks Windows to restart the shell.
+    $quotedLauncher = '"' + $resolvedLauncherPath + '" --watchdog'
+    Invoke-WeslResult -Result $shellLauncher.SetCustomShell($kioskSid, $quotedLauncher, $null, $null, 0) -Operation "Configure GameDesk kiosk watchdog shell"
 
     $state.status = "Applied"
     $state.appliedAtUtc = [DateTime]::UtcNow.ToString("o")
