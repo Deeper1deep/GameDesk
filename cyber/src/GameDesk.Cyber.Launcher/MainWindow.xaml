@@ -112,8 +112,6 @@
         <Grid Grid.Row="2" Margin="44,0,44,24">
             <TextBlock Text="GameDesk Cyber • Managed by your gaming center"
                        Foreground="#718097" FontSize="11" VerticalAlignment="Center"/>
-            <TextBlock x:Name="LocalClockText" Text="--:--" Foreground="{StaticResource LauncherMuted}"
-                       FontSize="12" HorizontalAlignment="Right" VerticalAlignment="Center"/>
         </Grid>
     </Grid>
 </Window>
