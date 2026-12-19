@@ -1276,8 +1276,8 @@ public partial class MainWindow : Window
         };
         if (dialog.ShowDialog(this) != true) return;
 
-        var csv = string.Join(Environment.NewLine,
-        [
+        var csv = string.Join(Environment.NewLine, new[]
+        {
             "FromDate,ToDate,TotalRevenueEGP,RefundsEGP,NetRevenueEGP,Sessions",
             string.Join(",", CsvField(report.FromDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
                 CsvField(report.ToDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
@@ -1285,7 +1285,7 @@ public partial class MainWindow : Window
                 CsvField(FromMinorUnits(report.TotalRefundsMinor).ToString("0.00", CultureInfo.InvariantCulture)),
                 CsvField(FromMinorUnits(report.NetRevenueMinor).ToString("0.00", CultureInfo.InvariantCulture)),
                 report.SessionsCount.ToString(CultureInfo.InvariantCulture))
-        ]);
+        });
         try
         {
             File.WriteAllText(dialog.FileName, csv + Environment.NewLine, new System.Text.UTF8Encoding(true));
@@ -1335,7 +1335,9 @@ public partial class MainWindow : Window
 
     private static string CsvField(string value)
     {
-        var safe = value.TrimStart() is { Length: > 0 } first && first[0] is '=' or '+' or '-' or '@'
+        var trimmed = value.TrimStart();
+        var safe = trimmed.Length > 0 && (trimmed[0] == '=' || trimmed[0] == '+' ||
+            trimmed[0] == '-' || trimmed[0] == '@')
             ? "'" + value
             : value;
         return "\"" + safe.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
