@@ -51,6 +51,7 @@ public sealed record CyberShiftView(
     DateTimeOffset? OpenedAtUtc,
     long OpeningFloatMinor,
     long CashPaymentsMinor,
+    long CashRefundsMinor,
     long CashExpensesMinor,
     long ExpectedCashMinor,
     DateTimeOffset? ClosedAtUtc,
@@ -281,7 +282,7 @@ public sealed class CyberCheckoutService(
         var shift = await database.Shifts.AsNoTracking()
             .SingleOrDefaultAsync(x => x.OpenShiftKey == 1, cancellationToken);
         return shift is null
-            ? new CyberShiftView(null, false, null, null, 0, 0, 0, 0, null, null, null)
+            ? new CyberShiftView(null, false, null, null, 0, 0, 0, 0, 0, null, null, null)
             : await BuildShiftViewAsync(shift, cancellationToken);
     }
 
@@ -361,10 +362,13 @@ public sealed class CyberCheckoutService(
         var cashPayments = await database.Payments
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
+        var cashRefunds = await database.Payments
+            .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash" && x.RefundedAtUtc != null)
+            .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
         var cashExpenses = await database.Expenses
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
-        var expectedCash = checked(shift.OpeningFloatMinor + cashPayments - cashExpenses);
+        var expectedCash = checked(shift.OpeningFloatMinor + cashPayments - cashRefunds - cashExpenses);
 
         shift.ClosedByUserId = actorUserId;
         shift.ClosedAtUtc = timeProvider.GetUtcNow();
@@ -516,6 +520,9 @@ public sealed class CyberCheckoutService(
         var cashPayments = await database.Payments.AsNoTracking()
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
+        var cashRefunds = await database.Payments.AsNoTracking()
+            .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash" && x.RefundedAtUtc != null)
+            .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
         var cashExpenses = await database.Expenses.AsNoTracking()
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
@@ -524,11 +531,11 @@ public sealed class CyberCheckoutService(
             .Select(x => x.DisplayName)
             .SingleOrDefaultAsync(cancellationToken);
         var expectedCash = shift.ExpectedCashMinor ??
-            checked(shift.OpeningFloatMinor + cashPayments - cashExpenses);
+            checked(shift.OpeningFloatMinor + cashPayments - cashRefunds - cashExpenses);
 
         return new CyberShiftView(
             shift.Id, shift.OpenShiftKey == 1, openedBy, shift.OpenedAtUtc,
-            shift.OpeningFloatMinor, cashPayments, cashExpenses, expectedCash,
+            shift.OpeningFloatMinor, cashPayments, cashRefunds, cashExpenses, expectedCash,
             shift.ClosedAtUtc, shift.CountedCashMinor, shift.CashDifferenceMinor);
     }
 
