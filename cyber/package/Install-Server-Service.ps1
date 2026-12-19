@@ -214,7 +214,24 @@ $healthUrl = "https://localhost:{0}/health/ready" -f $Port
 $ready = $false
 for ($attempt = 0; $attempt -lt 30; $attempt++) {
     try {
-        $health = Invoke-RestMethod -Uri $healthUrl -SkipCertificateCheck -TimeoutSec 3
+        if ($PSVersionTable.PSVersion.Major -ge 7) {
+            $health = Invoke-RestMethod -Uri $healthUrl -SkipCertificateCheck -TimeoutSec 3
+        }
+        else {
+            # Windows PowerShell 5.1 uses .NET Framework TLS validation. Trust only
+            # the exact self-signed certificate created/selected by this installer.
+            $previousValidationCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
+            try {
+                [Net.ServicePointManager]::ServerCertificateValidationCallback = {
+                    param($sender, $serverCertificate, $chain, $sslPolicyErrors)
+                    return [string]::Equals($serverCertificate.GetCertHashString(), $thumbprint, [StringComparison]::OrdinalIgnoreCase)
+                }
+                $health = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 3
+            }
+            finally {
+                [Net.ServicePointManager]::ServerCertificateValidationCallback = $previousValidationCallback
+            }
+        }
         if ($health.status -eq "ready") { $ready = $true; break }
     }
     catch { Start-Sleep -Seconds 1 }
