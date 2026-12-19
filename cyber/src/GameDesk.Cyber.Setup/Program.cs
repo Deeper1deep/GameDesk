@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Net.Http.Json;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -44,7 +45,7 @@ internal static class Program
 
             using var form = new SetupForm();
             if (form.ShowDialog() != DialogResult.OK) return;
-            Install(form.ServerHost, form.PairingCode, form.DeviceName, form.Port);
+            Install(form.ServerHost, form.PairingCode, form.DeviceName, form.Port, form.OwnerUserName, form.OwnerDisplayName, form.OwnerPassword);
             MessageBox.Show("تم تثبيت GameDesk Cyber. افتح Manager لإكمال إعداد حساب المحل والتحقق من اتصال الجهاز.",
                 ProductName, MessageBoxButtons.OK, MessageBoxIcon.Information);
             Process.Start(new ProcessStartInfo(Path.Combine(InstallRoot, "Manager", "GameDesk.Cyber.Manager.exe")) { UseShellExecute = true });
@@ -62,7 +63,7 @@ internal static class Program
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    private static void Install(string host, string pairingCode, string deviceName, int port)
+    private static void Install(string host, string pairingCode, string deviceName, int port, string ownerUserName, string ownerDisplayName, string ownerPassword)
     {
         if (string.IsNullOrWhiteSpace(host) || host.Length > 253 ||
             host.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '.' or '-')) ||
@@ -72,6 +73,10 @@ internal static class Program
             throw new InvalidOperationException("كود الربط يجب أن يكون فارغًا أو مكونًا من 6 أرقام.");
         if (string.IsNullOrWhiteSpace(deviceName) || deviceName.Length > 80)
             throw new InvalidOperationException("اسم الجهاز غير صالح.");
+        if (string.IsNullOrWhiteSpace(ownerUserName) || ownerUserName.Length > 80 ||
+            string.IsNullOrWhiteSpace(ownerDisplayName) || ownerDisplayName.Length > 100 ||
+            ownerPassword.Length < 12)
+            throw new InvalidOperationException("بيانات حساب المالك غير صالحة؛ كلمة المرور يجب ألا تقل عن 12 حرفًا.");
 
         var stage = Path.Combine(Path.GetTempPath(), "GameDeskCyberSetup-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stage);
@@ -104,6 +109,7 @@ internal static class Program
                 "GameDesk__Cyber__Network__Mode=Lan",
                 $"GameDesk__Cyber__Network__Port={port}",
                 $"GameDesk__Cyber__Tls__CertificateThumbprint={cert.Thumbprint}",
+                $"GameDesk__Cyber__BootstrapSecret={Convert.ToBase64String(RandomNumberGenerator.GetBytes(48))}",
                 $"AllowedHosts={host};{Environment.MachineName};localhost;127.0.0.1"
             });
             Run("icacls.exe", $"\"{Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GameDesk")}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-19:(OI)(CI)M \"NT SERVICE\\{ServerService}:(OI)(CI)M\" /T /C");
@@ -118,6 +124,7 @@ internal static class Program
             RegisterLauncherWatchdog();
             RegisterUninstaller(cert.Thumbprint);
             StartService(ServerService);
+            WaitForServerReadyAndBootstrap(host, port, cert.Thumbprint, ownerUserName, ownerDisplayName, ownerPassword);
             StartService(AgentService);
             cert.Dispose();
         }
