@@ -309,7 +309,10 @@ catch { [IO.File]::WriteAllText($result, ($_ | Out-String)); throw }
     $agentSource = Join-Path $packageRoot "Agent"
     $agentInstallDirectory = Join-Path $root "AgentInstalled"
     $agentInstaller = Join-Path $packageRoot "Install-Agent-Service.ps1"
+    $launcherProject = Join-Path $PSScriptRoot "..\\src\\GameDesk.Cyber.Launcher\\GameDesk.Cyber.Launcher.csproj"
+    $launcherSource = Join-Path $packageRoot "Launcher"
     New-Item -ItemType Directory -Force -Path $agentSource | Out-Null
+    New-Item -ItemType Directory -Force -Path $launcherSource | Out-Null
 
     $agentPublishArgs = @(
         "publish", $agentProject,
@@ -328,7 +331,28 @@ catch { [IO.File]::WriteAllText($result, ($_ | Out-String)); throw }
         throw "Self-contained Agent executable was not produced."
     }
 
+    $launcherPublishArgs = @(
+        "publish", $launcherProject,
+        "--configuration", "Release",
+        "--runtime", "win-x64",
+        "--self-contained", "true",
+        "-p:PublishSingleFile=false",
+        "-p:PublishTrimmed=false",
+        "-o", $launcherSource
+    )
+    & dotnet @launcherPublishArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "Self-contained Launcher publish failed with exit code $LASTEXITCODE."
+    }
+    $expectedLauncher = Join-Path $launcherSource "GameDesk.Cyber.Launcher.exe"
+    if (-not (Test-Path -LiteralPath $expectedLauncher -PathType Leaf)) {
+        throw "Launcher publish did not produce the required package file: $expectedLauncher"
+    }
+
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Install-Agent-Service.ps1") -Destination $agentInstaller
+    if (-not (Test-Path -LiteralPath (Join-Path $packageRoot "Launcher\\GameDesk.Cyber.Launcher.exe") -PathType Leaf)) {
+        throw "Agent installer preflight failed: Package\\Launcher\\GameDesk.Cyber.Launcher.exe is missing."
+    }
 
     # This invalid code keeps the Agent in its supported retry state while
     # the test verifies service hosting, HTTPS settings, and file permissions.
