@@ -56,6 +56,61 @@ public sealed class CyberSessionService(
     ITimeSource timeSource,
     TimeProvider timeProvider)
 {
+    private static readonly TimeSpan AgentOfflinePauseThreshold = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Pauses running sessions after their device has stopped sending heartbeats.
+    /// The clock is frozen at the last received heartbeat, so the outage itself is
+    /// never included in billable active time.
+    /// </summary>
+    public async Task<int> PauseSessionsForOfflineDevicesAsync(CancellationToken cancellationToken)
+    {
+        var now = timeProvider.GetUtcNow();
+        var threshold = now - AgentOfflinePauseThreshold;
+        var candidates = await database.Sessions
+            .Include(x => x.Device)
+            .Where(x => x.Status == CyberSessionStatus.Running &&
+                        x.Device.Status == CyberDeviceStatus.Offline)
+            .ToListAsync(cancellationToken);
+
+        var paused = 0;
+        foreach (var session in candidates)
+        {
+            var lastSeen = session.Device.LastSeenAtUtc;
+            if (lastSeen is null || lastSeen.Value > threshold)
+                continue;
+
+            var outage = now - lastSeen.Value;
+            var outageMilliseconds = Math.Max(0L, checked((long)outage.TotalMilliseconds));
+            var pauseTime = new OfflinePauseTimeSource(
+                lastSeen.Value.ToUnixTimeMilliseconds(),
+                checked(timeSource.MonotonicMilliseconds - outageMilliseconds),
+                timeSource.BootId);
+            var next = SessionClock.Pause(ToClockState(session), pauseTime);
+            ApplyClockState(session, next);
+
+            database.SessionEvents.Add(new CyberSessionEvent
+            {
+                SessionId = session.Id,
+                EventType = "AgentOfflinePaused",
+                IdempotencyKey = $"{session.Id:N}:agent-offline:{lastSeen.Value.ToUnixTimeMilliseconds()}",
+                ActorUserId = null,
+                OccurredAtUtc = now,
+                AccumulatedActiveMilliseconds = next.AccumulatedMilliseconds
+            });
+            paused++;
+        }
+
+        if (paused > 0)
+            await database.SaveChangesAsync(cancellationToken);
+        return paused;
+    }
+
+    private sealed record OfflinePauseTimeSource(
+        long WallMilliseconds,
+        long MonotonicMilliseconds,
+        long BootId) : ITimeSource;
+
     public async Task<CyberPricingView> GetPricingAsync(CancellationToken cancellationToken)
     {
         var settings = await database.PricingSettings.AsNoTracking()
