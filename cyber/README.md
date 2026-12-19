@@ -57,10 +57,11 @@ The Windows x64 package includes:
 - `Install-Server-Trust.ps1`: verifies the certificate thumbprint supplied out of
   band, then trusts the public certificate in `LocalMachine\\Root` on a Manager/Agent PC.
 - `Install-Manager.ps1`: copies Manager and adds a Start Menu shortcut.
-- `Install-Agent-Service.ps1`: configures the paired HTTPS server URL and installs
-  the PC Agent as an automatic Windows Service. The Agent runs as LocalSystem for
-  its explicitly allowlisted device-level operations and protects its enrolled
-  credential with DPAPI CurrentUser.
+- `Install-Agent-Service.ps1`: configures the paired HTTPS server URL, installs
+  the PC Agent as an automatic Windows Service, and installs the customer Launcher
+  with an interactive-session watchdog that restarts its UI if the process exits.
+  The Agent runs as LocalSystem for its explicitly allowlisted device-level operations
+  and protects its enrolled credential with DPAPI CurrentUser.
 
 Typical pilot order:
 
