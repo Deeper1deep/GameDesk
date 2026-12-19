@@ -112,7 +112,7 @@ public sealed class LauncherStateStore
                 SessionActive: true,
                 CanLaunchGames: true,
                 StatusMessage: "Your session is active.",
-                RemainingMilliseconds: remaining,
+                RemainingMilliseconds: session.RemainingMilliseconds,
                 UpdatedAtUtc: lastUpdatedAtUtc,
                 AvailableGames: availableGames,
                 SessionDataDirectory: sessionDataDirectory,
