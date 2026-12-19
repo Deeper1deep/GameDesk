@@ -286,11 +286,13 @@ the local subnet, installs Manager shortcuts, and registers an uninstall entry.
 Uninstall removes the services, firewall rule, shortcuts, certificate trust and
 application files. Shop data and backups under ProgramData are deliberately retained.
 
-For a new shop, leave the pairing-code field empty on the first installation. Open
-Manager, complete the shop owner setup, and create a one-time device invitation.
+For a new shop, leave the pairing-code field empty on the first installation. The
+wizard creates the first Owner account from the credentials entered there, then
+opens Manager. Sign in with that account and create a one-time device invitation.
 Run the same Setup.exe again with that six-digit invitation to enroll this PC's
 Agent; the Agent service waits safely while no pairing code is configured. The
-Manager sign-in address is `https://SERVER-DNS-NAME:5180`. Use a DNS name resolvable
+one-time bootstrap secret is removed from the service configuration after the
+Owner is created. The Manager sign-in address is `https://SERVER-DNS-NAME:5180`. Use a DNS name resolvable
 by all shop PCs and matching the server certificate.
 
 `Start-Demo.ps1` remains unchanged for the local loopback demo. The legacy PowerShell
