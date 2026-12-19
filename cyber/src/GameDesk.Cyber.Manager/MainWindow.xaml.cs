@@ -511,16 +511,25 @@ public partial class MainWindow : Window
         var activeIds = sessions.Select(x => x.SessionId).ToHashSet();
         foreach (var session in sessions)
         {
+            // The server exposes the remaining time for both fixed-duration sessions
+            // and open-ended sessions that later receive a purchased time extension.
+            var scheduleBase = session.PlannedDurationMilliseconds;
+            if (scheduleBase is null && session.RemainingMilliseconds is { } finiteRemaining)
+            {
+                scheduleBase = Math.Max(0, checked(
+                    session.ActiveMilliseconds + finiteRemaining - session.ExtraPurchasedMilliseconds));
+            }
+
             var decision = _expiryAlertTracker.Evaluate(
                 session.SessionId,
                 _expiryAlertLeadMinutes > 0 && string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase),
-                session.PlannedDurationMilliseconds,
+                scheduleBase,
                 session.ExtraPurchasedMilliseconds,
                 session.RemainingMilliseconds,
                 checked((long)_expiryAlertLeadMinutes * 60_000));
 
             var existing = _sessionAlerts.FirstOrDefault(x => x.SessionId == session.SessionId);
-            var currentSchedule = session.PlannedDurationMilliseconds is { } planned
+            var currentSchedule = scheduleBase is { } planned
                 ? checked(planned + session.ExtraPurchasedMilliseconds)
                 : (long?)null;
             if (decision.ScheduleChanged)
