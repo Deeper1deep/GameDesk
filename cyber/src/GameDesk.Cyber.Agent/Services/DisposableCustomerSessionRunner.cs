@@ -876,13 +876,7 @@ public sealed class DisposableCustomerSessionRunner(
 
     private static ActiveGame StartContainedGame(CustomerProfile profile, AgentGameLaunchGrant grant)
     {
-        var job = CreateJobObject(IntPtr.Zero, null);
-        if (job.IsInvalid)
-        {
-            var error = Marshal.GetLastWin32Error();
-            job.Dispose();
-            throw new Win32Exception(error, "Windows could not create a game process containment job.");
-        }
+        var job = WindowsKillOnCloseJob.Create();
 
         IntPtr environment = IntPtr.Zero;
         IntPtr desktop = IntPtr.Zero;
@@ -893,17 +887,6 @@ public sealed class DisposableCustomerSessionRunner(
 
         try
         {
-            var limits = new JobObjectExtendedLimitInformation
-            {
-                BasicLimitInformation = new JobObjectBasicLimitInformation
-                {
-                    LimitFlags = JobObjectLimitKillOnJobClose
-                }
-            };
-            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformationClass, ref limits,
-                    checked((uint)Marshal.SizeOf<JobObjectExtendedLimitInformation>())))
-                throw NativeFailure("Windows could not enable automatic cleanup for the customer game process tree.");
-
             if (!CreateEnvironmentBlock(out var baseEnvironment, profile.Token, false))
                 throw NativeFailure("Windows could not create the disposable customer's process environment.");
 
@@ -952,8 +935,7 @@ public sealed class DisposableCustomerSessionRunner(
                 throw NativeFailure("Windows could not launch the approved game under the disposable customer account.");
 
             processCreated = true;
-            if (!AssignProcessToJobObject(job, processInfo.Process))
-                throw NativeFailure("Windows could not contain the customer game before its first instruction.");
+            job.Assign(processInfo.Process);
 
             process = Process.GetProcessById(checked((int)processInfo.ProcessId));
             if (ResumeThread(processInfo.Thread) == uint.MaxValue)
@@ -1716,7 +1698,7 @@ public sealed class DisposableCustomerSessionRunner(
         public string ProfilePath { get; } = profilePath;
     }
 
-    private sealed record ActiveGame(Process Process, SafeJobHandle Job);
+    private sealed record ActiveGame(Process Process, WindowsKillOnCloseJob Job);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct SidAndAttributes
