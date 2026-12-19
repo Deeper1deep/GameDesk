@@ -18,7 +18,7 @@ public static class GameDeskCyberCryptoCompat {
  [DllImport("bcrypt.dll")] private static extern int BCryptDestroyKey(IntPtr k);
  [DllImport("bcrypt.dll")] private static extern int BCryptCloseAlgorithmProvider(IntPtr h,int flags);
  private static void Check(int s,string op){if(s!=0)throw new CryptographicException(op+" failed (NTSTATUS 0x"+s.ToString("X8")+").");}
- public static byte[] RandomBytes(int n){byte[] b=new byte[n];using(RandomNumberGenerator r=new RNGCryptoServiceProvider())r.GetBytes(b);return b;}
+ public static byte[] RandomBytes(int n){byte[] b=new byte[n];using(RandomNumberGenerator r=RandomNumberGenerator.Create())r.GetBytes(b);return b;}
  public static bool FixedTimeEquals(byte[] a,byte[] b){if(a==null||b==null||a.Length!=b.Length)return false;int d=0;for(int i=0;i<a.Length;i++)d|=a[i]^b[i];return d==0;}
  public static byte[] Pbkdf2Sha256(byte[] password,byte[] salt,int iterations,int length){
   if(iterations<1||length<1)throw new ArgumentOutOfRangeException();byte[] output=new byte[length],input=new byte[salt.Length+4],u=null,t=null;Buffer.BlockCopy(salt,0,input,0,salt.Length);
