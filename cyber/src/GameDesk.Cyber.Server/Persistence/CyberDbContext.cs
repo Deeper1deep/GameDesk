@@ -7,6 +7,7 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
 {
     public DbSet<CyberDevice> Devices => Set<CyberDevice>();
     public DbSet<CyberSession> Sessions => Set<CyberSession>();
+    public DbSet<CyberCustomer> Customers => Set<CyberCustomer>();
     public DbSet<CyberCommandReceipt> CommandReceipts => Set<CyberCommandReceipt>();
     public DbSet<CyberDeviceCommand> DeviceCommands => Set<CyberDeviceCommand>();
     public DbSet<CyberGame> Games => Set<CyberGame>();
@@ -51,6 +52,18 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             entity.HasIndex(x => new { x.SessionCleanupPending, x.SessionCleanupPendingSinceUtc });
         });
 
+        modelBuilder.Entity<CyberCustomer>(entity =>
+        {
+            entity.ToTable("CyberCustomers");
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Name).HasMaxLength(120).IsRequired();
+            entity.Property(x => x.NormalizedName).HasMaxLength(120).IsRequired();
+            entity.Property(x => x.PhoneNumber).HasMaxLength(40);
+            entity.Property(x => x.NormalizedPhoneNumber).HasMaxLength(40).IsRequired();
+            entity.HasIndex(x => new { x.NormalizedName, x.NormalizedPhoneNumber }).IsUnique();
+            entity.HasIndex(x => x.LastSeenAtUtc);
+        });
+
         modelBuilder.Entity<CyberSession>(entity =>
         {
             entity.ToTable("CyberSessions", table =>
@@ -62,6 +75,9 @@ public sealed class CyberDbContext(DbContextOptions<CyberDbContext> options) : D
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.CustomerName).HasMaxLength(120);
+            entity.HasOne(x => x.Customer).WithMany(x => x.Sessions)
+                .HasForeignKey(x => x.CustomerId).OnDelete(DeleteBehavior.SetNull);
+            entity.HasIndex(x => x.CustomerId);
             entity.Property(x => x.Status).HasConversion<string>().HasMaxLength(24);
             entity.Property(x => x.RoundingMode).HasMaxLength(16).IsRequired();
             entity.Property(x => x.IdempotencyKey).HasMaxLength(128);
