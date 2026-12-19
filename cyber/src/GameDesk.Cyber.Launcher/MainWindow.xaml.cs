@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool _gameRunning;
     private bool _refreshing;
+    private bool _allowCloseForShutdown;
 
     public MainWindow()
     {
@@ -207,9 +208,11 @@ public partial class MainWindow : Window
         }
     }
 
+    internal void AllowShutdownClose() => _allowCloseForShutdown = true;
+
     private void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
-        if (!LauncherLifetimePolicy.ShouldCancelWindowClose)
+        if (_allowCloseForShutdown || !LauncherLifetimePolicy.ShouldCancelWindowClose)
             return;
 
         // The full-screen UI is disposable; the Agent and watchdog own the session.
