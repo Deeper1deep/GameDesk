@@ -110,8 +110,8 @@ Invoke-Sc description $serviceName "GameDesk Cyber local shop management API and
 Invoke-Sc failure $serviceName 'reset=' '86400' 'actions=' 'restart/5000/restart/30000/restart/60000'
 Invoke-Sc failureflag $serviceName 1
 
-# Protect the complete ProgramData\\GameDesk tree, not only Cyber.
-$dataRoot = Join-Path $env:ProgramData "GameDesk\\Cyber"
+# Protect the complete ProgramData\GameDesk tree, not only Cyber.
+$dataRoot = Join-Path $env:ProgramData "GameDesk\Cyber"
 $programDataRoot = Join-Path $env:ProgramData "GameDesk"
 New-Item -ItemType Directory -Force -Path $dataRoot | Out-Null
 # Remove inherited Users access and apply explicit ACLs recursively. Existing
