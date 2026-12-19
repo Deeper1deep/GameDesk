@@ -1,4 +1,5 @@
 # Shared helpers for offline GameDesk Cyber backup/restore scripts.
+. (Join-Path $PSScriptRoot "CyberBackup.Compatibility.ps1")
 Set-StrictMode -Version Latest
 
 function Assert-CyberAdministrator {
@@ -14,13 +15,7 @@ function Get-CyberRelativePath {
         [Parameter(Mandatory = $true)][string]$Root,
         [Parameter(Mandatory = $true)][string]$Path
     )
-    $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
-    $pathFull = [System.IO.Path]::GetFullPath($Path)
-    $prefix = $rootFull + [System.IO.Path]::DirectorySeparatorChar
-    if (-not $pathFull.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "The requested path is not below its expected root."
-    }
-    return $pathFull.Substring($prefix.Length)
+    return [GameDeskCyberCryptoCompat]::GetRelativePath($Root, $Path)
 }
 
 function Test-CyberPathIsBelow {
