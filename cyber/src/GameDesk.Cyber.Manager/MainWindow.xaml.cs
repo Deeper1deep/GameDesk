@@ -1281,9 +1281,9 @@ public partial class MainWindow : Window
             "FromDate,ToDate,TotalRevenueEGP,RefundsEGP,NetRevenueEGP,Sessions",
             string.Join(",", CsvField(report.FromDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
                 CsvField(report.ToDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
-                CsvField(FromMinorUnits(report.TotalRevenueMinor).ToString("0.00", CultureInfo.InvariantCulture)),
-                CsvField(FromMinorUnits(report.TotalRefundsMinor).ToString("0.00", CultureInfo.InvariantCulture)),
-                CsvField(FromMinorUnits(report.NetRevenueMinor).ToString("0.00", CultureInfo.InvariantCulture)),
+                CsvField((report.TotalRevenueMinor / 100m).ToString("0.00", CultureInfo.InvariantCulture)),
+                CsvField((report.TotalRefundsMinor / 100m).ToString("0.00", CultureInfo.InvariantCulture)),
+                CsvField((report.NetRevenueMinor / 100m).ToString("0.00", CultureInfo.InvariantCulture)),
                 report.SessionsCount.ToString(CultureInfo.InvariantCulture))
         });
         try
@@ -1318,7 +1318,7 @@ public partial class MainWindow : Window
         var rows = new List<string> { "Device,NetRevenueEGP,Sessions,ActiveHours" };
         rows.AddRange(report.Devices.Select(device => string.Join(",",
             CsvField(device.DeviceName),
-            CsvField(FromMinorUnits(device.RevenueMinor).ToString("0.00", CultureInfo.InvariantCulture)),
+            CsvField((device.RevenueMinor / 100m).ToString("0.00", CultureInfo.InvariantCulture)),
             device.SessionsCount.ToString(CultureInfo.InvariantCulture),
             device.ActiveHours.ToString("0.00", CultureInfo.InvariantCulture))));
         try
