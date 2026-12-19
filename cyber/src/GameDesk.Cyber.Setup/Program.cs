@@ -90,6 +90,10 @@ internal static class Program
             StopService(ServerService);
             StopService(AgentService);
             Directory.CreateDirectory(InstallRoot);
+            var runningSetup = Environment.ProcessPath ?? throw new InvalidOperationException("مسار Setup.exe غير معروف.");
+            var installedSetup = Path.Combine(InstallRoot, "GameDesk-Cyber-Setup.exe");
+            if (!string.Equals(Path.GetFullPath(runningSetup), Path.GetFullPath(installedSetup), StringComparison.OrdinalIgnoreCase))
+                File.Copy(runningSetup, installedSetup, true);
             CopyTree(Path.Combine(stage, "Server"), Path.Combine(InstallRoot, "Server"));
             CopyTree(Path.Combine(stage, "Agent"), Path.Combine(InstallRoot, "Agent"));
             CopyTree(Path.Combine(stage, "Manager"), Path.Combine(InstallRoot, "Manager"));
@@ -314,8 +318,17 @@ internal static class Program
         var shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "GameDesk Cyber Manager.lnk");
         TryDelete(shortcut);
         Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\GameDeskCyber", false);
-        if (Directory.Exists(InstallRoot)) Directory.Delete(InstallRoot, true);
-        MessageBox.Show("تمت إزالة خدمات وملفات GameDesk Cyber. بيانات المحل والنسخ الاحتياطية في ProgramData لم يتم حذفها.", ProductName);
+        if (Directory.Exists(InstallRoot))
+        {
+            var cleanup = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                Arguments = $"/c timeout /t 2 /nobreak > nul & rmdir /s /q \\"{InstallRoot}\\""
+            };
+            Process.Start(cleanup);
+        }
+        MessageBox.Show("تمت إزالة الخدمات وقواعد الفايروول والشهادات. سيكتمل حذف ملفات البرنامج بعد إغلاق المثبت. بيانات المحل والنسخ الاحتياطية في ProgramData لم يتم حذفها.", ProductName);
     }
 
     private static void RemoveCertificate(StoreName storeName, string thumbprint)
