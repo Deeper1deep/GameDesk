@@ -101,8 +101,9 @@ catch { [IO.File]::WriteAllText($result, ($_ | Out-String)); throw }
 '@
         Set-Content -LiteralPath $probeScript -Value $probeContent -Encoding utf8
         $taskName = "GameDeskCyberLocalServiceProbe-" + [Guid]::NewGuid().ToString("N")
+        $probePowerShell = if ($PSVersionTable.PSEdition -eq "Core") { Join-Path $PSHOME "pwsh.exe" } else { Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe" }
         try {
-            $action = New-ScheduledTaskAction -Execute (Join-Path $PSHOME "pwsh.exe") -Argument ("-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"{0}`"" -f $probeScript)
+            $action = New-ScheduledTaskAction -Execute $probePowerShell -Argument ("-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"{0}`"" -f $probeScript)
             $taskPrincipal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\LOCAL SERVICE" -LogonType ServiceAccount -RunLevel Limited
             Register-ScheduledTask -TaskName $taskName -Action $action -Principal $taskPrincipal -Force | Out-Null
             Start-ScheduledTask -TaskName $taskName
