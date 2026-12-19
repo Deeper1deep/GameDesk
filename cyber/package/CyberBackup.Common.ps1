@@ -384,10 +384,10 @@ function Test-CyberServerHealth {
                     try {
                         # .NET Framework may retain legacy TLS defaults on Windows PowerShell 5.1.
                         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-                        [Net.ServicePointManager]::ServerCertificateValidationCallback = {
-                            param($sender, $serverCertificate, $chain, $sslPolicyErrors)
-                            return [string]::Equals($serverCertificate.GetCertHashString(), $thumbprint, [StringComparison]::OrdinalIgnoreCase)
-                        }
+                        [GameDeskCyberCryptoCompat]::ExpectedCertificateThumbprint = $thumbprint
+                        $validationMethod = [GameDeskCyberCryptoCompat].GetMethod("ValidateServerCertificate")
+                        $validationCallback = [Delegate]::CreateDelegate([Net.Security.RemoteCertificateValidationCallback], $validationMethod)
+                        [Net.ServicePointManager]::ServerCertificateValidationCallback = $validationCallback
                         $response = Invoke-RestMethod -Uri $url -TimeoutSec 4
                     }
                     finally {
