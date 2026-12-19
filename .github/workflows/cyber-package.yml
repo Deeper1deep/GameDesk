@@ -63,6 +63,11 @@ jobs:
             $exe = Join-Path $destination ("GameDesk.Cyber." + $item.Name + ".exe")
             if (-not (Test-Path $exe)) { throw "Expected executable missing for $($item.Name): $exe" }
           }
+          # Install-Agent-Service.ps1 is copied to the package root and resolves this exact sibling path.
+          $launcherExecutable = Join-Path $root "Launcher/GameDesk.Cyber.Launcher.exe"
+          if (-not (Test-Path -LiteralPath $launcherExecutable -PathType Leaf)) {
+            throw "Windows package is incomplete: expected Launcher\\GameDesk.Cyber.Launcher.exe at $launcherExecutable."
+          }
           Copy-Item "package/Start-Demo.ps1" $root
           Copy-Item "package/Configure-Agent-Demo.ps1" $root
           Copy-Item "package/Publish-GameRelease.ps1" $root
