@@ -95,7 +95,6 @@ public partial class MainWindow : Window
             Activate();
         }
 
-        LocalClockText.Text = DateTime.Now.ToString("HH:mm:ss");
         UpdateAvailableGames(state.AvailableGames);
         LaunchGameButton.IsEnabled = state.CanLaunchGames &&
                                      AvailableGamesList.SelectedItem is LauncherGameOption &&
