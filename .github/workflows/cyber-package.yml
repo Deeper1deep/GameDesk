@@ -43,6 +43,20 @@ jobs:
             }
           }
           Write-Host ("Windows PowerShell 5.1 parsed all {0} Cyber package scripts." -f $packageScripts.Count)
+
+          # Exercise runtime APIs too: parsing cannot detect .NET Framework MethodNotFound errors.
+          . (Join-Path $PWD "cyber/package/CyberBackup.Common.ps1")
+          $pathRoot = Join-Path $env:RUNNER_TEMP "cyber-path-compat-root"
+          $insidePath = Join-Path $pathRoot "nested\\backup.db"
+          $outsidePath = Join-Path $env:RUNNER_TEMP "cyber-path-compat-root-escape\\backup.db"
+          if (-not (Test-CyberPathIsBelow -Candidate $insidePath -Parent $pathRoot)) {
+            throw "Windows PowerShell 5.1 failed to recognize a path below its parent."
+          }
+          if (Test-CyberPathIsBelow -Candidate $outsidePath -Parent $pathRoot) {
+            throw "Windows PowerShell 5.1 accepted a path outside its parent."
+          }
+          Write-Host "Windows PowerShell 5.1 Cyber path compatibility checks passed."
+
           & (Join-Path $PWD "cyber/package/Test-CyberBackupEncryption.ps1") -InteropOutputPath (Join-Path $env:RUNNER_TEMP "cyber-backup-created-by-powershell-51.gdbak")
       - name: Verify encrypted backup interoperability with PowerShell 7
         shell: pwsh
@@ -73,6 +87,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Agent restore failed." }
           dotnet restore src/GameDesk.Cyber.Launcher/GameDesk.Cyber.Launcher.csproj --runtime win-x64
           if ($LASTEXITCODE -ne 0) { throw "Launcher restore failed." }
+      - name: Run LAN TLS smoke test under Windows PowerShell 5.1
+        working-directory: cyber
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          dotnet build src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj --configuration Release
+          if ($LASTEXITCODE -ne 0) { throw "Cyber Server build for the PowerShell 5.1 TLS smoke test failed." }
+          & (Join-Path $PWD "package/Test-LanTls.ps1")
+          # The smoke-test build restores without a RID; restore the package RID again before --no-restore publish.
+          dotnet restore src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj --runtime win-x64
+          if ($LASTEXITCODE -ne 0) { throw "Cyber Server win-x64 restore after the PowerShell 5.1 TLS smoke test failed." }
       - name: Publish self-contained Windows x64 components
         working-directory: cyber
         shell: pwsh

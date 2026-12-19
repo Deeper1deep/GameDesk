@@ -1,4 +1,5 @@
 # Shared helpers for offline GameDesk Cyber backup/restore scripts.
+. (Join-Path $PSScriptRoot "CyberBackup.Compatibility.ps1")
 Set-StrictMode -Version Latest
 
 function Assert-CyberAdministrator {
@@ -14,13 +15,7 @@ function Get-CyberRelativePath {
         [Parameter(Mandatory = $true)][string]$Root,
         [Parameter(Mandatory = $true)][string]$Path
     )
-    $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
-    $pathFull = [System.IO.Path]::GetFullPath($Path)
-    $prefix = $rootFull + [System.IO.Path]::DirectorySeparatorChar
-    if (-not $pathFull.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-        throw "The requested path is not below its expected root."
-    }
-    return $pathFull.Substring($prefix.Length)
+    return [GameDeskCyberCryptoCompat]::GetRelativePath($Root, $Path)
 }
 
 function Test-CyberPathIsBelow {
@@ -385,15 +380,19 @@ function Test-CyberServerHealth {
                 else {
                     if ([string]::IsNullOrWhiteSpace($thumbprint)) { throw "The installed server certificate thumbprint is unavailable for safe Windows PowerShell 5.1 validation." }
                     $previousValidationCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
+                    $previousSecurityProtocol = [Net.ServicePointManager]::SecurityProtocol
                     try {
-                        [Net.ServicePointManager]::ServerCertificateValidationCallback = {
-                            param($sender, $serverCertificate, $chain, $sslPolicyErrors)
-                            return [string]::Equals($serverCertificate.GetCertHashString(), $thumbprint, [StringComparison]::OrdinalIgnoreCase)
-                        }
+                        # .NET Framework may retain legacy TLS defaults on Windows PowerShell 5.1.
+                        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                        [GameDeskCyberCryptoCompat]::ExpectedCertificateThumbprint = $thumbprint
+                        $validationMethod = [GameDeskCyberCryptoCompat].GetMethod("ValidateServerCertificate")
+                        $validationCallback = [Delegate]::CreateDelegate([Net.Security.RemoteCertificateValidationCallback], $validationMethod)
+                        [Net.ServicePointManager]::ServerCertificateValidationCallback = $validationCallback
                         $response = Invoke-RestMethod -Uri $url -TimeoutSec 4
                     }
                     finally {
                         [Net.ServicePointManager]::ServerCertificateValidationCallback = $previousValidationCallback
+                        [Net.ServicePointManager]::SecurityProtocol = $previousSecurityProtocol
                     }
                 }
             }

@@ -4,10 +4,14 @@ if (-not ("GameDeskCyberCryptoCompat" -as [type])) {
 $source = @'
 using System;
 using System.IO;
+using System.Net.Security;
+using System.Security.Cryptography.X509Certificates;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 public static class GameDeskCyberCryptoCompat {
+ public static string ExpectedCertificateThumbprint { get; set; }
+ public static bool ValidateServerCertificate(object sender,X509Certificate certificate,X509Chain chain,SslPolicyErrors errors){string expected=ExpectedCertificateThumbprint;return certificate!=null&&!String.IsNullOrWhiteSpace(expected)&&String.Equals(certificate.GetCertHashString(),expected,StringComparison.OrdinalIgnoreCase);}
  [StructLayout(LayoutKind.Sequential)] private struct AuthInfo { public int cbSize,dwInfoVersion; public IntPtr pbNonce; public int cbNonce; public IntPtr pbAuthData; public int cbAuthData; public IntPtr pbTag; public int cbTag; public IntPtr pbMacContext; public int cbMacContext,cbAAD; public long cbData; public int dwFlags; }
  [DllImport("bcrypt.dll",CharSet=CharSet.Unicode)] private static extern int BCryptOpenAlgorithmProvider(out IntPtr h,string id,string impl,int flags);
  [DllImport("bcrypt.dll",CharSet=CharSet.Unicode)] private static extern int BCryptSetProperty(IntPtr h,string p,byte[] b,int n,int flags);
@@ -27,6 +31,7 @@ public static class GameDeskCyberCryptoCompat {
  }
  public static void ReadExactly(Stream s,byte[] b,int o,int n){int total=0;while(total<n){int r=s.Read(b,o+total,n-total);if(r<=0)throw new EndOfStreamException("Unexpected end of encrypted backup.");total+=r;}}
  public static bool IsPathWithin(string parentPath,string candidatePath){string p=Path.GetFullPath(parentPath).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar),c=Path.GetFullPath(candidatePath);if(String.Equals(p,c.TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar),StringComparison.OrdinalIgnoreCase))return true;return c.StartsWith(p+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase);}
+ public static string GetRelativePath(string parentPath,string candidatePath){string p=Path.GetFullPath(parentPath).TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar),c=Path.GetFullPath(candidatePath);if(String.Equals(p,c.TrimEnd(Path.DirectorySeparatorChar,Path.AltDirectorySeparatorChar),StringComparison.OrdinalIgnoreCase))return ".";if(!IsPathWithin(p,c))throw new IOException("The requested path is not below its expected root.");return c.Substring(p.Length+1);}
  public sealed class AesGcmCompat:IDisposable{
   private IntPtr algorithm,key;private byte[] keyObject;
   public AesGcmCompat(byte[] bytes){if(bytes==null||bytes.Length!=32)throw new CryptographicException("AES-256 requires a 32-byte key.");Check(BCryptOpenAlgorithmProvider(out algorithm,"AES",null,0),"Open AES");try{byte[] mode=Encoding.Unicode.GetBytes("ChainingModeGCM\0");Check(BCryptSetProperty(algorithm,"ChainingMode",mode,mode.Length,0),"Set AES-GCM mode");byte[] len=new byte[4];int got;Check(BCryptGetProperty(algorithm,"ObjectLength",len,4,out got,0),"Get key object length");keyObject=new byte[BitConverter.ToInt32(len,0)];Check(BCryptGenerateSymmetricKey(algorithm,out key,keyObject,keyObject.Length,bytes,bytes.Length,0),"Generate AES key");}catch{Dispose();throw;}}

@@ -9,6 +9,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "CyberBackup.Compatibility.ps1")
 $serviceName = "GameDeskCyberServer"
 $serviceSid = "NT SERVICE\$serviceName"
 $serviceAccount = "NT AUTHORITY\LocalService"
@@ -221,15 +222,18 @@ for ($attempt = 0; $attempt -lt 30; $attempt++) {
             # Windows PowerShell 5.1 uses .NET Framework TLS validation. Trust only
             # the exact self-signed certificate created/selected by this installer.
             $previousValidationCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
+            $previousSecurityProtocol = [Net.ServicePointManager]::SecurityProtocol
             try {
-                [Net.ServicePointManager]::ServerCertificateValidationCallback = {
-                    param($sender, $serverCertificate, $chain, $sslPolicyErrors)
-                    return [string]::Equals($serverCertificate.GetCertHashString(), $thumbprint, [StringComparison]::OrdinalIgnoreCase)
-                }
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+                [GameDeskCyberCryptoCompat]::ExpectedCertificateThumbprint = $thumbprint
+                $validationMethod = [GameDeskCyberCryptoCompat].GetMethod("ValidateServerCertificate")
+                $validationCallback = [Delegate]::CreateDelegate([Net.Security.RemoteCertificateValidationCallback], $validationMethod)
+                [Net.ServicePointManager]::ServerCertificateValidationCallback = $validationCallback
                 $health = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 3
             }
             finally {
                 [Net.ServicePointManager]::ServerCertificateValidationCallback = $previousValidationCallback
+                [Net.ServicePointManager]::SecurityProtocol = $previousSecurityProtocol
             }
         }
         if ($health.status -eq "ready") { $ready = $true; break }
