@@ -171,9 +171,18 @@ internal static class Program
         var secret = entry is null ? throw new InvalidOperationException("مفتاح إعداد المالك الأول غير موجود.") : entry[prefix.Length..];
         var request = new { bootstrapSecret = secret, userName = ownerUserName, displayName = ownerDisplayName, password = ownerPassword };
         using var response = client.PostAsJsonAsync("api/v1/auth/bootstrap", request).GetAwaiter().GetResult();
-        if (response.StatusCode == System.Net.HttpStatusCode.Conflict) return;
-        if (!response.IsSuccessStatusCode)
+        if (response.StatusCode != System.Net.HttpStatusCode.Conflict && !response.IsSuccessStatusCode)
             throw new InvalidOperationException("تعذر إنشاء حساب المالك الأول. استجابة السيرفر: " + (int)response.StatusCode);
+
+        // The one-time bootstrap secret must not remain in the Service Control Manager registry or process environment.
+        using (var writableKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServerService}", true))
+        {
+            var current = writableKey?.GetValue("Environment") as string[] ?? [];
+            var prefixToRemove = "GameDesk__Cyber__BootstrapSecret=";
+            writableKey?.SetValue("Environment", current.Where(value => !value.StartsWith(prefixToRemove, StringComparison.Ordinal)).ToArray(), Microsoft.Win32.RegistryValueKind.MultiString);
+        }
+        StopService(ServerService);
+        StartService(ServerService);
     }
 
     private static X509Certificate2 EnsureServerCertificate(string dnsName)
