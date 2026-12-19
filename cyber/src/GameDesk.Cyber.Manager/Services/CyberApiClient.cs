@@ -82,7 +82,8 @@ public sealed record CyberSessionSummary(
     long HourlyRateMinor,
     long? PlannedDurationMilliseconds,
     long ExtraPurchasedMilliseconds,
-    long? ExtraTimeRemainingMilliseconds);
+    long? ExtraTimeRemainingMilliseconds,
+    long? RemainingMilliseconds);
 
 public sealed record CyberInvoice(
     Guid PaymentId, string InvoiceNumber, Guid SessionId, string DeviceName,
