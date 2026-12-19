@@ -930,6 +930,16 @@ jobs:
               throw "The persisted real-Agent prepaid session did not retain only non-identifying billing history."
             }
 
+            # Refresh the simulated device presence immediately before queuing a command.
+            # The server marks devices Offline after 45 seconds without a heartbeat, and
+            # this smoke test intentionally performs several long-running lifecycle checks.
+            Invoke-RestMethod -Method Post -Uri "$baseUrl/api/v1/devices/heartbeat" -Headers $deviceHeaders -ContentType "application/json" -Body $heartbeatBody | Out-Null
+            $commandReadyDevices = Invoke-RestMethod -Uri "$baseUrl/api/v1/devices" -Headers $managerHeaders
+            $commandReadyDevice = $commandReadyDevices | Where-Object { $_.id -eq $device.deviceId } | Select-Object -First 1
+            if ($null -eq $commandReadyDevice -or $commandReadyDevice.status -ne "Online") {
+              throw "The simulated device did not return Online after its pre-command heartbeat."
+            }
+
             # Verify the authenticated server-to-Agent command delivery and receipt path.
             $commandBody = @{
               commandType = "RequestHealth"
