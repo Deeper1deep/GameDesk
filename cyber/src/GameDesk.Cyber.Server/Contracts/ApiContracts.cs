@@ -42,7 +42,8 @@ public sealed record CyberCustomerSummaryResponse(
 public sealed record CyberCustomerSessionHistoryResponse(
     Guid SessionId, string DeviceName, string Status, DateTimeOffset StartedAtUtc,
     DateTimeOffset? EndedAtUtc, long ActiveMilliseconds, long? AmountMinor,
-    string? InvoiceNumber, DateTimeOffset? PaidAtUtc);
+    string? InvoiceNumber, string? PaymentMethod, long? ReceivedMinor,
+    long? ChangeMinor, DateTimeOffset? PaidAtUtc);
 public sealed record CyberCustomerHistoryResponse(
     Guid CustomerId, string Name, string? PhoneNumber,
     DateTimeOffset CreatedAtUtc, DateTimeOffset LastSeenAtUtc,
