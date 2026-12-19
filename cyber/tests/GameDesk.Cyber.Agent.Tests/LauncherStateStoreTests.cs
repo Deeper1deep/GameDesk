@@ -15,7 +15,7 @@ public sealed class LauncherStateStoreTests
         store.Update(
             new AgentSessionState(
                 sessionId, deviceId, "PC-01", null, "Running",
-                DateTimeOffset.UtcNow, null, 40_000, 0, 6000, 100_000),
+                DateTimeOffset.UtcNow, null, 40_000, 0, 6000, 100_000, 60_000),
             [],
             DateTimeOffset.UtcNow);
 
@@ -26,7 +26,7 @@ public sealed class LauncherStateStoreTests
         store.Update(
             new AgentSessionState(
                 sessionId, deviceId, "PC-01", null, "Running",
-                DateTimeOffset.UtcNow, null, 75_000, 0, 6000, 100_000),
+                DateTimeOffset.UtcNow, null, 75_000, 0, 6000, 100_000, 25_000),
             [],
             DateTimeOffset.UtcNow);
 
@@ -42,7 +42,7 @@ public sealed class LauncherStateStoreTests
         store.Update(
             new AgentSessionState(
                 Guid.NewGuid(), Guid.NewGuid(), "PC-02", null, "Paused",
-                DateTimeOffset.UtcNow, null, 45_000, 0, 6000, 100_000),
+                DateTimeOffset.UtcNow, null, 45_000, 0, 6000, 100_000, 55_000),
             [],
             DateTimeOffset.UtcNow);
 
