@@ -88,6 +88,7 @@ builder.Services.AddScoped<CyberManagerAuthService>();
 builder.Services.AddScoped<CyberDevicePairingService>();
 builder.Services.AddScoped<CyberSessionService>();
 builder.Services.AddScoped<CyberCheckoutService>();
+builder.Services.AddScoped<CyberReportingService>();
 builder.Services.AddScoped<CyberUserAdministrationService>();
 builder.Services.AddScoped<CyberDeviceCommandService>();
 builder.Services.AddScoped<CyberGameService>();
@@ -1356,6 +1357,22 @@ app.MapGet("/api/v1/reports/day", async (
     CancellationToken cancellationToken) =>
     Results.Ok(await checkout.GetDailyReportAsync(date, cancellationToken)))
     .RequireAuthorization("ShopManagers");
+
+app.MapGet("/api/v1/reports/period", async (
+    DateOnly fromDate,
+    DateOnly toDate,
+    CyberReportingService reports,
+    CancellationToken cancellationToken) =>
+{
+    try
+    {
+        return Results.Ok(await reports.GetPeriodReportAsync(fromDate, toDate, cancellationToken));
+    }
+    catch (ArgumentOutOfRangeException exception)
+    {
+        return Results.BadRequest(new { error = exception.Message });
+    }
+}).RequireAuthorization("ShopManagers");
 
 app.Run();
 
