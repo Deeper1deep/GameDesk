@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace GameDesk.Cyber.Setup;
 
@@ -90,6 +91,8 @@ internal static class Program
             CopyTree(Path.Combine(stage, "Launcher"), Path.Combine(InstallRoot, "Launcher"));
 
             var cert = EnsureServerCertificate(host);
+            var programDataGameDesk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "GameDesk", "Cyber");
+            Directory.CreateDirectory(programDataGameDesk);
             var certPath = Path.Combine(InstallRoot, "GameDeskCyberServer.cer");
             File.WriteAllBytes(certPath, cert.Export(X509ContentType.Cert));
             TrustCertificate(cert);
@@ -113,7 +116,7 @@ internal static class Program
             Run("icacls.exe", $"\"{Path.Combine(InstallRoot, "Launcher")}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /T /C");
             CreateManagerShortcut();
             RegisterLauncherWatchdog();
-            RegisterUninstaller();
+            RegisterUninstaller(cert.Thumbprint);
             StartService(ServerService);
             StartService(AgentService);
             cert.Dispose();
@@ -146,11 +149,9 @@ internal static class Program
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, true));
         using var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(3));
-        var persisted = new X509Certificate2(generated.Export(X509ContentType.Pfx),
-            (string?)null, X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.PersistKeySet);
-        persisted.FriendlyName = "GameDesk Cyber LAN TLS";
-        store.Add(persisted);
-        return persisted;
+        generated.FriendlyName = "GameDesk Cyber LAN TLS";
+        store.Add(generated);
+        return new X509Certificate2(generated);
     }
 
     private static string GetCngPrivateKeyPath(X509Certificate2 certificate)
@@ -234,13 +235,14 @@ internal static class Program
         link.Save();
     }
 
-    private static void RegisterUninstaller()
+    private static void RegisterUninstaller(string thumbprint)
     {
         using var key = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\GameDeskCyber", true);
         key!.SetValue("DisplayName", ProductName);
         key.SetValue("DisplayVersion", "1.0.0");
         key.SetValue("Publisher", "GameDesk");
         key.SetValue("InstallLocation", InstallRoot);
+        key.SetValue("CertificateThumbprint", thumbprint);
         key.SetValue("UninstallString", $"\"{Environment.ProcessPath}\" --uninstall");
         key.SetValue("NoModify", 1, Microsoft.Win32.RegistryValueKind.DWord);
         key.SetValue("NoRepair", 1, Microsoft.Win32.RegistryValueKind.DWord);
@@ -250,6 +252,14 @@ internal static class Program
     {
         StopService(AgentService);
         StopService(ServerService);
+        var uninstallKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GameDeskCyber");
+        var thumbprint = uninstallKey?.GetValue("CertificateThumbprint") as string;
+        uninstallKey?.Close();
+        if (!string.IsNullOrWhiteSpace(thumbprint))
+        {
+            RemoveCertificate(StoreName.Root, thumbprint);
+            RemoveCertificate(StoreName.My, thumbprint);
+        }
         Run("sc.exe", $"delete {AgentService}", false);
         Run("sc.exe", $"delete {ServerService}", false);
         Run("netsh.exe", $"advfirewall firewall delete rule name=\"{FirewallRule}\"", false);
@@ -261,6 +271,14 @@ internal static class Program
         Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\GameDeskCyber", false);
         if (Directory.Exists(InstallRoot)) Directory.Delete(InstallRoot, true);
         MessageBox.Show("تمت إزالة خدمات وملفات GameDesk Cyber. بيانات المحل والنسخ الاحتياطية في ProgramData لم يتم حذفها.", ProductName);
+    }
+
+    private static void RemoveCertificate(StoreName storeName, string thumbprint)
+    {
+        using var store = new X509Store(storeName, StoreLocation.LocalMachine);
+        store.Open(OpenFlags.ReadWrite);
+        foreach (var certificate in store.Certificates.Cast<X509Certificate2>().Where(c => c.Thumbprint == thumbprint).ToArray())
+            store.Remove(certificate);
     }
 
     private static void StopService(string name)
