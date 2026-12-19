@@ -137,11 +137,18 @@ public sealed class CyberSessionService(
         long? graceRemainingMilliseconds = null;
         if (session is null && cleanupRequired)
         {
-            var latestExpiryUtc = await database.SessionEvents.AsNoTracking()
-                .Where(x => x.Session.DeviceId == deviceId && x.EventType == "Expired")
-                .OrderByDescending(x => x.OccurredAtUtc)
-                .Select(x => (DateTimeOffset?)x.OccurredAtUtc)
+            var latestCompletedSessionId = await database.Sessions.AsNoTracking()
+                .Where(x => x.DeviceId == deviceId && x.Status == CyberSessionStatus.Completed)
+                .OrderByDescending(x => x.EndedAtUtc)
+                .Select(x => (Guid?)x.Id)
                 .FirstOrDefaultAsync(cancellationToken);
+            var latestExpiryUtc = latestCompletedSessionId is null
+                ? null
+                : await database.SessionEvents.AsNoTracking()
+                    .Where(x => x.SessionId == latestCompletedSessionId.Value && x.EventType == "Expired")
+                    .OrderByDescending(x => x.OccurredAtUtc)
+                    .Select(x => (DateTimeOffset?)x.OccurredAtUtc)
+                    .FirstOrDefaultAsync(cancellationToken);
 
             if (latestExpiryUtc is not null)
             {
