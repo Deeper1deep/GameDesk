@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Windows;
 using GameDesk.Cyber.Domain.Launching;
 using System.Windows.Media;
@@ -14,7 +15,6 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool _gameRunning;
     private bool _refreshing;
-    private bool _isClosing;
 
     public MainWindow()
     {
@@ -24,13 +24,7 @@ public partial class MainWindow : Window
             LaunchGameButton.IsEnabled = _games.Count > 0 && AvailableGamesList.SelectedItem is LauncherGameOption &&
                                          !_gameRunning;
         Loaded += MainWindow_Loaded;
-        Closed += (_, _) =>
-        {
-            _isClosing = true;
-            _refreshTimer.Stop();
-            if (_gameRunning)
-                _ = StopGameAfterCloseAsync();
-        };
+        Closing += MainWindow_Closing;
         _refreshTimer.Tick += RefreshTimer_Tick;
     }
 
@@ -88,7 +82,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (gameWasRunning && !_isClosing && !IsVisible)
+        if (LauncherLifetimePolicy.ShouldShowWindow(state.SessionActive, _gameRunning, gameWasRunning) &&
+            !IsVisible)
+        {
+            Show();
+            Activate();
+        }
+
+        if (Application.Current is App app && app.ActivationSignal?.WaitOne(0) == true)
         {
             Show();
             Activate();
@@ -207,17 +208,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task StopGameAfterCloseAsync()
+    private void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
-        try
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-            await _pipeClient.StopGameAsync(timeout.Token);
-        }
-        catch
-        {
-            // The Agent also enforces the paid-session boundary and owns the Job Object.
-        }
+        if (!LauncherLifetimePolicy.ShouldCancelWindowClose)
+            return;
+
+        // The full-screen UI is disposable; the Agent and watchdog own the session.
+        // Keep this process alive and let it restore the window when the session is active.
+        e.Cancel = true;
+        Hide();
     }
 
     private static string FormatDuration(long milliseconds)
