@@ -169,7 +169,7 @@ try {
         if (-not (Test-Path -LiteralPath $InteropInputPath -PathType Leaf)) { throw "Cross-version encrypted backup fixture is missing: $InteropInputPath" }
         $interopDestination = Join-Path $testRoot "CrossVersionRoundTrip"
         Expand-CyberBackupDirectory -EncryptedFile $InteropInputPath -DestinationDirectory $interopDestination -TemporaryDirectory $privateTempRoot -PasswordBytes $passwordBytes | Out-Null
-        $interopMarker = Join-Path $interopDestination "GameDepot\\release.marker"
+        $interopMarker = Join-Path $interopDestination "GameDepot\release.marker"
         if (-not (Test-Path -LiteralPath $interopMarker -PathType Leaf) -or [IO.File]::ReadAllText($interopMarker) -ne "Game Depot test marker") {
             throw "Cross-version encrypted backup did not decrypt to the expected content."
         }
