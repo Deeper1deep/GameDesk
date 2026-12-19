@@ -50,7 +50,8 @@ public sealed record AgentSessionState(
     long ActiveMilliseconds,
     long EstimatedPlayChargeMinor,
     long HourlyRateMinor,
-    long? PlannedDurationMilliseconds);
+    long? PlannedDurationMilliseconds,
+    long? RemainingMilliseconds = null);
 
 public sealed record AgentGameOption(
     Guid GameId,
