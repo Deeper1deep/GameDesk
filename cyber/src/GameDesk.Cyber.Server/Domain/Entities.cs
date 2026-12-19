@@ -150,6 +150,14 @@ public sealed class CyberPayment
     public string CashierDisplayNameSnapshot { get; set; } = string.Empty;
     public DateTimeOffset PaidAtUtc { get; set; } = DateTimeOffset.UtcNow;
     public long PaidAtUtcUnixMilliseconds { get; set; }
+    public DateTimeOffset? RefundedAtUtc { get; set; }
+    public long RefundedAtUtcUnixMilliseconds { get; set; }
+    public string? RefundReason { get; set; }
+    public Guid? RefundedByUserId { get; set; }
+    public DateTimeOffset? CancelledAtUtc { get; set; }
+    public long CancelledAtUtcUnixMilliseconds { get; set; }
+    public string? CancellationReason { get; set; }
+    public Guid? CancelledByUserId { get; set; }
 }
 
 public sealed class CyberExpense
