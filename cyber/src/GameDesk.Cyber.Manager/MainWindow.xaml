@@ -186,6 +186,11 @@
                                 <DataGridTextColumn Header="MESSAGE" Binding="{Binding Message}" Width="2*"/>
                             </DataGrid.Columns>
                         </DataGrid>
+                        <TextBlock x:Name="SessionAlertsEmptyText" Grid.Row="1"
+                                   Text="No upcoming session alerts"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Foreground="{StaticResource MutedBrush}" FontSize="15"
+                                   IsHitTestVisible="False"/>
                     </Grid>
                 </TabItem>
                 <TabItem x:Name="GameLibraryTab" Header="Game library">
