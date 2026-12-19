@@ -5,8 +5,22 @@ function Assert-CyberAdministrator {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw "Run this operation from an elevated PowerShell 7 session."
+        throw "Run this operation from an elevated Windows PowerShell 5.1 or PowerShell 7 session."
     }
+}
+
+function Get-CyberRelativePath {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Path
+    )
+    $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $pathFull = [System.IO.Path]::GetFullPath($Path)
+    $prefix = $rootFull + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $pathFull.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "The requested path is not below its expected root."
+    }
+    return $pathFull.Substring($prefix.Length)
 }
 
 function Test-CyberPathIsBelow {
@@ -15,13 +29,8 @@ function Test-CyberPathIsBelow {
         [Parameter(Mandatory = $true)][string]$Parent
     )
     $candidateFull = [System.IO.Path]::GetFullPath($Candidate)
-    $parentFull = [System.IO.Path]::GetFullPath($Parent)
-    $relative = [System.IO.Path]::GetRelativePath($parentFull, $candidateFull)
-    return $relative -ne "." -and
-        -not [System.IO.Path]::IsPathRooted($relative) -and
-        $relative -ne ".." -and
-        -not $relative.StartsWith(".." + [System.IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -and
-        -not $relative.StartsWith(".." + [System.IO.Path]::AltDirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)
+    $parentFull = [System.IO.Path]::GetFullPath($Parent).TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    return $candidateFull.StartsWith(($parentFull + [System.IO.Path]::DirectorySeparatorChar), [StringComparison]::OrdinalIgnoreCase)
 }
 
 function Assert-CyberNoReparsePointTree {
