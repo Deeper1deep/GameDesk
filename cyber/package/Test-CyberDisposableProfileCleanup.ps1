@@ -1,4 +1,3 @@
-#Requires -Version 7.0
 #Requires -RunAsAdministrator
 [CmdletBinding()]
 param()
@@ -6,7 +5,7 @@ param()
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
-if (-not $IsWindows) {
+if ($env:OS -ne "Windows_NT") {
     throw "The disposable-profile integration test requires Windows."
 }
 
@@ -32,7 +31,7 @@ if (-not ("GameDeskProfileCleanupNative" -as [type])) {
 
 $testId = [guid]::NewGuid().ToString("N")
 $userName = "GDCIT" + $testId.Substring(0, 10)
-$passwordBytes = [Security.Cryptography.RandomNumberGenerator]::GetBytes(36)
+$passwordBytes = (New-Object byte[] 36 | ForEach-Object { $_ })
 $passwordText = "Aa1!" + [Convert]::ToBase64String($passwordBytes).TrimEnd("=") + "z9!"
 [Array]::Clear($passwordBytes, 0, $passwordBytes.Length)
 $password = ConvertTo-SecureString -String $passwordText -AsPlainText -Force
@@ -121,7 +120,7 @@ New-ItemProperty -Path "HKCU:\Software\GameDeskPrivacyProbe" -Name "CustomerMark
         throw "The temporary customer account unexpectedly belongs to the local Administrators group."
     }
 
-    $pwsh = Join-Path $PSHOME "pwsh.exe"
+    $pwsh = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
     $argumentLine = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $probePath + '"'
     $process = Start-Process -FilePath $pwsh -ArgumentList $argumentLine -Credential $credential -LoadUserProfile -WindowStyle Hidden -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -Wait -PassThru
     if ($process.ExitCode -ne 0) {
