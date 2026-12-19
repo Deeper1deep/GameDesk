@@ -16,7 +16,7 @@ public sealed record DeviceSummaryResponse(
 public sealed record UpdateCyberPricingRequest(
     long HourlyRateMinor, long MinimumChargeMinor, long RoundingBucketMilliseconds, string RoundingMode);
 public sealed record StartCyberSessionRequest(
-    Guid DeviceId, string? CustomerName, long? PlannedDurationMilliseconds, Guid IdempotencyKey);
+    Guid DeviceId, string? CustomerName, string? CustomerPhoneNumber, long? PlannedDurationMilliseconds, Guid IdempotencyKey);
 public sealed record CyberSessionActionRequest(Guid IdempotencyKey);
 public sealed record SetDeviceMaintenanceRequest(bool Enabled);
 
