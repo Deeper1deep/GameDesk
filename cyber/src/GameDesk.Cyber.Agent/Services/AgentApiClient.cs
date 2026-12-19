@@ -34,7 +34,10 @@ public sealed record AgentCommandCompletion(
     string ResultCode,
     string? ResultMessage);
 
-public sealed record AgentSessionSnapshot(AgentSessionState? Session, bool CleanupRequired);
+public sealed record AgentSessionSnapshot(
+    AgentSessionState? Session,
+    bool CleanupRequired,
+    long? ExtensionGraceRemainingMilliseconds = null);
 
 public sealed record AgentSessionState(
     Guid SessionId,

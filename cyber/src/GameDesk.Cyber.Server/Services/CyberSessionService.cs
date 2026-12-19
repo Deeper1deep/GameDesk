@@ -31,6 +31,11 @@ public sealed record CyberPricingView(
     DateTimeOffset UpdatedAtUtc,
     bool IsConfigured);
 
+public sealed record CyberAgentSessionSnapshot(
+    CyberSessionView? Session,
+    bool CleanupRequired,
+    long? ExtensionGraceRemainingMilliseconds);
+
 public sealed record CyberSessionView(
     Guid SessionId,
     Guid DeviceId,
@@ -117,6 +122,37 @@ public sealed class CyberSessionService(
                      (x.Status == CyberSessionStatus.Running || x.Status == CyberSessionStatus.Paused),
                 cancellationToken);
         return session is null ? null : ToView(session);
+    }
+
+    public async Task<CyberAgentSessionSnapshot> GetAgentSessionSnapshotAsync(
+        Guid deviceId,
+        CancellationToken cancellationToken)
+    {
+        var session = await GetOpenSessionForDeviceAsync(deviceId, cancellationToken);
+        var cleanupRequired = await database.Devices.AsNoTracking()
+            .Where(x => x.Id == deviceId)
+            .Select(x => x.SessionCleanupPending)
+            .SingleOrDefaultAsync(cancellationToken);
+
+        long? graceRemainingMilliseconds = null;
+        if (session is null && cleanupRequired)
+        {
+            var latestExpiryUtc = await database.SessionEvents.AsNoTracking()
+                .Where(x => x.Session.DeviceId == deviceId && x.EventType == "Expired")
+                .OrderByDescending(x => x.OccurredAtUtc)
+                .Select(x => (DateTimeOffset?)x.OccurredAtUtc)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (latestExpiryUtc is not null)
+            {
+                var elapsedMilliseconds = (timeProvider.GetUtcNow() - latestExpiryUtc.Value).TotalMilliseconds;
+                graceRemainingMilliseconds = elapsedMilliseconds < 0
+                    ? 60_000
+                    : Math.Max(0, 60_000 - (long)Math.Ceiling(elapsedMilliseconds));
+            }
+        }
+
+        return new CyberAgentSessionSnapshot(session, cleanupRequired, graceRemainingMilliseconds);
     }
 
     public async Task<int> ExpireDueSessionsAsync(CancellationToken cancellationToken)

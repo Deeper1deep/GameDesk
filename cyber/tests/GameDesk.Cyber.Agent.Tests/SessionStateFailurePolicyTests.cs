@@ -51,6 +51,20 @@ public sealed class SessionStateFailurePolicyTests
             SessionStateFailurePolicy.GetRetryDelay(1, action));
     }
 
+    [Theory]
+    [InlineData(30_000, true)]
+    [InlineData(1, true)]
+    [InlineData(0, false)]
+    [InlineData(null, false)]
+    public void ExpiredSessionProfileCleanupWaitsForExtensionGrace(
+        long? graceRemainingMilliseconds,
+        bool expectedToDefer)
+    {
+        Assert.Equal(
+            expectedToDefer,
+            SessionCleanupGracePolicy.ShouldDeferCleanup(graceRemainingMilliseconds));
+    }
+
     [Fact]
     public void RetryDelayUsesBoundedBackoffAfterGameIsStopped()
     {

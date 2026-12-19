@@ -95,10 +95,19 @@ public sealed class CyberSessionLifecycleServiceTests
             now.AddHours(1).AddSeconds(5).ToUnixTimeMilliseconds(),
             60 * 60_000 + 5_000,
             7);
-        var service = new CyberSessionService(database, time, TimeProvider.System);
+        var clock = new MutableTimeProvider(now.AddHours(1).AddSeconds(5));
+        var service = new CyberSessionService(database, time, clock);
 
         Assert.Equal(1, await service.ExpireDueSessionsAsync(CancellationToken.None));
         Assert.Equal(CyberSessionStatus.Completed, session.Status);
+
+        // The Agent polls every three seconds, but profile cleanup must remain
+        // deferred while this server-reported extension window is still open.
+        clock.Advance(TimeSpan.FromSeconds(30));
+        var snapshot = await service.GetAgentSessionSnapshotAsync(device.Id, CancellationToken.None);
+        Assert.Null(snapshot.Session);
+        Assert.True(snapshot.CleanupRequired);
+        Assert.InRange(snapshot.ExtensionGraceRemainingMilliseconds!.Value, 29_000, 30_000);
 
         var result = await service.ExtendAsync(
             session.Id, 30 * 60_000, Guid.NewGuid(), owner.Id, CancellationToken.None);
@@ -308,6 +317,13 @@ public sealed class CyberSessionLifecycleServiceTests
         RoundingBucketMilliseconds = 60_000,
         RoundingMode = "Nearest"
     };
+
+    private sealed class MutableTimeProvider(DateTimeOffset initialUtc) : TimeProvider
+    {
+        private DateTimeOffset utcNow = initialUtc;
+        public override DateTimeOffset GetUtcNow() => utcNow;
+        public void Advance(TimeSpan amount) => utcNow = utcNow.Add(amount);
+    }
 
     private sealed class FakeTimeSource(
         long wallMilliseconds,

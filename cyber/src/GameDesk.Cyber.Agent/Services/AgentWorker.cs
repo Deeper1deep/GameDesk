@@ -229,7 +229,15 @@ public sealed class AgentWorker(
                 if (!sessionRunning && customerSessionRunner.IsGameRunning)
                     await customerSessionRunner.StopGameAsync(cancellationToken);
 
-                if (!sessionActive && (cleanupPending || customerSessionRunner.HasCustomerProfile || customerSessionRunner.HasPendingCustomerProfileRecovery))
+                var deferProfileCleanup = SessionCleanupGracePolicy.ShouldDeferCleanup(
+                    sessionSnapshot.ExtensionGraceRemainingMilliseconds);
+                if (deferProfileCleanup)
+                    logger.LogInformation(
+                        "The expired session is still inside its extension grace window ({GraceMilliseconds} ms remaining); preserving the customer profile.",
+                        sessionSnapshot.ExtensionGraceRemainingMilliseconds);
+
+                if (!sessionActive && !deferProfileCleanup &&
+                    (cleanupPending || customerSessionRunner.HasCustomerProfile || customerSessionRunner.HasPendingCustomerProfileRecovery))
                 {
                     // The Agent owns the game Job Object and profile token, so it can
                     // terminate the full process tree before unloading and deleting the

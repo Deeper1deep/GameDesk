@@ -973,13 +973,8 @@ app.MapGet("/api/v1/agent/session-state", async (
     if (deviceId is null)
         return Results.Unauthorized();
 
-    var session = await sessions.GetOpenSessionForDeviceAsync(deviceId.Value, cancellationToken);
-    var cleanupRequired = await database.Devices.AsNoTracking()
-        .Where(x => x.Id == deviceId.Value)
-        .Select(x => x.SessionCleanupPending)
-        .SingleOrDefaultAsync(cancellationToken);
-
-    return Results.Ok(new { session, cleanupRequired });
+    var snapshot = await sessions.GetAgentSessionSnapshotAsync(deviceId.Value, cancellationToken);
+    return Results.Ok(snapshot);
 }).RequireRateLimiting("AgentPolling");
 
 app.MapGet("/api/v1/agent/games", async (
