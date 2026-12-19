@@ -36,7 +36,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $backupRoot "GameDepot\release.marker"), "Game Depot test marker")
 
     # A multi-megabyte incompressible file forces several independent GCM records.
-    $payload = [Security.Cryptography.RandomNumberGenerator]::GetBytes(3MB)
+    $payload = (New-CyberBackupRandomBytes -Count (3MB))
     [IO.File]::WriteAllBytes((Join-Path $backupRoot "GameDepot\multi-chunk.bin"), $payload)
 
     $secure = ConvertTo-SecureString "CI-only backup encryption password 2026" -AsPlainText -Force
