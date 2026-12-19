@@ -170,7 +170,7 @@ and [Assigned Access overview](https://learn.microsoft.com/en-us/windows/configu
 ## Important limitations
 - This package is for single-PC local evaluation. The server binds to 127.0.0.1:5180 by default.
 - LAN pilot mode is HTTPS-only and requires importing the server's self-signed certificate on each Manager/Agent PC. Do not expose the demo listener or remote HTTP.
-- Configure-Agent-Demo.ps1 runs a foreground same-PC demo. Install-Agent-Service.ps1 is the LAN pilot path and installs the background Agent service.
+- Configure-Agent-Demo.ps1 runs a foreground same-PC demo. Install-Agent-Service.ps1 is the LAN pilot path: it installs the background Agent service and the customer Launcher with a per-user watchdog that restarts the UI if its process exits.
 - Wine is not a supported test environment for WPF, Windows DPAPI, or Windows Service behavior. Use a real Windows 10/11 x64 machine for UI and Agent verification.
 - No real games, customer data, payment data, or production credentials should be used.
 - The current 50-PC check is a simulated API test, not proof of 50 physical PCs under load.
