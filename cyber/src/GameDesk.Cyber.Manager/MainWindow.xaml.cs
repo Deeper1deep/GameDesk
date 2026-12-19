@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.IO;
 using System.Globalization;
 using Microsoft.Win32;
@@ -9,6 +10,7 @@ using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
 using GameDesk.Cyber.Manager.Services;
+using GameDesk.Cyber.Domain.Sessions;
 
 namespace GameDesk.Cyber.Manager;
 
@@ -17,6 +19,10 @@ public partial class MainWindow : Window
     private readonly ManagerSessionStore _sessionStore = new();
     private readonly ObservableCollection<DeviceRow> _devices = [];
     private readonly ObservableCollection<SessionRow> _sessions = [];
+    private readonly ObservableCollection<SessionExpiryAlertRow> _sessionAlerts = [];
+    private readonly SessionExpiryAlertTracker _expiryAlertTracker = new();
+    private readonly ManagerPreferencesStore _preferencesStore = new();
+    private int _expiryAlertLeadMinutes = 5;
     private readonly ObservableCollection<CyberCustomerSummary> _customers = [];
     private readonly ObservableCollection<CyberCustomerSessionHistory> _customerHistory = [];
     private readonly ObservableCollection<UnpaidSessionRow> _unpaidSessions = [];
@@ -47,6 +53,10 @@ public partial class MainWindow : Window
         SetupServerUrlBox.Text = defaultServerUrl;
         DevicesGrid.ItemsSource = _devices;
         SessionsGrid.ItemsSource = _sessions;
+        SessionAlertsGrid.ItemsSource = _sessionAlerts;
+        _expiryAlertLeadMinutes = _preferencesStore.LoadExpiryAlertLeadMinutes();
+        ExpiryAlertLeadMinutesBox.Text = _expiryAlertLeadMinutes.ToString(CultureInfo.InvariantCulture);
+        ExpiryAlertSettingStatusText.Text = $"Current: {_expiryAlertLeadMinutes} min";
         CustomersGrid.ItemsSource = _customers;
         CustomerHistoryGrid.ItemsSource = _customerHistory;
         UnpaidSessionsGrid.ItemsSource = _unpaidSessions;
@@ -198,6 +208,7 @@ public partial class MainWindow : Window
         CustomersTab.Visibility = Visibility.Visible;
         UsersTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         AuditTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
+        SessionAlertsTab.Visibility = Visibility.Visible;
         InvoicesTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         ReportsTab.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         CashierTab.Visibility = Visibility.Visible;
@@ -230,6 +241,7 @@ public partial class MainWindow : Window
             }
             else
             {
+                await RefreshSessionsAsync();
                 await RefreshCashierAsync();
             }
             ServerStatusText.Text = $"Connected • {_session?.ServerUrl}";
@@ -268,6 +280,7 @@ public partial class MainWindow : Window
     {
         if (!IsShopManager)
         {
+            await RefreshSessionsAsync();
             await RefreshCashierAsync();
             return;
         }
@@ -489,9 +502,50 @@ public partial class MainWindow : Window
     {
         if (_api is null) return;
         var sessions = await _api.GetOpenSessionsAsync();
+        var activeIds = sessions.Select(x => x.SessionId).ToHashSet();
+        foreach (var session in sessions)
+        {
+            var decision = _expiryAlertTracker.Evaluate(
+                session.SessionId,
+                string.Equals(session.Status, "Running", StringComparison.OrdinalIgnoreCase),
+                session.PlannedDurationMilliseconds,
+                session.ExtraPurchasedMilliseconds,
+                session.RemainingMilliseconds,
+                checked((long)_expiryAlertLeadMinutes * 60_000));
+
+            var existing = _sessionAlerts.FirstOrDefault(x => x.SessionId == session.SessionId);
+            if (decision.ScheduleChanged && existing is not null)
+            {
+                _sessionAlerts.Remove(existing);
+                existing = null;
+            }
+
+            if (decision.ShouldAlert)
+            {
+                var alert = new SessionExpiryAlertRow(session, DateTimeOffset.Now);
+                _sessionAlerts.Add(alert);
+            }
+            else if (existing is not null)
+            {
+                existing.UpdateRemaining(session.RemainingMilliseconds);
+            }
+        }
+
+        var removed = _expiryAlertTracker.RetainOnly(activeIds);
+        foreach (var sessionId in removed)
+        {
+            var alert = _sessionAlerts.FirstOrDefault(x => x.SessionId == sessionId);
+            if (alert is not null)
+                _sessionAlerts.Remove(alert);
+        }
+
         _sessions.Clear();
         foreach (var session in sessions)
             _sessions.Add(new SessionRow(session));
+
+        var alertByDevice = _sessionAlerts.ToDictionary(x => x.DeviceId);
+        foreach (var device in _devices)
+            device.SetExpiryAlert(alertByDevice.TryGetValue(device.Id, out var alert) ? alert : null);
     }
 
     private async Task RefreshCashierAsync()
@@ -934,6 +988,30 @@ public partial class MainWindow : Window
         PricingStatusText.Foreground = pricing.IsConfigured
             ? (System.Windows.Media.Brush)FindResource("SecondaryBrush")
             : System.Windows.Media.Brushes.OrangeRed;
+    }
+
+    private void SaveExpiryAlertSettingButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!int.TryParse(ExpiryAlertLeadMinutesBox.Text, NumberStyles.None,
+                CultureInfo.InvariantCulture, out var minutes) || minutes is < 0 or > 60)
+        {
+            ExpiryAlertSettingStatusText.Text = "Enter a whole number from 0 to 60. Zero disables warnings.";
+            return;
+        }
+
+        try
+        {
+            _preferencesStore.SaveExpiryAlertLeadMinutes(minutes);
+            _expiryAlertLeadMinutes = minutes;
+            ExpiryAlertSettingStatusText.Text = minutes == 0
+                ? "Warnings disabled"
+                : $"Saved • {minutes} min before session end";
+            DashboardMessageText.Text = "Session expiry alert setting saved.";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            ExpiryAlertSettingStatusText.Text = "Could not save this setting on the current PC.";
+        }
     }
 
     private async void SavePricingButton_Click(object sender, RoutedEventArgs e)
@@ -1967,8 +2045,63 @@ public partial class MainWindow : Window
         };
 }
 
-public sealed class DeviceRow
+public sealed class SessionExpiryAlertRow
 {
+    public SessionExpiryAlertRow(CyberSessionSummary session, DateTimeOffset alertedAt)
+    {
+        SessionId = session.SessionId;
+        DeviceId = session.DeviceId;
+        DeviceName = session.DeviceName;
+        CustomerName = string.IsNullOrWhiteSpace(session.CustomerName) ? "Walk-in" : session.CustomerName;
+        AlertedAtText = alertedAt.ToLocalTime().ToString("g");
+        Message = "Session is approaching its planned end.";
+        UpdateRemaining(session.RemainingMilliseconds);
+    }
+
+    public Guid SessionId { get; }
+    public Guid DeviceId { get; }
+    public string DeviceName { get; }
+    public string CustomerName { get; }
+    public string AlertedAtText { get; }
+    public string Message { get; }
+    public string RemainingText { get; private set; } = "—";
+
+    public void UpdateRemaining(long? remainingMilliseconds)
+    {
+        if (remainingMilliseconds is null)
+        {
+            RemainingText = "—";
+            return;
+        }
+
+        var remaining = TimeSpan.FromMilliseconds(Math.Max(0, remainingMilliseconds.Value));
+        RemainingText = $"{(long)remaining.TotalMinutes:N0}m {remaining.Seconds:00}s";
+    }
+}
+
+public sealed class DeviceRow : INotifyPropertyChanged
+{
+    private bool _hasExpiryAlert;
+    private string _expiryAlertText = "—";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public void SetExpiryAlert(SessionExpiryAlertRow? alert)
+    {
+        var hasAlert = alert is not null;
+        var text = alert is null ? "—" : $"⚠ {alert.RemainingText} left";
+        if (_hasExpiryAlert == hasAlert && _expiryAlertText == text)
+            return;
+
+        _hasExpiryAlert = hasAlert;
+        _expiryAlertText = text;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasExpiryAlert)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ExpiryAlertText)));
+    }
+
+    public bool HasExpiryAlert => _hasExpiryAlert;
+    public string ExpiryAlertText => _expiryAlertText;
+
     public DeviceRow(DeviceSummary device)
     {
         Id = device.Id;
