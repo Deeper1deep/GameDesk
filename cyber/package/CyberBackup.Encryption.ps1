@@ -203,7 +203,7 @@ function Protect-CyberBackupFile {
     $completed = $false
 
     try {
-        $aes = [Security.Cryptography.AesGcm]::new($key, $script:CyberBackupTagBytes)
+        $aes = [GameDeskCyberCryptoCompat+AesGcmCompat]::new($key)
         $inputStream = [IO.File]::OpenRead($inputFull)
         $outputStream = [IO.File]::Open($outputFull, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         $outputStream.Write($header, 0, $header.Length)
@@ -326,7 +326,7 @@ function Expand-CyberBackupFile {
         [void]$inputStream.Seek(0, [IO.SeekOrigin]::Begin)
         $inputStream.ReadExactly($header, 0, $header.Length)
         $key = Get-CyberBackupEncryptionKey -PasswordBytes $PasswordBytes -Salt $salt -Iterations $iterations
-        $aes = [Security.Cryptography.AesGcm]::new($key, $script:CyberBackupTagBytes)
+        $aes = [GameDeskCyberCryptoCompat+AesGcmCompat]::new($key)
         $outputDirectory = Split-Path -Parent $outputFull
         New-Item -ItemType Directory -Force -Path $outputDirectory | Out-Null
         $outputStream = [IO.File]::Open($outputFull, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
