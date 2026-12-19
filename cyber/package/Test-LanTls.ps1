@@ -54,7 +54,22 @@ try {
             throw ("LAN HTTPS server exited early (code {0}).{1}STDOUT:{1}{2}{1}STDERR:{1}{3}" -f $process.ExitCode, [Environment]::NewLine, $outText, $errText)
         }
         try {
-            $health = Invoke-RestMethod -Uri "https://localhost:$port/health/ready" -SkipCertificateCheck -TimeoutSec 3
+            if ($PSVersionTable.PSVersion.Major -ge 7) {
+                $health = Invoke-RestMethod -Uri "https://localhost:$port/health/ready" -SkipCertificateCheck -TimeoutSec 3
+            }
+            else {
+                $previousValidationCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
+                try {
+                    [Net.ServicePointManager]::ServerCertificateValidationCallback = {
+                        param($sender, $serverCertificate, $chain, $sslPolicyErrors)
+                        return [string]::Equals($serverCertificate.GetCertHashString(), $certificate.Thumbprint, [StringComparison]::OrdinalIgnoreCase)
+                    }
+                    $health = Invoke-RestMethod -Uri "https://localhost:$port/health/ready" -TimeoutSec 3
+                }
+                finally {
+                    [Net.ServicePointManager]::ServerCertificateValidationCallback = $previousValidationCallback
+                }
+            }
             if ($health.status -eq "ready") { $ready = $true; break }
         }
         catch { Start-Sleep -Seconds 1 }
