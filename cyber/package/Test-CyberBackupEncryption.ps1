@@ -1,6 +1,9 @@
 # Windows CI test for GameDesk Cyber authenticated backup encryption.
 [CmdletBinding()]
-param()
+param(
+    [string]$InteropInputPath,
+    [string]$InteropOutputPath
+)
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "CyberBackup.Encryption.ps1")
@@ -42,6 +45,11 @@ try {
     $secure = ConvertTo-SecureString "CI-only backup encryption password 2026" -AsPlainText -Force
     $passwordBytes = ConvertTo-CyberBackupPasswordBytes -SecurePassword $secure
     Protect-CyberBackupDirectory -BackupDirectory $backupRoot -OutputPath $encryptedPath -PasswordBytes $passwordBytes -TemporaryRoot $privateTempRoot | Out-Null
+    if (-not [string]::IsNullOrWhiteSpace($InteropOutputPath)) {
+        $interopDirectory = Split-Path -Parent ([IO.Path]::GetFullPath($InteropOutputPath))
+        New-Item -ItemType Directory -Force -Path $interopDirectory | Out-Null
+        Copy-Item -LiteralPath $encryptedPath -Destination $InteropOutputPath -Force
+    }
 
     if (-not (Test-Path -LiteralPath $encryptedPath -PathType Leaf)) {
         throw "Encrypted backup output was not created."
@@ -156,6 +164,16 @@ try {
         throw "Failed decryption left its plaintext ZIP in private staging."
     }
 
+
+    if (-not [string]::IsNullOrWhiteSpace($InteropInputPath)) {
+        if (-not (Test-Path -LiteralPath $InteropInputPath -PathType Leaf)) { throw "Cross-version encrypted backup fixture is missing: $InteropInputPath" }
+        $interopDestination = Join-Path $testRoot "CrossVersionRoundTrip"
+        Expand-CyberBackupDirectory -EncryptedFile $InteropInputPath -DestinationDirectory $interopDestination -TemporaryDirectory $privateTempRoot -PasswordBytes $passwordBytes | Out-Null
+        $interopMarker = Join-Path $interopDestination "GameDepot\\release.marker"
+        if (-not (Test-Path -LiteralPath $interopMarker -PathType Leaf) -or [IO.File]::ReadAllText($interopMarker) -ne "Game Depot test marker") {
+            throw "Cross-version encrypted backup did not decrypt to the expected content."
+        }
+    }
 
     # Guard against reintroducing a shared-temp plaintext archive path.
     $encryptionSource = Get-Content -LiteralPath (Join-Path $PSScriptRoot "CyberBackup.Encryption.ps1") -Raw
