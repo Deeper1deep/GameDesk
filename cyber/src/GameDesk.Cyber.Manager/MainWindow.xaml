@@ -374,7 +374,8 @@
                                     <DataGridTextColumn Header="DEVICE" Binding="{Binding DeviceName}" Width="*"/>
                                     <DataGridTextColumn Header="STARTED" Binding="{Binding StartedAtUtc, StringFormat={}{0:yyyy-MM-dd HH:mm}}" Width="1.2*"/>
                                     <DataGridTextColumn Header="STATUS" Binding="{Binding Status}" Width="*"/>
-                                    <DataGridTextColumn Header="AMOUNT" Binding="{Binding AmountMinor}" Width="85"/>
+                                    <DataGridTextColumn Header="AMOUNT" Binding="{Binding AmountText}" Width="100"/>
+                                    <DataGridTextColumn Header="PAYMENT" Binding="{Binding PaymentText}" Width="1.2*"/>
                                     <DataGridTextColumn Header="INVOICE" Binding="{Binding InvoiceNumber}" Width="1.2*"/>
                                     <DataGridTextColumn Header="PAID AT" Binding="{Binding PaidAtUtc, StringFormat={}{0:yyyy-MM-dd HH:mm}}" Width="1.2*"/>
                                 </DataGrid.Columns>
