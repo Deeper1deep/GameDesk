@@ -6,7 +6,7 @@ namespace GameDesk.Cyber.Launcher;
 
 public partial class App : Application
 {
-    private Mutex? _uiMutex;
+    private EventWaitHandle? _uiRunningSignal;
     private EventWaitHandle? _activationSignal;
     private DispatcherTimer? _watchdogTimer;
 
@@ -26,8 +26,8 @@ public partial class App : Application
             return;
         }
 
-        _uiMutex = LauncherInstanceGate.TryAcquireUiMutex();
-        if (_uiMutex is null)
+        _uiRunningSignal = LauncherInstanceGate.TryCreateUiRunningSignal(out var createdNew);
+        if (!createdNew || _uiRunningSignal is null)
         {
             LauncherInstanceGate.SignalExistingInstance();
             Shutdown();
@@ -50,7 +50,7 @@ public partial class App : Application
     {
         _watchdogTimer?.Stop();
         _activationSignal?.Dispose();
-        _uiMutex?.Dispose();
+        _uiRunningSignal?.Dispose();
         base.OnExit(e);
     }
 }
