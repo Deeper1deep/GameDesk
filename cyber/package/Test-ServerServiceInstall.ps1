@@ -50,7 +50,75 @@ try {
     $serverExe = Join-Path $serverSource "GameDesk.Cyber.Server.exe"
     if (-not (Test-Path $serverExe)) { throw "Self-contained Server executable was not produced." }
 
-    & (Join-Path $packageRoot "Install-Server-Service.ps1") -InstallDirectory $installRoot -ServerDnsName "localhost" -Port $port
+    try {
+        & (Join-Path $packageRoot "Install-Server-Service.ps1") -InstallDirectory $installRoot -ServerDnsName "localhost" -Port $port
+    }
+    catch {
+        $installFailure = $_
+        Write-Host "===== Service startup failure diagnostics =====" -ForegroundColor Red
+        Get-WinEvent -LogName System -MaxEvents 15 -ErrorAction Continue | Format-List TimeCreated,ProviderName,Id,Message | Out-String | Write-Host
+        Write-Host "===== sc.exe qc ====="
+        & sc.exe qc $serverName 2>&1 | Out-String | Write-Host
+        Write-Host "===== sc.exe queryex ====="
+        & sc.exe queryex $serverName 2>&1 | Out-String | Write-Host
+        $nativeService = Get-CimInstance Win32_Service -Filter "Name='$serverName'" -ErrorAction SilentlyContinue
+        if ($null -ne $nativeService) {
+            Write-Host "Service exit codes: Win32ExitCode=$($nativeService.ExitCode); ServiceSpecificExitCode=$($nativeService.ServiceSpecificExitCode)"
+            $code = [int]$nativeService.ExitCode
+            if ($code -ne 0) { & net.exe helpmsg $code 2>&1 | Out-String | Write-Host }
+            $specificCode = [int]$nativeService.ServiceSpecificExitCode
+            if ($specificCode -ne 0) { & net.exe helpmsg $specificCode 2>&1 | Out-String | Write-Host }
+        }
+        $probeRoot = Join-Path $root "LocalServiceProbe"
+        New-Item -ItemType Directory -Force -Path $probeRoot | Out-Null
+        & icacls.exe $probeRoot /grant "*S-1-5-19:(OI)(CI)M" | Out-Null
+        $probeScript = Join-Path $probeRoot "Run-Server-Probe.ps1"
+        $probeStdout = Join-Path $probeRoot "server.stdout.log"
+        $probeStderr = Join-Path $probeRoot "server.stderr.log"
+        $probeResult = Join-Path $probeRoot "server.result.log"
+        $probeContent = @'
+$ErrorActionPreference = "Stop"
+$serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\GameDeskCyberServer"
+$serviceEnvironment = @((Get-ItemProperty -Path $serviceKey -Name Environment -ErrorAction Stop).Environment)
+foreach ($entry in $serviceEnvironment) {
+    $separator = $entry.IndexOf("=")
+    if ($separator -gt 0) { [Environment]::SetEnvironmentVariable($entry.Substring(0, $separator), $entry.Substring($separator + 1), "Process") }
+}
+$exe = $env:GD_CYBER_PROBE_EXE
+try {
+    $process = Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe) -PassThru -RedirectStandardOutput $env:GD_CYBER_PROBE_STDOUT -RedirectStandardError $env:GD_CYBER_PROBE_STDERR
+    Start-Sleep -Seconds 15
+    $process.Refresh()
+    if ($process.HasExited) { [IO.File]::WriteAllText($env:GD_CYBER_PROBE_RESULT, "Exited with code $($process.ExitCode)") }
+    else { [IO.File]::WriteAllText($env:GD_CYBER_PROBE_RESULT, "Still running after 15 seconds; stopping diagnostic process."); Stop-Process -Id $process.Id -Force }
+}
+catch { [IO.File]::WriteAllText($env:GD_CYBER_PROBE_RESULT, ($_ | Out-String)); throw }
+'@
+        Set-Content -LiteralPath $probeScript -Value $probeContent -Encoding utf8
+        $env:GD_CYBER_PROBE_EXE = Join-Path $installRoot "Server\GameDesk.Cyber.Server.exe"
+        $env:GD_CYBER_PROBE_STDOUT = $probeStdout
+        $env:GD_CYBER_PROBE_STDERR = $probeStderr
+        $env:GD_CYBER_PROBE_RESULT = $probeResult
+        $taskName = "GameDeskCyberLocalServiceProbe-" + [Guid]::NewGuid().ToString("N")
+        try {
+            $action = New-ScheduledTaskAction -Execute (Join-Path $PSHOME "pwsh.exe") -Argument ("-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"{0}`"" -f $probeScript)
+            $taskPrincipal = New-ScheduledTaskPrincipal -UserId "NT AUTHORITY\LOCAL SERVICE" -LogonType ServiceAccount -RunLevel Limited
+            Register-ScheduledTask -TaskName $taskName -Action $action -Principal $taskPrincipal -Force | Out-Null
+            Start-ScheduledTask -TaskName $taskName
+            $deadline = (Get-Date).AddSeconds(45)
+            do { Start-Sleep -Milliseconds 500; $taskState = (Get-ScheduledTask -TaskName $taskName).State } while ($taskState -eq "Running" -and (Get-Date) -lt $deadline)
+            Write-Host "LocalService direct EXE probe task state: $taskState"
+        }
+        catch { Write-Host "LocalService direct EXE probe could not run: $($_ | Out-String)" -ForegroundColor Red }
+        finally {
+            foreach ($name in @("GD_CYBER_PROBE_EXE","GD_CYBER_PROBE_STDOUT","GD_CYBER_PROBE_STDERR","GD_CYBER_PROBE_RESULT")) { Remove-Item ("Env:" + $name) -ErrorAction SilentlyContinue }
+            Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+        }
+        if (Test-Path $probeResult) { Write-Host "LocalService probe result: $(Get-Content -LiteralPath $probeResult -Raw)" }
+        if (Test-Path $probeStdout) { Write-Host "LocalService stdout:`n$(Get-Content -LiteralPath $probeStdout -Raw)" }
+        if (Test-Path $probeStderr) { Write-Host "LocalService stderr:`n$(Get-Content -LiteralPath $probeStderr -Raw)" }
+        throw $installFailure
+    }
     $serviceCreated = $true
     $firewallCreated = $true
 
