@@ -2,7 +2,12 @@
 # Format: GDCYBKP1 | version | PBKDF2 iterations | chunk size | salt | nonce prefix | records | EOF marker.
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.ZipFile
+if ($PSVersionTable.PSEdition -eq "Desktop") {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+}
+else {
+    Add-Type -AssemblyName System.IO.Compression.ZipFile
+}
 . (Join-Path $PSScriptRoot "CyberBackup.Compatibility.ps1")
 
 $script:CyberBackupMagic = [Text.Encoding]::ASCII.GetBytes("GDCYBKP1")
