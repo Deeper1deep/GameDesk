@@ -56,13 +56,21 @@ public sealed class CyberDevicePresenceWorker(
             .Where(x => x.LastSeenAtUtc is null || x.LastSeenAtUtc.Value < cutoff)
             .ToList();
 
-        if (stale.Count == 0)
-            return;
+        if (stale.Count > 0)
+        {
+            foreach (var device in stale)
+                device.Status = CyberDeviceStatus.Offline;
 
-        foreach (var device in stale)
-            device.Status = CyberDeviceStatus.Offline;
+            await database.SaveChangesAsync(cancellationToken);
+            logger.LogInformation("Marked {DeviceCount} stale Cyber devices offline.", stale.Count);
+        }
 
-        await database.SaveChangesAsync(cancellationToken);
-        logger.LogInformation("Marked {DeviceCount} stale Cyber devices offline.", stale.Count);
+        // Presence is marked Offline after 45 seconds; after five minutes without
+        // a heartbeat, freeze any still-running server session at its last heartbeat.
+        var pausedSessions = await scope.ServiceProvider
+            .GetRequiredService<CyberSessionService>()
+            .PauseSessionsForOfflineDevicesAsync(cancellationToken);
+        if (pausedSessions > 0)
+            logger.LogWarning("Paused {SessionCount} Cyber session(s) after prolonged device heartbeat loss.", pausedSessions);
     }
 }
