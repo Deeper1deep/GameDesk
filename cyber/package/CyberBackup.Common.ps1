@@ -78,7 +78,7 @@ function Get-CyberBackupInventory {
 
     foreach ($file in $files) {
 
-        $relativePath = [System.IO.Path]::GetRelativePath($rootFull, $file.FullName).Replace("\", "/")
+        $relativePath = (Get-CyberRelativePath -Root $rootFull -Path $file.FullName).Replace("\", "/")
         $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToUpperInvariant()
         $inventory.Add([pscustomobject][ordered]@{
             path = $relativePath
@@ -232,7 +232,7 @@ function Read-CyberBackupManifest {
             }
 
             if (-not $actualItem.PSIsContainer) {
-                $actualRelative = [System.IO.Path]::GetRelativePath($backupFull, $actualItem.FullName).Replace("\", "/")
+                $actualRelative = (Get-CyberRelativePath -Root $backupFull -Path $actualItem.FullName).Replace("\", "/")
                 if ($actualRelative -ne "manifest.json") {
                     [void]$actualPaths.Add($actualRelative)
                 }
@@ -361,9 +361,11 @@ function Test-CyberServerHealth {
 
     $mode = "Loopback"
     $port = 5180
+    $thumbprint = $null
     foreach ($entry in $serviceEnvironment) {
         if ($entry -match '^GameDesk__Cyber__Network__Mode=(.+)$') { $mode = $Matches[1] }
         if ($entry -match '^GameDesk__Cyber__Network__Port=(\d+)$') { $port = [int]$Matches[1] }
+        if ($entry -match "^GameDesk__Cyber__Tls__CertificateThumbprint=(.+)$") { $thumbprint = $Matches[1] }
     }
 
     if ([string]::Equals($mode, "Lan", [StringComparison]::OrdinalIgnoreCase)) {
@@ -377,7 +379,23 @@ function Test-CyberServerHealth {
     do {
         try {
             if ($url.StartsWith("https://", [StringComparison]::OrdinalIgnoreCase)) {
-                $response = Invoke-RestMethod -Uri $url -TimeoutSec 4 -SkipCertificateCheck
+                if ($PSVersionTable.PSVersion.Major -ge 7) {
+                    $response = Invoke-RestMethod -Uri $url -TimeoutSec 4 -SkipCertificateCheck
+                }
+                else {
+                    if ([string]::IsNullOrWhiteSpace($thumbprint)) { throw "The installed server certificate thumbprint is unavailable for safe Windows PowerShell 5.1 validation." }
+                    $previousValidationCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
+                    try {
+                        [Net.ServicePointManager]::ServerCertificateValidationCallback = {
+                            param($sender, $serverCertificate, $chain, $sslPolicyErrors)
+                            return [string]::Equals($serverCertificate.GetCertHashString(), $thumbprint, [StringComparison]::OrdinalIgnoreCase)
+                        }
+                        $response = Invoke-RestMethod -Uri $url -TimeoutSec 4
+                    }
+                    finally {
+                        [Net.ServicePointManager]::ServerCertificateValidationCallback = $previousValidationCallback
+                    }
+                }
             }
             else {
                 $response = Invoke-RestMethod -Uri $url -TimeoutSec 4
