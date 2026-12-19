@@ -11,6 +11,8 @@ $stdout = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-tls.out.log"
 $stderr = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-tls.err.log"
 $missingCertOut = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-tls-missing.out.log"
 $missingCertErr = Join-Path $env:RUNNER_TEMP "gamedesk-cyber-tls-missing.err.log"
+$previousSecurityProtocol = [Net.ServicePointManager]::SecurityProtocol
+$lastTlsError = $null
 
 $oldValues = @{
     Mode = $env:GameDesk__Cyber__Network__Mode
@@ -58,6 +60,8 @@ try {
                 $health = Invoke-RestMethod -Uri "https://localhost:$port/health/ready" -SkipCertificateCheck -TimeoutSec 3
             }
             else {
+                # .NET Framework may retain legacy TLS defaults on Windows PowerShell 5.1.
+                [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
                 $previousValidationCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
                 try {
                     [Net.ServicePointManager]::ServerCertificateValidationCallback = {
@@ -72,18 +76,22 @@ try {
             }
             if ($health.status -eq "ready") { $ready = $true; break }
         }
-        catch { Start-Sleep -Seconds 1 }
+        catch {
+            $lastTlsError = $_.Exception.ToString()
+            Start-Sleep -Seconds 1
+        }
     }
 
     if (-not $ready) {
         $outText = if (Test-Path $stdout) { Get-Content $stdout -Raw } else { "" }
         $errText = if (Test-Path $stderr) { Get-Content $stderr -Raw } else { "" }
-        throw ("LAN HTTPS health endpoint did not become ready.{0}STDOUT:{0}{1}{0}STDERR:{0}{2}" -f [Environment]::NewLine, $outText, $errText)
+        throw ("LAN HTTPS health endpoint did not become ready.{0}Last request error:{0}{1}{0}STDOUT:{0}{2}{0}STDERR:{0}{3}" -f [Environment]::NewLine, $lastTlsError, $outText, $errText)
     }
 
     Write-Host "LAN TLS smoke test passed: certificate-required startup and HTTPS readiness."
 }
 finally {
+    [Net.ServicePointManager]::SecurityProtocol = $previousSecurityProtocol
     if ($null -ne $process -and -not $process.HasExited) {
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
         $process.WaitForExit(10000) | Out-Null
