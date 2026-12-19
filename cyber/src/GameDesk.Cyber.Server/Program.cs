@@ -1044,6 +1044,46 @@ app.MapPut("/api/v1/settings/pricing", async (
     }
 }).RequireAuthorization("ShopManagers");
 
+app.MapGet("/api/v1/customers", async (
+    CyberDbContext database,
+    CancellationToken cancellationToken) =>
+{
+    var customers = await database.Customers.AsNoTracking()
+        .OrderByDescending(x => x.LastSeenAtUtc)
+        .Select(x => new CyberCustomerSummaryResponse(
+            x.Id, x.Name, x.PhoneNumber, x.Sessions.Count,
+            x.CreatedAtUtc, x.LastSeenAtUtc))
+        .ToListAsync(cancellationToken);
+    return Results.Ok(customers);
+}).RequireAuthorization("ShopStaff");
+
+app.MapGet("/api/v1/customers/{customerId:guid}", async (
+    Guid customerId,
+    CyberDbContext database,
+    CancellationToken cancellationToken) =>
+{
+    var customer = await database.Customers.AsNoTracking()
+        .SingleOrDefaultAsync(x => x.Id == customerId, cancellationToken);
+    if (customer is null)
+        return Results.NotFound(new { error = "customer-not-found" });
+
+    var sessions = await database.Sessions.AsNoTracking()
+        .Where(x => x.CustomerId == customerId)
+        .OrderByDescending(x => x.StartedAtUtc)
+        .Select(x => new CyberCustomerSessionHistoryResponse(
+            x.Id,
+            database.Devices.Where(d => d.Id == x.DeviceId).Select(d => d.DisplayName).FirstOrDefault() ?? "Unknown device",
+            x.Status.ToString(), x.StartedAtUtc, x.EndedAtUtc,
+            x.AccumulatedActiveMilliseconds, x.FinalPlayChargeMinor,
+            database.Payments.Where(p => p.SessionId == x.Id).Select(p => p.InvoiceNumber).FirstOrDefault(),
+            database.Payments.Where(p => p.SessionId == x.Id).Select(p => (DateTimeOffset?)p.PaidAtUtc).FirstOrDefault()))
+        .ToListAsync(cancellationToken);
+
+    return Results.Ok(new CyberCustomerHistoryResponse(
+        customer.Id, customer.Name, customer.PhoneNumber,
+        customer.CreatedAtUtc, customer.LastSeenAtUtc, sessions));
+}).RequireAuthorization("ShopStaff");
+
 app.MapGet("/api/v1/sessions/open", async (
     CyberSessionService sessions,
     CancellationToken cancellationToken) =>
@@ -1071,7 +1111,7 @@ app.MapPost("/api/v1/sessions/start", async (
     try
     {
         var result = await sessions.StartAsync(
-            request.DeviceId, request.CustomerName, request.PlannedDurationMilliseconds,
+            request.DeviceId, request.CustomerName, request.CustomerPhoneNumber, request.PlannedDurationMilliseconds,
             request.IdempotencyKey, actorId, cancellationToken);
         return Results.Ok(result);
     }
