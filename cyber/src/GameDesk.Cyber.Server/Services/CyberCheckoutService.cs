@@ -531,7 +531,7 @@ public sealed class CyberCheckoutService(
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
         var cashRefunds = await database.Payments.AsNoTracking()
-            .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash" && x.RefundedAtUtc != null)
+            .Where(x => x.RefundShiftId == shift.Id && x.PaymentMethod == "Cash" && x.RefundedAtUtc != null)
             .SumAsync(x => (long?)x.AmountMinor, cancellationToken) ?? 0;
         var cashExpenses = await database.Expenses.AsNoTracking()
             .Where(x => x.ShiftId == shift.Id && x.PaymentMethod == "Cash")
