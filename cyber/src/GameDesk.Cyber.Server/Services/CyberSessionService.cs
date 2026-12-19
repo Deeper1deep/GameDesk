@@ -404,10 +404,11 @@ public sealed class CyberSessionService(
         if (!string.IsNullOrWhiteSpace(normalizedCustomerName))
         {
             var normalizedName = normalizedCustomerName.ToUpperInvariant();
-            customer = await database.Customers.SingleOrDefaultAsync(
-                x => x.NormalizedName == normalizedName &&
-                     x.NormalizedPhoneNumber == normalizedPhone,
-                cancellationToken);
+            customer = await database.Customers
+                .Where(x => x.NormalizedName == normalizedName &&
+                    (string.IsNullOrEmpty(normalizedPhone) || x.NormalizedPhoneNumber == normalizedPhone))
+                .OrderByDescending(x => x.LastSeenAtUtc)
+                .FirstOrDefaultAsync(cancellationToken);
             if (customer is null)
             {
                 customer = new CyberCustomer
@@ -424,7 +425,11 @@ public sealed class CyberSessionService(
             else
             {
                 customer.Name = normalizedCustomerName;
-                customer.PhoneNumber = string.IsNullOrWhiteSpace(normalizedPhone) ? null : normalizedPhone;
+                if (!string.IsNullOrWhiteSpace(normalizedPhone))
+                {
+                    customer.PhoneNumber = normalizedPhone;
+                    customer.NormalizedPhoneNumber = normalizedPhone;
+                }
                 customer.LastSeenAtUtc = timeProvider.GetUtcNow();
             }
         }
