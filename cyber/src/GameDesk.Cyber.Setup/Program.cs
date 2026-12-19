@@ -200,7 +200,15 @@ internal static class Program
             c.GetNameInfo(X509NameType.DnsName, false).Equals(dnsName, StringComparison.OrdinalIgnoreCase));
         if (existing is not null) return existing;
 
-        using var rsa = RSA.Create(3072);
+        var keyParameters = new CngKeyCreationParameters
+        {
+            Provider = CngProvider.MicrosoftSoftwareKeyStorageProvider,
+            KeyCreationOptions = CngKeyCreationOptions.MachineKey,
+            ExportPolicy = CngExportPolicies.None,
+            KeyUsage = CngKeyUsages.AllUsages
+        };
+        using var cngKey = CngKey.Create(CngAlgorithm.Rsa, null, keyParameters);
+        using var rsa = new RSACng(cngKey);
         var request = new CertificateRequest($"CN={dnsName}", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         var san = new SubjectAlternativeNameBuilder();
         san.AddDnsName(dnsName);
