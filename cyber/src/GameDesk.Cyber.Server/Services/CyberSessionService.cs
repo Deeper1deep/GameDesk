@@ -323,6 +323,12 @@ public sealed class CyberSessionService(
         return expiredCount;
     }
 
+    public Task<CyberSessionView> StartAsync(
+        Guid deviceId, string? customerName, long? plannedDurationMilliseconds,
+        Guid idempotencyKey, Guid actorUserId, CancellationToken cancellationToken) =>
+        StartAsync(deviceId, customerName, null, plannedDurationMilliseconds,
+            idempotencyKey, actorUserId, cancellationToken);
+
     public async Task<CyberSessionView> StartAsync(
         Guid deviceId,
         string? customerName,
