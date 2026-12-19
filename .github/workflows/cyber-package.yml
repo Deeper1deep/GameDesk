@@ -125,6 +125,16 @@ jobs:
             $exe = Join-Path $destination ("GameDesk.Cyber." + $item.Name + ".exe")
             if (-not (Test-Path $exe)) { throw "Expected executable missing for $($item.Name): $exe" }
           }
+          # Build one self-contained Setup.exe with the four published applications embedded.
+          $payload = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Installer-Payload.zip"
+          Compress-Archive -Path @((Join-Path $root "Server"), (Join-Path $root "Manager"), (Join-Path $root "Agent"), (Join-Path $root "Launcher")) -DestinationPath $payload -CompressionLevel Optimal
+          $setupOutput = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Setup"
+          dotnet publish src/GameDesk.Cyber.Setup/GameDesk.Cyber.Setup.csproj --configuration Release --runtime win-x64 --self-contained true -p:CyberPayloadPath="$payload" -o $setupOutput
+          if ($LASTEXITCODE -ne 0) { throw "Self-contained Cyber Setup.exe publish failed." }
+          $setupExe = Join-Path $setupOutput "GameDesk.Cyber.Setup.exe"
+          if (-not (Test-Path -LiteralPath $setupExe -PathType Leaf)) { throw "Cyber Setup.exe was not generated." }
+          Copy-Item -LiteralPath $setupExe -Destination (Join-Path $root "GameDesk-Cyber-Setup.exe")
+          if (-not (Test-Path -LiteralPath (Join-Path $root "GameDesk-Cyber-Setup.exe") -PathType Leaf)) { throw "Cyber Setup.exe is missing from the Windows package." }
           # Install-Agent-Service.ps1 is copied to the package root and resolves this exact sibling path.
           $launcherExecutable = Join-Path $root "Launcher/GameDesk.Cyber.Launcher.exe"
           if (-not (Test-Path -LiteralPath $launcherExecutable -PathType Leaf)) {
