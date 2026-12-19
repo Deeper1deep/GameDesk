@@ -281,6 +281,9 @@ public sealed class CyberCheckoutServiceTests
         Assert.Equal("invoice", audit.TargetType);
         Assert.Equal(invoice.InvoiceNumber, audit.TargetId);
         Assert.Contains("Customer requested a full refund", audit.DetailsJson);
+        var shift = await service.GetCurrentShiftAsync(CancellationToken.None);
+        Assert.Equal(invoice.AmountMinor, shift.CashRefundsMinor);
+        Assert.Equal(0, shift.ExpectedCashMinor);
 
         var duplicate = await Assert.ThrowsAsync<CheckoutServiceException>(() =>
             service.RefundInvoiceAsync(invoice.InvoiceNumber, "Second refund attempt", cashier.Id, CancellationToken.None));
