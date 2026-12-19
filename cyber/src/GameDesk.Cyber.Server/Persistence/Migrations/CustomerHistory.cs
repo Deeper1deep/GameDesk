@@ -41,13 +41,8 @@ public sealed class CustomerHistory : Migration
             table: "CyberSessions",
             column: "CustomerId");
 
-        migrationBuilder.AddForeignKey(
-            name: "FK_CyberSessions_CyberCustomers_CustomerId",
-            table: "CyberSessions",
-            column: "CustomerId",
-            principalTable: "CyberCustomers",
-            principalColumn: "Id",
-            onDelete: ReferentialAction.SetNull);
+        // SQLite cannot add a foreign key to an existing table without rebuilding
+        // CyberSessions. Keep the nullable indexed relationship application-managed.
 
         // Preserve existing named-customer history when upgrading databases.
         migrationBuilder.Sql("""
@@ -73,7 +68,6 @@ public sealed class CustomerHistory : Migration
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.DropForeignKey("FK_CyberSessions_CyberCustomers_CustomerId", "CyberSessions");
         migrationBuilder.DropIndex("IX_CyberSessions_CustomerId", "CyberSessions");
         migrationBuilder.DropColumn("CustomerId", "CyberSessions");
         migrationBuilder.DropTable("CyberCustomers");
