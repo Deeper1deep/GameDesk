@@ -49,6 +49,51 @@ public sealed class CyberSessionLifecycleServiceTests
     }
 
     [Fact]
+    public async Task StartingNamedCustomerSessionPersistsCustomerAndPhoneForHistory()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var now = DateTimeOffset.UtcNow;
+        var owner = CreateOwner();
+        var device = CreateDevice("customer-history-persistence");
+        device.Status = CyberDeviceStatus.Online;
+        database.Users.Add(owner);
+        database.Devices.Add(device);
+        database.PricingSettings.Add(new CyberPricingSettings
+        {
+            Id = 1, HourlyRateMinor = 6000, MinimumChargeMinor = 100,
+            RoundingBucketMilliseconds = 60_000, RoundingMode = "Nearest"
+        });
+        database.Shifts.Add(new CyberShift
+        {
+            OpenedByUserId = owner.Id, OpenedAtUtc = now,
+            OpeningFloatMinor = 0, OpenShiftKey = 1
+        });
+        await database.SaveChangesAsync();
+
+        var service = new CyberSessionService(database,
+            new FakeTimeSource(now.ToUnixTimeMilliseconds(), 10_000, 11), TimeProvider.System);
+        var started = await service.StartAsync(
+            device.Id, "  Alex Customer  ", "+1 212 555 0100",
+            60 * 60_000, Guid.NewGuid(), owner.Id, CancellationToken.None);
+
+        var customer = await database.Customers.SingleAsync();
+        var session = await database.Sessions.SingleAsync();
+        Assert.Equal("Alex Customer", customer.Name);
+        Assert.Equal("+1 212 555 0100", customer.PhoneNumber);
+        Assert.Equal(customer.Id, session.CustomerId);
+        Assert.Equal("Alex Customer", started.CustomerName);
+
+        // Customer identity is retained even when the active-session label is cleared
+        // as part of disposable customer-profile cleanup.
+        session.CustomerName = null;
+        await database.SaveChangesAsync();
+        var persisted = await database.Customers.AsNoTracking().SingleAsync();
+        Assert.Equal(customer.Id, persisted.Id);
+        Assert.Equal("+1 212 555 0100", persisted.PhoneNumber);
+        Assert.Equal(customer.Id, (await database.Sessions.AsNoTracking().SingleAsync()).CustomerId);
+    }
+
+    [Fact]
     public async Task SessionCanBeExtendedAfterOriginalLimitHasElapsed()
     {
         await using var database = await CreateDatabaseAsync();
