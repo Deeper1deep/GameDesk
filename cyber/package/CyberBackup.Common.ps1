@@ -380,7 +380,10 @@ function Test-CyberServerHealth {
                 else {
                     if ([string]::IsNullOrWhiteSpace($thumbprint)) { throw "The installed server certificate thumbprint is unavailable for safe Windows PowerShell 5.1 validation." }
                     $previousValidationCallback = [Net.ServicePointManager]::ServerCertificateValidationCallback
+                    $previousSecurityProtocol = [Net.ServicePointManager]::SecurityProtocol
                     try {
+                        # .NET Framework may retain legacy TLS defaults on Windows PowerShell 5.1.
+                        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
                         [Net.ServicePointManager]::ServerCertificateValidationCallback = {
                             param($sender, $serverCertificate, $chain, $sslPolicyErrors)
                             return [string]::Equals($serverCertificate.GetCertHashString(), $thumbprint, [StringComparison]::OrdinalIgnoreCase)
@@ -389,6 +392,7 @@ function Test-CyberServerHealth {
                     }
                     finally {
                         [Net.ServicePointManager]::ServerCertificateValidationCallback = $previousValidationCallback
+                        [Net.ServicePointManager]::SecurityProtocol = $previousSecurityProtocol
                     }
                 }
             }
