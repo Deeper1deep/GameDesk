@@ -339,7 +339,7 @@ internal static class Program
     {
         StopService(AgentService);
         StopService(ServerService);
-        var uninstallKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\GameDeskCyber");
+        var uninstallKey = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\GameDeskCyber");
         var thumbprint = uninstallKey?.GetValue("CertificateThumbprint") as string;
         uninstallKey?.Close();
         if (!string.IsNullOrWhiteSpace(thumbprint))
