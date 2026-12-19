@@ -18,7 +18,7 @@ public sealed class SessionExpiryAlertTrackerTests
         Assert.True(first.ShouldAlert);
         Assert.False(repeated.ShouldAlert);
         Assert.False(later.ShouldAlert);
-        Assert.False(first.ScheduleChanged);
+        Assert.True(first.ScheduleChanged);
         Assert.False(repeated.ScheduleChanged);
     }
 
