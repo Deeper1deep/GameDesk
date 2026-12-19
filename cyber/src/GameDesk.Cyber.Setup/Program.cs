@@ -150,19 +150,7 @@ internal static class Program
             BaseAddress = new Uri($"https://{host}:{port}/"),
             Timeout = TimeSpan.FromSeconds(3)
         };
-        var ready = false;
-        for (var attempt = 0; attempt < 45; attempt++)
-        {
-            try
-            {
-                using var response = client.GetAsync("health/ready").GetAwaiter().GetResult();
-                if (response.IsSuccessStatusCode) { ready = true; break; }
-            }
-            catch (HttpRequestException) { }
-            catch (TaskCanceledException) { }
-            Thread.Sleep(1000);
-        }
-        if (!ready) throw new InvalidOperationException("خدمة السيرفر لم تصل إلى حالة Ready خلال 45 ثانية.");
+        WaitUntilReady(client);
 
         using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServerService}");
         var values = key?.GetValue("Environment") as string[] ?? [];
@@ -183,6 +171,23 @@ internal static class Program
         }
         StopService(ServerService);
         StartService(ServerService);
+        WaitUntilReady(client);
+    }
+
+    private static void WaitUntilReady(HttpClient client)
+    {
+        for (var attempt = 0; attempt < 45; attempt++)
+        {
+            try
+            {
+                using var response = client.GetAsync("health/ready").GetAwaiter().GetResult();
+                if (response.IsSuccessStatusCode) return;
+            }
+            catch (HttpRequestException) { }
+            catch (TaskCanceledException) { }
+            Thread.Sleep(1000);
+        }
+        throw new InvalidOperationException("خدمة السيرفر لم تصل إلى حالة Ready خلال 45 ثانية.");
     }
 
     private static X509Certificate2 EnsureServerCertificate(string dnsName)
