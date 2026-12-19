@@ -419,13 +419,15 @@ public sealed class CyberCheckoutServiceTests
         {
             Device = firstDevice, Status = CyberSessionStatus.Completed,
             StartedAtUtc = start, EndedAtUtc = start.AddHours(1),
-            AccumulatedActiveMilliseconds = 3_600_000, FinalPlayChargeMinor = 1_000
+            AccumulatedActiveMilliseconds = 3_600_000, FinalPlayChargeMinor = 1_000,
+            RoundingBucketMilliseconds = 60_000
         };
         var secondSession = new CyberSession
         {
             Device = secondDevice, Status = CyberSessionStatus.Completed,
             StartedAtUtc = start.AddHours(2), EndedAtUtc = start.AddHours(2.5),
-            AccumulatedActiveMilliseconds = 1_800_000, FinalPlayChargeMinor = 500
+            AccumulatedActiveMilliseconds = 1_800_000, FinalPlayChargeMinor = 500,
+            RoundingBucketMilliseconds = 60_000
         };
         var shift = new CyberShift
         {
