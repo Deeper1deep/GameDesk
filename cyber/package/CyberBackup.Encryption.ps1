@@ -2,7 +2,13 @@
 # Format: GDCYBKP1 | version | PBKDF2 iterations | chunk size | salt | nonce prefix | records | EOF marker.
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.IO.Compression
-Add-Type -AssemblyName System.IO.Compression.ZipFile
+if ($PSVersionTable.PSEdition -eq "Desktop") {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+}
+else {
+    Add-Type -AssemblyName System.IO.Compression.ZipFile
+}
+. (Join-Path $PSScriptRoot "CyberBackup.Compatibility.ps1")
 
 $script:CyberBackupMagic = [Text.Encoding]::ASCII.GetBytes("GDCYBKP1")
 $script:CyberBackupFormatVersion = 1
@@ -50,7 +56,7 @@ function Read-CyberBackupPasswordBytes {
         $secondSecure = Read-Host -AsSecureString -Prompt "Confirm backup encryption password"
         $secondBytes = ConvertTo-CyberBackupPasswordBytes -SecurePassword $secondSecure
         try {
-            if (-not [Security.Cryptography.CryptographicOperations]::FixedTimeEquals($firstBytes, $secondBytes)) {
+            if (-not [GameDeskCyberCryptoCompat]::FixedTimeEquals($firstBytes, $secondBytes)) {
                 [Array]::Clear($firstBytes, 0, $firstBytes.Length)
                 throw "The password confirmation did not match."
             }
@@ -96,12 +102,7 @@ function Get-CyberBackupEncryptionKey {
         [Parameter(Mandatory = $true)][int]$Iterations
     )
 
-    return ,([Security.Cryptography.Rfc2898DeriveBytes]::Pbkdf2(
-        $PasswordBytes,
-        $Salt,
-        $Iterations,
-        [Security.Cryptography.HashAlgorithmName]::SHA256,
-        32))
+    return ,([GameDeskCyberCryptoCompat]::Pbkdf2Sha256($PasswordBytes, $Salt, $Iterations, 32))
 }
 
 function New-CyberBackupNonce {
@@ -192,8 +193,8 @@ function Protect-CyberBackupFile {
         throw "Encrypted backup output already exists: $outputFull"
     }
 
-    $salt = [Security.Cryptography.RandomNumberGenerator]::GetBytes(16)
-    $noncePrefix = [Security.Cryptography.RandomNumberGenerator]::GetBytes(8)
+    $salt = (New-CyberBackupRandomBytes -Count 16)
+    $noncePrefix = (New-CyberBackupRandomBytes -Count 8)
     $header = New-CyberBackupEncryptionHeader -Salt $salt -NoncePrefix $noncePrefix
     $key = Get-CyberBackupEncryptionKey -PasswordBytes $PasswordBytes -Salt $salt -Iterations $script:CyberBackupKdfIterations
     $aes = $null
@@ -203,7 +204,7 @@ function Protect-CyberBackupFile {
     $completed = $false
 
     try {
-        $aes = [Security.Cryptography.AesGcm]::new($key, $script:CyberBackupTagBytes)
+        $aes = [GameDeskCyberCryptoCompat+AesGcmCompat]::new($key)
         $inputStream = [IO.File]::OpenRead($inputFull)
         $outputStream = [IO.File]::Open($outputFull, [IO.FileMode]::CreateNew, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         $outputStream.Write($header, 0, $header.Length)
@@ -306,7 +307,7 @@ function Expand-CyberBackupFile {
         $reader = [IO.BinaryReader]::new($inputStream, [Text.Encoding]::UTF8, $true)
         $magic = $reader.ReadBytes(8)
         if ($magic.Length -ne 8 -or
-            -not [Security.Cryptography.CryptographicOperations]::FixedTimeEquals($magic, $script:CyberBackupMagic)) {
+            -not [GameDeskCyberCryptoCompat]::FixedTimeEquals($magic, $script:CyberBackupMagic)) {
             throw "The encrypted backup header is not a GameDesk Cyber backup."
         }
 
@@ -324,9 +325,9 @@ function Expand-CyberBackupFile {
 
         $header = [byte[]]::new($script:CyberBackupHeaderBytes)
         [void]$inputStream.Seek(0, [IO.SeekOrigin]::Begin)
-        $inputStream.ReadExactly($header, 0, $header.Length)
+        Read-CyberBackupExactly -Stream $inputStream -Buffer $header -Offset 0 -Count $header.Length
         $key = Get-CyberBackupEncryptionKey -PasswordBytes $PasswordBytes -Salt $salt -Iterations $iterations
-        $aes = [Security.Cryptography.AesGcm]::new($key, $script:CyberBackupTagBytes)
+        $aes = [GameDeskCyberCryptoCompat+AesGcmCompat]::new($key)
         $outputDirectory = Split-Path -Parent $outputFull
         New-Item -ItemType Directory -Force -Path $outputDirectory | Out-Null
         $outputStream = [IO.File]::Open($outputFull, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
@@ -336,14 +337,14 @@ function Expand-CyberBackupFile {
         $foundEndMarker = $false
         while ($inputStream.Position -lt $inputStream.Length) {
             $lengthBytes = [byte[]]::new(4)
-            $inputStream.ReadExactly($lengthBytes, 0, 4)
+            Read-CyberBackupExactly -Stream $inputStream -Buffer $lengthBytes -Offset 0 -Count 4
             $chunkLength = [BitConverter]::ToInt32($lengthBytes, 0)
             if ($chunkLength -eq -1) {
                 if ($counter -eq [uint32]::MaxValue) {
                     throw "Encrypted backup chunk counter limit was reached before its authenticated end record."
                 }
                 $endTag = [byte[]]::new($script:CyberBackupTagBytes)
-                $inputStream.ReadExactly($endTag, 0, $endTag.Length)
+                Read-CyberBackupExactly -Stream $inputStream -Buffer $endTag -Offset 0 -Count $endTag.Length
                 $endNonce = New-CyberBackupNonce -Prefix $noncePrefix -Counter $counter
                 $endAssociatedData = New-CyberBackupAssociatedData -Header $header -Counter $counter -ChunkLength 0
                 $emptyCipher = [byte[]]::new(0)
@@ -375,8 +376,8 @@ function Expand-CyberBackupFile {
 
             $cipherBuffer = [byte[]]::new($chunkLength)
             $tag = [byte[]]::new($script:CyberBackupTagBytes)
-            $inputStream.ReadExactly($cipherBuffer, 0, $cipherBuffer.Length)
-            $inputStream.ReadExactly($tag, 0, $tag.Length)
+            Read-CyberBackupExactly -Stream $inputStream -Buffer $cipherBuffer -Offset 0 -Count $cipherBuffer.Length
+            Read-CyberBackupExactly -Stream $inputStream -Buffer $tag -Offset 0 -Count $tag.Length
 
             $nonce = New-CyberBackupNonce -Prefix $noncePrefix -Counter $counter
             $associatedData = New-CyberBackupAssociatedData -Header $header -Counter $counter -ChunkLength $chunkLength
@@ -439,11 +440,7 @@ function Protect-CyberBackupDirectory {
     if (-not (Test-Path -LiteralPath $backupFull -PathType Container)) {
         throw "Backup folder not found: $backupFull"
     }
-    $relative = [IO.Path]::GetRelativePath($backupFull, $outputFull)
-    if ($relative -eq "." -or
-        (-not [IO.Path]::IsPathRooted($relative) -and
-         $relative -ne ".." -and
-         -not $relative.StartsWith(".." + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase))) {
+    if ([GameDeskCyberCryptoCompat]::IsPathWithin($backupFull, $outputFull)) {
         throw "Encrypted backup output cannot be stored inside the plaintext backup folder."
     }
 

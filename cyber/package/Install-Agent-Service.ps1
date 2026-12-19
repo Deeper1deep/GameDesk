@@ -21,7 +21,6 @@ $principal = [Security.Principal.WindowsPrincipal]::new($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw "Run this installer from an elevated PowerShell session."
 }
-if ($PSVersionTable.PSVersion.Major -lt 7) { throw "PowerShell 7 or later is required." }
 if (-not (Test-Path (Join-Path $sourceAgent "GameDesk.Cyber.Agent.exe"))) {
     throw "Agent binaries were not found beside this installer: $sourceAgent"
 }
