@@ -48,6 +48,15 @@ $shortcut.Save()
 
 # Start a hidden per-user watchdog at every interactive logon. It keeps the customer
 # Launcher alive and restarts the UI if its process is terminated unexpectedly.
+$commonStartup = [Environment]::GetFolderPath("CommonStartup")
+$watchdogShortcutPath = Join-Path $commonStartup "GameDesk Cyber Launcher Watchdog.lnk"
+$watchdogShortcut = $shell.CreateShortcut($watchdogShortcutPath)
+$watchdogShortcut.TargetPath = $launcherExe
+$watchdogShortcut.Arguments = "--watchdog"
+$watchdogShortcut.WorkingDirectory = $launcherDirectory
+$watchdogShortcut.Description = "GameDesk Cyber customer Launcher background watchdog"
+$watchdogShortcut.Save()
+
 $watchdogTaskName = "GameDeskCyberLauncherWatchdog"
 $watchdogAction = New-ScheduledTaskAction -Execute $launcherExe -Argument "--watchdog" -WorkingDirectory $launcherDirectory
 $watchdogTrigger = New-ScheduledTaskTrigger -AtLogOn
