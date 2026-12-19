@@ -407,7 +407,6 @@ public sealed class CyberSessionService(
             customer = await database.Customers
                 .Where(x => x.NormalizedName == normalizedName &&
                     (string.IsNullOrEmpty(normalizedPhone) || x.NormalizedPhoneNumber == normalizedPhone))
-                .OrderByDescending(x => x.LastSeenAtUtc)
                 .FirstOrDefaultAsync(cancellationToken);
             if (customer is null)
             {
