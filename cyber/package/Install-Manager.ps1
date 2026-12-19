@@ -46,6 +46,15 @@ $shortcut.WorkingDirectory = $managerDirectory
 $shortcut.Description = "GameDesk Cyber shop Manager"
 $shortcut.Save()
 
+# Start a hidden per-user watchdog at every interactive logon. It keeps the customer
+# Launcher alive and restarts the UI if its process is terminated unexpectedly.
+$watchdogTaskName = "GameDeskCyberLauncherWatchdog"
+$watchdogAction = New-ScheduledTaskAction -Execute $launcherExe -Argument "--watchdog" -WorkingDirectory $launcherDirectory
+$watchdogTrigger = New-ScheduledTaskTrigger -AtLogOn
+$watchdogPrincipal = New-ScheduledTaskPrincipal -GroupId "S-1-5-32-545" -RunLevel Limited
+$watchdogSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Seconds 10) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName $watchdogTaskName -Action $watchdogAction -Trigger $watchdogTrigger -Principal $watchdogPrincipal -Settings $watchdogSettings -Description "Keeps the GameDesk Cyber customer Launcher running in each interactive user session." -Force | Out-Null
+
 Write-Host "GameDesk Cyber Manager and Launcher installed." -ForegroundColor Green
 Write-Host "Start Menu shortcut: $shortcutPath"
 Write-Host "Customer Launcher: $launcherExe"
