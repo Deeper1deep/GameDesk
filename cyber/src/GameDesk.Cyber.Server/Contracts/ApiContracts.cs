@@ -35,3 +35,15 @@ public sealed record ResetCyberUserPasswordRequest(string NewPassword);
 
 public sealed record ReportAgentSessionCleanupFailureRequest(string Reason);
 public sealed record OverrideCyberSessionCleanupRequest(string Reason, bool ProfileDeletionVerified);
+
+public sealed record CyberCustomerSummaryResponse(
+    Guid CustomerId, string Name, string? PhoneNumber, int SessionCount,
+    DateTimeOffset CreatedAtUtc, DateTimeOffset LastSeenAtUtc);
+public sealed record CyberCustomerSessionHistoryResponse(
+    Guid SessionId, string DeviceName, string Status, DateTimeOffset StartedAtUtc,
+    DateTimeOffset? EndedAtUtc, long ActiveMilliseconds, long? AmountMinor,
+    string? InvoiceNumber, DateTimeOffset? PaidAtUtc);
+public sealed record CyberCustomerHistoryResponse(
+    Guid CustomerId, string Name, string? PhoneNumber,
+    DateTimeOffset CreatedAtUtc, DateTimeOffset LastSeenAtUtc,
+    IReadOnlyList<CyberCustomerSessionHistoryResponse> Sessions);
