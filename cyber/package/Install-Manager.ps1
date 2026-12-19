@@ -61,7 +61,7 @@ $watchdogTaskName = "GameDeskCyberLauncherWatchdog"
 $watchdogAction = New-ScheduledTaskAction -Execute $launcherExe -Argument "--watchdog" -WorkingDirectory $launcherDirectory
 $watchdogTrigger = New-ScheduledTaskTrigger -AtLogOn
 $watchdogPrincipal = New-ScheduledTaskPrincipal -GroupId "S-1-5-32-545" -RunLevel Limited
-$watchdogSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Seconds 10) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$watchdogSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask -TaskName $watchdogTaskName -Action $watchdogAction -Trigger $watchdogTrigger -Principal $watchdogPrincipal -Settings $watchdogSettings -Description "Keeps the GameDesk Cyber customer Launcher running in each interactive user session." -Force | Out-Null
 
 Write-Host "GameDesk Cyber Manager and Launcher installed." -ForegroundColor Green
