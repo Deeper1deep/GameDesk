@@ -309,7 +309,7 @@ catch { [IO.File]::WriteAllText($result, ($_ | Out-String)); throw }
     $agentSource = Join-Path $packageRoot "Agent"
     $agentInstallDirectory = Join-Path $root "AgentInstalled"
     $agentInstaller = Join-Path $packageRoot "Install-Agent-Service.ps1"
-    $launcherProject = Join-Path $PSScriptRoot "..\\src\\GameDesk.Cyber.Launcher\\GameDesk.Cyber.Launcher.csproj"
+    $launcherProject = Join-Path $PSScriptRoot "..\src\GameDesk.Cyber.Launcher\GameDesk.Cyber.Launcher.csproj"
     $launcherSource = Join-Path $packageRoot "Launcher"
     New-Item -ItemType Directory -Force -Path $agentSource | Out-Null
     New-Item -ItemType Directory -Force -Path $launcherSource | Out-Null
@@ -350,7 +350,7 @@ catch { [IO.File]::WriteAllText($result, ($_ | Out-String)); throw }
     }
 
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Install-Agent-Service.ps1") -Destination $agentInstaller
-    if (-not (Test-Path -LiteralPath (Join-Path $packageRoot "Launcher\\GameDesk.Cyber.Launcher.exe") -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $packageRoot "Launcher\GameDesk.Cyber.Launcher.exe") -PathType Leaf)) {
         throw "Agent installer preflight failed: Package\\Launcher\\GameDesk.Cyber.Launcher.exe is missing."
     }
 
