@@ -11,9 +11,9 @@ public static class GameDeskCyberCryptoCompat {
  [StructLayout(LayoutKind.Sequential)] private struct AuthInfo { public int cbSize,dwInfoVersion; public IntPtr pbNonce; public int cbNonce; public IntPtr pbAuthData; public int cbAuthData; public IntPtr pbTag; public int cbTag; public IntPtr pbMacContext; public int cbMacContext,cbAAD; public long cbData; public int dwFlags; }
  [DllImport("bcrypt.dll",CharSet=CharSet.Unicode)] private static extern int BCryptOpenAlgorithmProvider(out IntPtr h,string id,string impl,int flags);
  [DllImport("bcrypt.dll",CharSet=CharSet.Unicode)] private static extern int BCryptSetProperty(IntPtr h,string p,byte[] b,int n,int flags);
- [DllImport("bcrypt.dll",CharSet=CharSet.Unicode)] private static extern int BCryptGetProperty(IntPtr h,string p,byte[] b,int n,out int got,int flags);
- [DllImport("bcrypt.dll")] private static extern int BCryptGenerateSymmetricKey(IntPtr h,out IntPtr k,byte[] obj,int objLen,byte[] secret,int secretLen,int flags);
- [DllImport("bcrypt.dll")] private static extern int BCryptEncrypt(IntPtr k,byte[] input,int inputLen,ref AuthInfo info,IntPtr padding,int paddingLen,byte[] output,int outputLen,out int written,int flags);
+ [DllImport("bcrypt.dll",CharSet=CharSet.Unicode)] private static extern int BCryptGetProperty(IntPtr h,string p,[Out] byte[] b,int n,out int got,int flags);
+ [DllImport("bcrypt.dll")] private static extern int BCryptGenerateSymmetricKey(IntPtr h,out IntPtr k,[In,Out] byte[] obj,int objLen,byte[] secret,int secretLen,int flags);
+ [DllImport("bcrypt.dll")] private static extern int BCryptEncrypt(IntPtr k,byte[] input,int inputLen,ref AuthInfo info,IntPtr padding,int paddingLen,[Out] byte[] output,int outputLen,out int written,int flags);
  [DllImport("bcrypt.dll")] private static extern int BCryptDecrypt(IntPtr k,byte[] input,int inputLen,ref AuthInfo info,IntPtr padding,int paddingLen,byte[] output,int outputLen,out int written,int flags);
  [DllImport("bcrypt.dll")] private static extern int BCryptDestroyKey(IntPtr k);
  [DllImport("bcrypt.dll")] private static extern int BCryptCloseAlgorithmProvider(IntPtr h,int flags);
