@@ -27,8 +27,10 @@ public sealed class SessionExpiryAlertTracker
     {
         if (sessionId == Guid.Empty)
             throw new ArgumentException("A session ID is required.", nameof(sessionId));
-        if (extraPurchasedMilliseconds < 0 || leadTimeMilliseconds < 0)
+        if (extraPurchasedMilliseconds < 0)
             throw new ArgumentOutOfRangeException(nameof(extraPurchasedMilliseconds));
+        if (leadTimeMilliseconds < 0)
+            throw new ArgumentOutOfRangeException(nameof(leadTimeMilliseconds));
 
         if (plannedDurationMilliseconds is null)
         {
@@ -36,12 +38,16 @@ public sealed class SessionExpiryAlertTracker
             return new SessionExpiryAlertDecision(false, removed);
         }
 
+        if (plannedDurationMilliseconds.Value < 0)
+            throw new ArgumentOutOfRangeException(nameof(plannedDurationMilliseconds));
+
         var schedule = checked(plannedDurationMilliseconds.Value + extraPurchasedMilliseconds);
-        var changed = !_sessions.TryGetValue(sessionId, out var state) || state.ScheduleMilliseconds != schedule;
-        if (changed)
+        var changed = false;
+        if (!_sessions.TryGetValue(sessionId, out var state) || state.ScheduleMilliseconds != schedule)
         {
             state = new ScheduleState(schedule, false);
             _sessions[sessionId] = state;
+            changed = true;
         }
 
         if (!isRunning || remainingMilliseconds is null || remainingMilliseconds.Value > leadTimeMilliseconds || state.Alerted)
