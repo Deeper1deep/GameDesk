@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<SessionExpiryAlertRow> _sessionAlerts = [];
     private readonly SessionExpiryAlertTracker _expiryAlertTracker = new();
     private readonly ManagerPreferencesStore _preferencesStore = new();
+    private readonly Dictionary<Guid, long> _alertedSessionSchedules = [];
     private int _expiryAlertLeadMinutes = 5;
     private readonly ObservableCollection<CyberCustomerSummary> _customers = [];
     private readonly ObservableCollection<CyberCustomerSessionHistory> _customerHistory = [];
@@ -57,6 +58,11 @@ public partial class MainWindow : Window
         _expiryAlertLeadMinutes = _preferencesStore.LoadExpiryAlertLeadMinutes();
         ExpiryAlertLeadMinutesBox.Text = _expiryAlertLeadMinutes.ToString(CultureInfo.InvariantCulture);
         ExpiryAlertSettingStatusText.Text = $"Current: {_expiryAlertLeadMinutes} min";
+        foreach (var alerted in _preferencesStore.LoadAlertedSessionSchedules())
+        {
+            _alertedSessionSchedules[alerted.Key] = alerted.Value;
+            _expiryAlertTracker.RestoreAlertedSchedule(alerted.Key, alerted.Value);
+        }
         CustomersGrid.ItemsSource = _customers;
         CustomerHistoryGrid.ItemsSource = _customerHistory;
         UnpaidSessionsGrid.ItemsSource = _unpaidSessions;
@@ -514,24 +520,40 @@ public partial class MainWindow : Window
                 checked((long)_expiryAlertLeadMinutes * 60_000));
 
             var existing = _sessionAlerts.FirstOrDefault(x => x.SessionId == session.SessionId);
-            if (decision.ScheduleChanged && existing is not null)
+            var currentSchedule = session.PlannedDurationMilliseconds is { } planned
+                ? checked(planned + session.ExtraPurchasedMilliseconds)
+                : (long?)null;
+            if (decision.ScheduleChanged)
             {
-                _sessionAlerts.Remove(existing);
+                if (existing is not null)
+                    _sessionAlerts.Remove(existing);
                 existing = null;
+                _alertedSessionSchedules.Remove(session.SessionId);
+                _preferencesStore.RemoveAlertedSessionSchedule(session.SessionId);
             }
 
-            if (decision.ShouldAlert)
+            if (decision.ShouldAlert && currentSchedule is { } newSchedule)
             {
-                var alert = new SessionExpiryAlertRow(session, DateTimeOffset.Now);
-                _sessionAlerts.Add(alert);
+                _alertedSessionSchedules[session.SessionId] = newSchedule;
+                _preferencesStore.SaveAlertedSessionSchedule(session.SessionId, newSchedule);
+                _sessionAlerts.Add(new SessionExpiryAlertRow(session, DateTimeOffset.Now));
             }
             else if (existing is not null)
             {
                 existing.UpdateRemaining(session.RemainingMilliseconds);
             }
+            else if (currentSchedule is { } savedSchedule &&
+                     _alertedSessionSchedules.TryGetValue(session.SessionId, out var alertedSchedule) &&
+                     alertedSchedule == savedSchedule)
+            {
+                _sessionAlerts.Add(new SessionExpiryAlertRow(session, DateTimeOffset.Now, "Previously alerted"));
+            }
         }
 
         var removed = _expiryAlertTracker.RetainOnly(activeIds);
+        _preferencesStore.RetainAlertedSessions(activeIds);
+        foreach (var sessionId in _alertedSessionSchedules.Keys.Where(id => !activeIds.Contains(id)).ToArray())
+            _alertedSessionSchedules.Remove(sessionId);
         foreach (var sessionId in removed)
         {
             var alert = _sessionAlerts.FirstOrDefault(x => x.SessionId == sessionId);
@@ -2048,13 +2070,13 @@ public partial class MainWindow : Window
 public sealed class SessionExpiryAlertRow : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
-    public SessionExpiryAlertRow(CyberSessionSummary session, DateTimeOffset alertedAt)
+    public SessionExpiryAlertRow(CyberSessionSummary session, DateTimeOffset alertedAt, string? alertedAtText = null)
     {
         SessionId = session.SessionId;
         DeviceId = session.DeviceId;
         DeviceName = session.DeviceName;
         CustomerName = string.IsNullOrWhiteSpace(session.CustomerName) ? "Walk-in" : session.CustomerName;
-        AlertedAtText = alertedAt.ToLocalTime().ToString("g");
+        AlertedAtText = alertedAtText ?? alertedAt.ToLocalTime().ToString("g");
         Message = "Session is approaching its planned end.";
         UpdateRemaining(session.RemainingMilliseconds);
     }
@@ -2072,6 +2094,7 @@ public sealed class SessionExpiryAlertRow : INotifyPropertyChanged
         if (remainingMilliseconds is null)
         {
             RemainingText = "—";
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RemainingText)));
             return;
         }
 
