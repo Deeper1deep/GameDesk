@@ -137,18 +137,25 @@ public sealed class CyberSessionService(
         long? graceRemainingMilliseconds = null;
         if (session is null && cleanupRequired)
         {
-            var latestCompletedSessionId = await database.Sessions.AsNoTracking()
+            // SQLite cannot translate DateTimeOffset ordering. Materialize the
+            // small per-device completed-session set, then compare timestamps in memory.
+            var completedSessions = await database.Sessions.AsNoTracking()
                 .Where(x => x.DeviceId == deviceId && x.Status == CyberSessionStatus.Completed)
+                .Select(x => new { x.Id, x.EndedAtUtc })
+                .ToListAsync(cancellationToken);
+            var latestCompletedSessionId = completedSessions
                 .OrderByDescending(x => x.EndedAtUtc)
                 .Select(x => (Guid?)x.Id)
-                .FirstOrDefaultAsync(cancellationToken);
-            var latestExpiryUtc = latestCompletedSessionId is null
-                ? null
+                .FirstOrDefault();
+            var expiryEvents = latestCompletedSessionId is null
+                ? []
                 : await database.SessionEvents.AsNoTracking()
                     .Where(x => x.SessionId == latestCompletedSessionId.Value && x.EventType == "Expired")
-                    .OrderByDescending(x => x.OccurredAtUtc)
-                    .Select(x => (DateTimeOffset?)x.OccurredAtUtc)
-                    .FirstOrDefaultAsync(cancellationToken);
+                    .ToListAsync(cancellationToken);
+            var latestExpiryUtc = expiryEvents
+                .OrderByDescending(x => x.OccurredAtUtc)
+                .Select(x => (DateTimeOffset?)x.OccurredAtUtc)
+                .FirstOrDefault();
 
             if (latestExpiryUtc is not null)
             {
