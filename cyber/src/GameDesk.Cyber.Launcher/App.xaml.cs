@@ -1,7 +1,51 @@
 using System.Windows;
+using System.Windows.Threading;
+using GameDesk.Cyber.Launcher.Services;
 
 namespace GameDesk.Cyber.Launcher;
 
 public partial class App : Application
 {
+    private Mutex? _uiMutex;
+    private EventWaitHandle? _activationSignal;
+    private DispatcherTimer? _watchdogTimer;
+
+    internal EventWaitHandle? ActivationSignal => _activationSignal;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        if (e.Args.Any(x => string.Equals(x, "--watchdog", StringComparison.OrdinalIgnoreCase)))
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            LauncherInstanceGate.EnsureUiStarted();
+            _watchdogTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _watchdogTimer.Tick += (_, _) => LauncherInstanceGate.EnsureUiStarted();
+            _watchdogTimer.Start();
+            return;
+        }
+
+        _uiMutex = LauncherInstanceGate.TryAcquireUiMutex();
+        if (_uiMutex is null)
+        {
+            LauncherInstanceGate.SignalExistingInstance();
+            Shutdown();
+            return;
+        }
+
+        _activationSignal = LauncherInstanceGate.CreateActivationSignal();
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        var window = new MainWindow();
+        MainWindow = window;
+        window.Show();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _watchdogTimer?.Stop();
+        _activationSignal?.Dispose();
+        _uiMutex?.Dispose();
+        base.OnExit(e);
+    }
 }
