@@ -115,6 +115,7 @@ public sealed class CyberSessionLifecycleServiceTests
         Assert.Equal(CyberSessionStatus.Running, session.Status);
         Assert.Equal(30 * 60_000, session.ExtraPurchasedMilliseconds);
         Assert.Equal(30 * 60_000, result.ExtraTimeRemainingMilliseconds);
+        Assert.Equal(30 * 60_000, result.RemainingMilliseconds);
         Assert.Null(session.EndedAtUtc);
     }
 
