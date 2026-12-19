@@ -81,9 +81,7 @@ public sealed class LauncherStateStore
                     SessionActive: true,
                     CanLaunchGames: false,
                     StatusMessage: "Session paused. Please speak to staff.",
-                    RemainingMilliseconds: session.PlannedDurationMilliseconds is { } pausedPlan
-                        ? Math.Max(0, pausedPlan - session.ActiveMilliseconds)
-                        : null,
+                    RemainingMilliseconds: session.RemainingMilliseconds,
                     UpdatedAtUtc: lastUpdatedAtUtc,
                     AvailableGames: [],
                     SessionDataDirectory: sessionDataDirectory,
@@ -91,13 +89,10 @@ public sealed class LauncherStateStore
                     GameRunning: gameRunning);
             }
 
-            // ActiveMilliseconds is calculated by the authoritative server clock.
-            // The Agent only transports that snapshot; it must never add local elapsed time.
-            var remaining = session.PlannedDurationMilliseconds is { } planned
-                ? Math.Max(0, planned - session.ActiveMilliseconds)
-                : (long?)null;
+            // The server computes the effective remaining time, including purchased
+            // extensions. The Agent only transports that authoritative value.
 
-            if (remaining is 0)
+            if (session.RemainingMilliseconds is 0)
             {
                 return new LauncherStateSnapshot(
                     ServerConnected: true,
