@@ -189,14 +189,31 @@ jobs:
             "--owner-name", "CI Owner",
             "--password", $password
           )
-          $install = Start-Process -FilePath $setup -ArgumentList $installArguments -Wait -PassThru
-          $logs = Get-ChildItem -Path $logDirectory -Filter "setup-*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
-          if ($install.ExitCode -ne 0) {
-            $text = if ($logs) { Get-Content -LiteralPath $logs[0].FullName -Raw } else { "<the installer wrote no log file>" }
-            throw "Setup.exe exited with code $($install.ExitCode).`n$text"
+          $stdoutPath = Join-Path $env:RUNNER_TEMP "setup-stdout.log"
+          $stderrPath = Join-Path $env:RUNNER_TEMP "setup-stderr.log"
+          $install = Start-Process -FilePath $setup -ArgumentList $installArguments -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -Wait -PassThru
+          $outputParts = @()
+          foreach ($path in @($stdoutPath, $stderrPath)) {
+            if (Test-Path -LiteralPath $path) {
+              $part = Get-Content -LiteralPath $path -Raw
+              if (-not [string]::IsNullOrWhiteSpace($part)) { $outputParts += $part }
+            }
           }
-          if (-not $logs) { throw "Setup.exe reported success but wrote no log file to $logDirectory." }
-          Get-Content -LiteralPath $logs[0].FullName -Raw | Write-Host
+          $outputText = $outputParts -join [Environment]::NewLine
+          if (-not [string]::IsNullOrWhiteSpace($outputText)) { Write-Host $outputText }
+          $logs = Get-ChildItem -Path $logDirectory -Filter "setup-*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+          $logText = $null
+          if ($logs) {
+            try { $logText = Get-Content -LiteralPath $logs[0].FullName -Raw }
+            catch { Write-Warning "ProgramData Setup log exists but could not be read: $($_.Exception.Message)" }
+          }
+          if ($install.ExitCode -ne 0) {
+            $diagnostics = $outputText
+            if (-not [string]::IsNullOrWhiteSpace($logText)) { $diagnostics += "`n`nProgramData Setup log:`n$logText" }
+            throw "Setup.exe exited with code $($install.ExitCode).`n$diagnostics"
+          }
+          if (-not $logs) { throw "Setup.exe reported success but wrote no log file to $logDirectory.`n$outputText" }
+          if (-not [string]::IsNullOrWhiteSpace($logText)) { Write-Host $logText }
           foreach ($name in @("GameDeskCyberServer", "GameDeskCyberAgent")) {
             $service = Get-Service -Name $name -ErrorAction Stop
             if ($service.Status -ne "Running") { throw "$name is $($service.Status), not Running." }
@@ -214,8 +231,9 @@ jobs:
             }
           }
           if ($null -eq $ready) {
-            $text = Get-Content -LiteralPath $logs[0].FullName -Raw
-            throw "The installed server never answered https://$($env:COMPUTERNAME):5180/health/ready.`n$text"
+            $diagnostics = $outputText
+            if (-not [string]::IsNullOrWhiteSpace($logText)) { $diagnostics += "`n`nProgramData Setup log:`n$logText" }
+            throw "The installed server never answered https://$($env:COMPUTERNAME):5180/health/ready.`n$diagnostics"
           }
           $uninstall = Start-Process -FilePath $setup -ArgumentList @("--uninstall", "--silent") -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) { throw "Uninstall exited with code $($uninstall.ExitCode)." }
