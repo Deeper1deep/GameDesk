@@ -208,22 +208,13 @@ jobs:
             catch { Write-Warning "ProgramData Setup log exists but could not be read: $($_.Exception.Message)" }
           }
           if ($install.ExitCode -ne 0) {
-            $eventWindowStart = (Get-Date).AddMinutes(-10)
-            foreach ($channel in @("System", "Application")) {
-              try {
-                $serviceEvents = Get-WinEvent -FilterHashtable @{ LogName = $channel; StartTime = $eventWindowStart } -ErrorAction SilentlyContinue |
-                  Where-Object {
-                    $_.ProviderName -match "Service Control Manager|\.NET Runtime|Application Error|Windows Error Reporting" -or
-                    $_.Message -match "GameDeskCyberServer|GameDesk Cyber Server|GameDesk\.Cyber\.Server"
-                  } |
-                  Select-Object -First 40
-                foreach ($event in $serviceEvents) {
-                  Write-Host ("[{0:O}] {1} Event {2}: {3}" -f $event.TimeCreated, $event.ProviderName, $event.Id, $event.Message)
-                }
-              }
-              catch {
-                Write-Warning ("Could not read {0} event log: {1}" -f $channel, $_.Exception.Message)
-              }
+            $startupLogPath = Join-Path $logDirectory "service-startup.log"
+            if (Test-Path -LiteralPath $startupLogPath -PathType Leaf) {
+              Write-Host "Server startup diagnostic log: $startupLogPath"
+              Get-Content -LiteralPath $startupLogPath -Raw | Write-Host
+            }
+            else {
+              Write-Host "No server startup diagnostic log was written at $startupLogPath."
             }
             $diagnostics = $outputText
             if (-not [string]::IsNullOrWhiteSpace($logText)) { $diagnostics += "`n`nProgramData Setup log:`n$logText" }
