@@ -303,7 +303,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: GameDesk-Cyber-Windows-x64-Installer
-          path: ${{ env.PACKAGE_PATH }}
+          path: ${{ runner.temp }}/GameDesk-Cyber-Windows-x64-Test.zip
           if-no-files-found: error
           retention-days: 30
       - name: Test Cyber API errors, Manager connectivity, and Agent journal ACL handling
