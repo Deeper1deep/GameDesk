@@ -1,0 +1,1326 @@
+<Window x:Class="GameDesk.Cyber.Manager.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:pres="clr-namespace:GameDesk.Cyber.Manager.Presentation"
+        Title="GameDesk Cyber — مدير الصالة"
+        Width="1360" Height="840" MinWidth="1100" MinHeight="700"
+        WindowStartupLocation="CenterScreen"
+        FlowDirection="RightToLeft"
+        FontFamily="{StaticResource UiFont}" FontSize="{StaticResource FontSizeBody}"
+        Foreground="{StaticResource TextPrimaryBrush}"
+        Background="{StaticResource BackgroundBrush}"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <!-- Toast: accent colour and icon follow the Tag set by the code-behind presenter. -->
+        <Style x:Key="ToastCard" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource SurfaceElevatedBrush}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource GridHeaderBorderBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Padding" Value="16,14"/>
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="MaxWidth" Value="460"/>
+            <Setter Property="MinWidth" Value="320"/>
+            <Setter Property="Effect">
+                <Setter.Value>
+                    <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.5" Color="Black"/>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="ToastIcon" TargetType="Path">
+            <Setter Property="Width" Value="22"/>
+            <Setter Property="Height" Value="22"/>
+            <Setter Property="Stretch" Value="Uniform"/>
+            <Setter Property="VerticalAlignment" Value="Top"/>
+            <Setter Property="Fill" Value="{StaticResource InfoBrush}"/>
+            <Setter Property="Data" Value="{StaticResource IconInfo}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Tag, ElementName=ToastHost}" Value="Success">
+                    <Setter Property="Fill" Value="{StaticResource SuccessBrush}"/>
+                    <Setter Property="Data" Value="{StaticResource IconCheckCircle}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tag, ElementName=ToastHost}" Value="Error">
+                    <Setter Property="Fill" Value="{StaticResource DangerBrush}"/>
+                    <Setter Property="Data" Value="{StaticResource IconError}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tag, ElementName=ToastHost}" Value="Warning">
+                    <Setter Property="Fill" Value="{StaticResource WarningBrush}"/>
+                    <Setter Property="Data" Value="{StaticResource IconWarning}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ToastAccentBar" TargetType="Border">
+            <Setter Property="Width" Value="4"/>
+            <Setter Property="CornerRadius" Value="2"/>
+            <Setter Property="Background" Value="{StaticResource InfoBrush}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Tag, ElementName=ToastHost}" Value="Success">
+                    <Setter Property="Background" Value="{StaticResource SuccessBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tag, ElementName=ToastHost}" Value="Error">
+                    <Setter Property="Background" Value="{StaticResource DangerBrush}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Tag, ElementName=ToastHost}" Value="Warning">
+                    <Setter Property="Background" Value="{StaticResource WarningBrush}"/>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Launch settings and other pulsing dots -->
+        <Storyboard x:Key="PulseStoryboard" RepeatBehavior="Forever" AutoReverse="True">
+            <DoubleAnimation Storyboard.TargetProperty="Opacity" From="1" To="0.25" Duration="0:0:0.7"/>
+        </Storyboard>
+
+        <!-- Card section label + description helper used by many cards. -->
+        <Style x:Key="PageSubtitle" TargetType="TextBlock" BasedOn="{StaticResource SecondaryText}">
+            <Setter Property="Margin" Value="0,2,0,0"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <!-- ============================== LOGIN ============================== -->
+        <Grid x:Name="LoginView" Visibility="Visible">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Border Width="460" Margin="0,32" Padding="36" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Style="{StaticResource CardBorder}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Border Width="48" Height="48" CornerRadius="14" Background="{StaticResource AccentBrush}">
+                                <Path Style="{StaticResource GlyphPath}" Width="26" Height="26" Fill="White"
+                                      HorizontalAlignment="Center" Data="{StaticResource IconGamepad}"/>
+                            </Border>
+                            <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                                <TextBlock Text="GameDesk Cyber" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
+                                           FlowDirection="LeftToRight" HorizontalAlignment="Left"/>
+                                <TextBlock Text="مدير الصالة" Style="{StaticResource SecondaryText}"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <TextBlock Text="تسجيل الدخول" Style="{StaticResource SectionTitleText}" Margin="0,28,0,4"/>
+                        <TextBlock Text="اتصل بخادم الصالة وسجّل الدخول لإدارة الأجهزة والجلسات."
+                                   Style="{StaticResource SecondaryText}" Margin="0,0,0,24"/>
+
+                        <TextBlock Text="عنوان الخادم" Style="{StaticResource FieldLabelText}"/>
+                        <TextBox x:Name="ServerUrlBox" Text="" Style="{StaticResource TechnicalTextBox}" Margin="0,0,0,16"/>
+                        <TextBlock Text="اسم المستخدم" Style="{StaticResource FieldLabelText}"/>
+                        <TextBox x:Name="UserNameBox" Style="{StaticResource TechnicalTextBox}" Margin="0,0,0,16"/>
+                        <TextBlock Text="كلمة المرور" Style="{StaticResource FieldLabelText}"/>
+                        <PasswordBox x:Name="PasswordBox" FlowDirection="LeftToRight" Margin="0,0,0,22"/>
+
+                        <Button x:Name="LoginButton" Content="تسجيل الدخول" Style="{StaticResource PrimaryButton}"
+                                Height="44" Click="LoginButton_Click" IsDefault="True"/>
+                        <Button Content="إعداد حساب المالك لأول مرة" Style="{StaticResource GhostButton}"
+                                Height="40" Margin="0,10,0,0" Click="SetupLink_Click"/>
+                        <TextBlock x:Name="LoginErrorText" Style="{StaticResource ErrorText}" Margin="0,14,0,0"/>
+                        <TextBlock Text="عمليات الشبكة المحلية • تطبيق أندرويد يعمل بشكل مستقل"
+                                   Style="{StaticResource HelperText}" Margin="0,22,0,0"/>
+                    </StackPanel>
+                </Border>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- ============================== FIRST-TIME SETUP ============================== -->
+        <Grid x:Name="SetupView" Visibility="Collapsed">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <Border Width="520" Margin="0,32" Padding="34" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Style="{StaticResource CardBorder}">
+                    <StackPanel>
+                        <TextBlock Text="GameDesk Cyber" FontSize="{StaticResource FontSizeBodySecondary}" FontWeight="SemiBold"
+                                   Foreground="{StaticResource TealBrush}" FlowDirection="LeftToRight" HorizontalAlignment="Left"/>
+                        <TextBlock Text="إعداد حساب المالك الأول" Style="{StaticResource SectionTitleText}" Margin="0,4,0,6"/>
+                        <TextBlock Text="أنشئ أول حساب مالك. يجب ضبط السر المؤقت لمرة واحدة على خادم الصالة مسبقاً."
+                                   Style="{StaticResource SecondaryText}" Margin="0,0,0,22"/>
+                        <TextBlock Text="عنوان الخادم" Style="{StaticResource FieldLabelText}"/>
+                        <TextBox x:Name="SetupServerUrlBox" Text="" Style="{StaticResource TechnicalTextBox}" Margin="0,0,0,14"/>
+                        <TextBlock Text="السر المؤقت لإعداد الخادم" Style="{StaticResource FieldLabelText}"/>
+                        <PasswordBox x:Name="BootstrapSecretBox" FlowDirection="LeftToRight" Margin="0,0,0,14"/>
+                        <TextBlock Text="اسم مستخدم المالك" Style="{StaticResource FieldLabelText}"/>
+                        <TextBox x:Name="SetupUserNameBox" Style="{StaticResource TechnicalTextBox}" Margin="0,0,0,14"/>
+                        <TextBlock Text="الاسم المعروض للمالك" Style="{StaticResource FieldLabelText}"/>
+                        <TextBox x:Name="SetupDisplayNameBox" Margin="0,0,0,14"/>
+                        <TextBlock Text="كلمة مرور المالك (12 حرفاً على الأقل)" Style="{StaticResource FieldLabelText}"/>
+                        <PasswordBox x:Name="SetupPasswordBox" FlowDirection="LeftToRight" Margin="0,0,0,20"/>
+                        <Button x:Name="CreateOwnerButton" Content="إنشاء حساب المالك" Style="{StaticResource PrimaryButton}"
+                                Height="44" Click="CreateOwnerButton_Click"/>
+                        <Button Content="العودة إلى تسجيل الدخول" Style="{StaticResource GhostButton}" Height="40"
+                                Margin="0,10,0,0" Click="SetupBackButton_Click"/>
+                        <TextBlock x:Name="SetupMessageText" Style="{StaticResource StatusMessageText}"/>
+                    </StackPanel>
+                </Border>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- ============================== DASHBOARD ============================== -->
+        <Grid x:Name="DashboardView" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Top bar -->
+            <Border Grid.Row="0" Height="84" Padding="24,0" Background="{StaticResource BackgroundAltBrush}"
+                    BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="44" Height="44" CornerRadius="12" Background="{StaticResource AccentBrush}">
+                            <Path Style="{StaticResource GlyphPath}" Width="24" Height="24" Fill="White"
+                                  HorizontalAlignment="Center" Data="{StaticResource IconGamepad}"/>
+                        </Border>
+                        <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="GameDesk Cyber" FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold"
+                                       FlowDirection="LeftToRight" HorizontalAlignment="Left"/>
+                            <TextBlock Text="مدير الصالة" Style="{StaticResource HelperText}" Margin="0"/>
+                        </StackPanel>
+                    </StackPanel>
+
+                    <TextBlock Grid.Column="1" Margin="32,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               Style="{StaticResource PageTitleText}"
+                               Text="{Binding SelectedItem.Header, ElementName=MainTabs}"/>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- Loading indicator: visible while a request is running -->
+                        <Border x:Name="BusyIndicator" Style="{StaticResource InfoChip}" Visibility="Collapsed" Margin="0,0,10,0">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="BusyDot" Width="9" Height="9" Fill="{StaticResource AccentHoverBrush}"
+                                         VerticalAlignment="Center">
+                                    <Ellipse.Triggers>
+                                        <EventTrigger RoutedEvent="FrameworkElement.Loaded">
+                                            <BeginStoryboard Storyboard="{StaticResource PulseStoryboard}"/>
+                                        </EventTrigger>
+                                    </Ellipse.Triggers>
+                                </Ellipse>
+                                <TextBlock Text="جارٍ التحديث…" Margin="8,0,0,0" Style="{StaticResource SecondaryText}"
+                                           VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource InfoChip}" Margin="0,0,10,0" ToolTip="حالة الاتصال بالخادم">
+                            <StackPanel Orientation="Horizontal">
+                                <Ellipse x:Name="ConnectionDot" Width="9" Height="9" Fill="{StaticResource SuccessBrush}"
+                                         VerticalAlignment="Center"/>
+                                <TextBlock x:Name="ServerStatusText" Text="متصل" Margin="8,0,0,0"
+                                           Style="{StaticResource SecondaryText}" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="ServerAddressText" Margin="8,0,0,0" Style="{StaticResource TechnicalText}"
+                                           Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"
+                                           MaxWidth="190"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource InfoChip}" Margin="0,0,10,0" ToolTip="الحساب الحالي ودوره">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource GlyphPath}" Data="{StaticResource IconPerson}"/>
+                                <TextBlock x:Name="SignedInText" Margin="8,0,0,0" Style="{StaticResource BodyText}"
+                                           FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Button Style="{StaticResource CompactSecondaryButton}" Click="RefreshButton_Click"
+                                ToolTip="تحديث جميع البيانات من الخادم" Margin="0,0,8,0">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource GlyphPath}" Width="16" Height="16"
+                                      Fill="{StaticResource TextPrimaryBrush}" Data="{StaticResource IconRefresh}"/>
+                                <TextBlock Text="تحديث" Margin="8,0,0,0"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource CompactGhostButton}" Click="LogoutButton_Click"
+                                ToolTip="تسجيل الخروج من هذا الحساب">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource GlyphPath}" Width="16" Height="16" Data="{StaticResource IconLogout}"/>
+                                <TextBlock Text="تسجيل الخروج" Margin="8,0,0,0"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Connection error banner (error state of the whole dashboard) -->
+            <Border x:Name="ConnectionErrorBanner" Grid.Row="1" Visibility="Collapsed" Padding="24,10"
+                    Background="{StaticResource DangerSubtleBrush}"
+                    BorderBrush="{StaticResource DangerBrush}" BorderThickness="0,0,0,1">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="إعادة المحاولة" Style="{StaticResource CompactDangerButton}"
+                            Click="RefreshButton_Click"/>
+                    <Path DockPanel.Dock="Left" Style="{StaticResource GlyphPath}" Fill="{StaticResource DangerBrush}"
+                          Data="{StaticResource IconCloudOff}" Margin="0,0,10,0"/>
+                    <TextBlock x:Name="ConnectionErrorText" VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}"
+                               Text="انقطع الاتصال بالخادم. يتم عرض آخر بيانات تم تحميلها، وستتجدد تلقائياً عند عودة الاتصال."
+                               TextWrapping="Wrap"/>
+                </DockPanel>
+            </Border>
+
+            <!-- Navigation + pages -->
+            <TabControl x:Name="MainTabs" Grid.Row="2" Style="{StaticResource GdNavTabControl}">
+
+                <!-- ============ الأجهزة ============ -->
+                <TabItem x:Name="DevicesTab" Header="الأجهزة">
+                    <Grid Margin="24,20,24,20">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Section header + pairing -->
+                        <DockPanel Grid.Row="0" Margin="0,0,0,16">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border x:Name="PairingCodeChip" Style="{StaticResource InfoChip}" Margin="0,0,10,0"
+                                        Visibility="{Binding Text.Length, ElementName=PairingCodeText, Converter={StaticResource NonEmptyVisible}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{StaticResource GlyphPath}" Data="{StaticResource IconKey}"
+                                              Fill="{StaticResource TealBrush}"/>
+                                        <TextBlock x:Name="PairingCodeText" Margin="10,0,0,0" FontSize="20" FontWeight="Bold"
+                                                   Foreground="{StaticResource TealBrush}" VerticalAlignment="Center"
+                                                   FlowDirection="LeftToRight" Typography.NumeralAlignment="Tabular"/>
+                                    </StackPanel>
+                                </Border>
+                                <Button Style="{StaticResource CompactPrimaryButton}" Click="PairingButton_Click"
+                                        ToolTip="إنشاء كود مؤقت لربط جهاز عميل جديد بالنظام">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Path Style="{StaticResource GlyphPath}" Width="16" Height="16" Fill="White"
+                                              Data="{StaticResource IconLink}"/>
+                                        <TextBlock Text="توليد كود ربط جهاز" Margin="8,0,0,0"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="أجهزة الصالة" Style="{StaticResource SectionTitleText}"/>
+                                <TextBlock Text="تابع حالة كل جهاز والوقت المتبقي، واختر جهازاً لعرض الإجراءات المتاحة."
+                                           Style="{StaticResource PageSubtitle}"/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- KPI row -->
+                        <Grid Grid.Row="1" Margin="0,0,0,16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="16"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="16"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="16"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Style="{StaticResource KpiCardBorder}">
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Left" Width="46" Height="46" CornerRadius="12" VerticalAlignment="Center"
+                                            Background="{StaticResource InfoSubtleBrush}">
+                                        <Path Style="{StaticResource GlyphPath}" Width="22" Height="22" HorizontalAlignment="Center"
+                                              Fill="{StaticResource InfoBrush}" Data="{StaticResource IconComputer}"/>
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="إجمالي الأجهزة" Style="{StaticResource SecondaryText}"/>
+                                        <TextBlock x:Name="TotalDevicesText" Text="0" Style="{StaticResource KpiNumberText}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                            <Border Grid.Column="2" Style="{StaticResource KpiCardBorder}">
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Left" Width="46" Height="46" CornerRadius="12" VerticalAlignment="Center"
+                                            Background="{StaticResource SuccessSubtleBrush}">
+                                        <Path Style="{StaticResource GlyphPath}" Width="22" Height="22" HorizontalAlignment="Center"
+                                              Fill="{StaticResource SuccessBrush}" Data="{StaticResource IconCheckCircle}"/>
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="متصل" Style="{StaticResource SecondaryText}"/>
+                                        <TextBlock x:Name="OnlineDevicesText" Text="0" Style="{StaticResource KpiNumberText}"
+                                                   Foreground="{StaticResource SuccessBrush}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                            <Border Grid.Column="4" Style="{StaticResource KpiCardBorder}">
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Left" Width="46" Height="46" CornerRadius="12" VerticalAlignment="Center"
+                                            Background="{StaticResource AccentSubtleBrush}">
+                                        <Path Style="{StaticResource GlyphPath}" Width="22" Height="22" HorizontalAlignment="Center"
+                                              Fill="{StaticResource AccentHoverBrush}" Data="{StaticResource IconPlay}"/>
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="قيد الاستخدام" Style="{StaticResource SecondaryText}"/>
+                                        <TextBlock x:Name="BusyDevicesText" Text="0" Style="{StaticResource KpiNumberText}"
+                                                   Foreground="{StaticResource AccentHoverBrush}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                            <Border Grid.Column="6" Style="{StaticResource KpiCardBorder}">
+                                <DockPanel>
+                                    <Border DockPanel.Dock="Left" Width="46" Height="46" CornerRadius="12" VerticalAlignment="Center"
+                                            Background="{StaticResource OfflineSubtleBrush}">
+                                        <Path Style="{StaticResource GlyphPath}" Width="22" Height="22" HorizontalAlignment="Center"
+                                              Fill="{StaticResource TextSecondaryBrush}" Data="{StaticResource IconCloudOff}"/>
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="غير متصل" Style="{StaticResource SecondaryText}"/>
+                                        <TextBlock x:Name="OfflineDevicesText" Text="0" Style="{StaticResource KpiNumberText}"
+                                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Devices + selected device panel -->
+                        <Grid Grid.Row="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="16"/>
+                                <ColumnDefinition Width="0.5*" MinWidth="350" MaxWidth="470"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Grid Grid.Column="0">
+                                <ListBox x:Name="DevicesGrid" Style="{StaticResource DeviceCardList}"
+                                         SelectionChanged="DevicesGrid_SelectionChanged"
+                                         Visibility="{Binding Items.Count, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyVisible}}"/>
+                                <Border Style="{StaticResource CardBorder}"
+                                        Visibility="{Binding Items.Count, ElementName=DevicesGrid, Converter={StaticResource EmptyVisible}}">
+                                    <pres:EmptyState Icon="{StaticResource IconComputer}"
+                                                     Title="لا توجد أجهزة مسجلة"
+                                                     Description="ستظهر هنا أجهزة الصالة المسجلة فور ربطها بالنظام. ولّد كود ربط ثم أدخله على جهاز العميل.">
+                                        <pres:EmptyState.ActionContent>
+                                            <Button Content="توليد كود ربط جهاز" Style="{StaticResource PrimaryButton}"
+                                                    Padding="22,8" Click="PairingButton_Click"/>
+                                        </pres:EmptyState.ActionContent>
+                                    </pres:EmptyState>
+                                </Border>
+                            </Grid>
+
+                            <!-- Selected device panel -->
+                            <Border Grid.Column="2" Style="{StaticResource CardBorder}" Padding="0">
+                                <Grid>
+                                    <pres:EmptyState Icon="{StaticResource IconTouch}"
+                                                     Title="لم يتم تحديد جهاز"
+                                                     Description="اختر جهازاً لعرض التفاصيل والإجراءات المتاحة"
+                                                     Visibility="{Binding SelectedItem, ElementName=DevicesGrid, Converter={StaticResource NoSelectionVisible}}"/>
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                                  DataContext="{Binding SelectedItem, ElementName=DevicesGrid}"
+                                                  Visibility="{Binding SelectedItem, ElementName=DevicesGrid, Converter={StaticResource HasSelectionVisible}}">
+                                        <StackPanel Margin="20">
+                                            <!-- Device summary -->
+                                            <DockPanel>
+                                                <ContentControl DockPanel.Dock="Right" Content="{Binding}"
+                                                                ContentTemplate="{StaticResource DeviceStateBadge}" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding DisplayName}" Style="{StaticResource CardTitleText}"
+                                                           FontSize="{StaticResource FontSizeSectionTitle}" TextTrimming="CharacterEllipsis"/>
+                                            </DockPanel>
+                                            <TextBlock Text="{Binding MachineName}" Style="{StaticResource TechnicalText}" Margin="0,4,0,0"/>
+
+                                            <Border Style="{StaticResource InsetBorder}" Margin="0,16,0,0">
+                                                <StackPanel>
+                                                    <TextBlock Style="{StaticResource FieldLabelText}" Margin="0,0,0,2"
+                                                               Text="{Binding HeroCaption}"/>
+                                                    <TextBlock Text="{Binding HeroText}" Style="{StaticResource DeviceHeroText}"/>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Grid Margin="0,14,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                </Grid.RowDefinitions>
+                                                <TextBlock Grid.Row="0" Text="العميل" Style="{StaticResource SecondaryText}" Margin="0,0,16,8"/>
+                                                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding CustomerDetailText}" Margin="0,0,0,8"/>
+                                                <TextBlock Grid.Row="1" Text="الجلسة" Style="{StaticResource SecondaryText}" Margin="0,0,16,8"/>
+                                                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding SessionStatusLabel}" Margin="0,0,0,8"/>
+                                                <TextBlock Grid.Row="2" Text="آخر ظهور" Style="{StaticResource SecondaryText}" Margin="0,0,16,8"/>
+                                                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding LastSeenText}" Margin="0,0,0,8"/>
+                                                <TextBlock Grid.Row="3" Text="الأداء" Style="{StaticResource SecondaryText}" Margin="0,0,16,8"/>
+                                                <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Margin="0,0,0,8" FlowDirection="LeftToRight" HorizontalAlignment="Left">
+                                                    <TextBlock Text="{Binding CpuText}"/>
+                                                    <TextBlock Text="  •  " Foreground="{StaticResource TextMutedBrush}"/>
+                                                    <TextBlock Text="{Binding MemoryText}"/>
+                                                </StackPanel>
+                                                <TextBlock Grid.Row="4" Text="إصدار الوكيل" Style="{StaticResource SecondaryText}" Margin="0,0,16,0"/>
+                                                <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding AgentVersion}" Style="{StaticResource TechnicalText}"
+                                                           Foreground="{StaticResource TextPrimaryBrush}" FontSize="{StaticResource FontSizeBody}"/>
+                                            </Grid>
+
+                                            <!-- Cleanup state (only when a cleanup is pending) -->
+                                            <Border Margin="0,14,0,0" Padding="12,10" CornerRadius="10"
+                                                    Background="{StaticResource WarningSubtleBrush}">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding SessionCleanupPending}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding CleanupText}" TextWrapping="Wrap"
+                                                           Foreground="{StaticResource WarningBrush}" FontWeight="SemiBold"/>
+                                            </Border>
+
+                                            <Separator Margin="0,18"/>
+
+                                            <!-- Start a session (available PCs only) -->
+                                            <StackPanel>
+                                                <StackPanel.Style>
+                                                    <Style TargetType="StackPanel">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding CanStartSession}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </StackPanel.Style>
+                                                <TextBlock Text="بدء جلسة على هذا الجهاز" Style="{StaticResource CardTitleText}" FontSize="16"/>
+                                                <TextBlock Text="اسم العميل" Style="{StaticResource FieldLabelText}" Margin="0,12,0,6"/>
+                                                <TextBox x:Name="NewSessionCustomerBox"/>
+                                                <TextBlock Text="رقم الهاتف (اختياري)" Style="{StaticResource FieldLabelText}" Margin="0,12,0,6"/>
+                                                <TextBox x:Name="NewSessionCustomerPhoneBox" Style="{StaticResource TechnicalTextBox}"/>
+                                                <TextBlock Text="المدة بالدقائق (0 = جلسة مفتوحة)" Style="{StaticResource FieldLabelText}" Margin="0,12,0,6"/>
+                                                <TextBox x:Name="NewSessionMinutesBox" Text="60" Style="{StaticResource NumericTextBox}"/>
+                                                <Button Content="بدء الجلسة" Style="{StaticResource PrimaryButton}" Margin="0,14,0,0"
+                                                        Click="StartSessionButton_Click"/>
+                                            </StackPanel>
+
+                                            <!-- Control the running session -->
+                                            <StackPanel>
+                                                <StackPanel.Style>
+                                                    <Style TargetType="StackPanel">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasSession}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </StackPanel.Style>
+                                                <TextBlock Text="التحكم في الجلسة" Style="{StaticResource CardTitleText}" FontSize="16"/>
+                                                <UniformGrid Columns="2" Margin="0,12,0,0">
+                                                    <Button Content="إيقاف مؤقت" Style="{StaticResource SecondaryButton}" Margin="0,0,0,0"
+                                                            IsEnabled="{Binding CanPause}" Click="PauseSessionButton_Click"/>
+                                                    <Button Content="استئناف" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0"
+                                                            IsEnabled="{Binding CanResume}" Click="ResumeSessionButton_Click"/>
+                                                </UniformGrid>
+                                                <TextBlock Text="إضافة وقت (بالدقائق)" Style="{StaticResource FieldLabelText}" Margin="0,14,0,6"/>
+                                                <DockPanel>
+                                                    <Button DockPanel.Dock="Right" Content="إضافة وقت" Style="{StaticResource SecondaryButton}"
+                                                            Margin="8,0,0,0" Click="ExtendSessionButton_Click"/>
+                                                    <TextBox x:Name="ExtendSessionMinutesBox" Text="15" Style="{StaticResource NumericTextBox}"/>
+                                                </DockPanel>
+                                                <Button Content="إنهاء الجلسة" Style="{StaticResource DangerButton}" Margin="0,14,0,0"
+                                                        Click="EndSessionButton_Click"/>
+                                            </StackPanel>
+
+                                            <Separator Margin="0,18"/>
+
+                                            <!-- Device management -->
+                                            <TextBlock Text="إدارة الجهاز" Style="{StaticResource CardTitleText}" FontSize="16"/>
+                                            <UniformGrid Columns="2" Margin="0,12,0,0">
+                                                <Button Content="إعادة تشغيل" Style="{StaticResource SecondaryButton}"
+                                                        IsEnabled="{Binding CanPowerCommand}" Click="RestartDeviceButton_Click"/>
+                                                <Button Content="إيقاف التشغيل" Style="{StaticResource DangerButton}" Margin="8,0,0,0"
+                                                        IsEnabled="{Binding CanPowerCommand}" Click="ShutdownDeviceButton_Click"/>
+                                                <Button Content="إلغاء الإيقاف" Style="{StaticResource SecondaryButton}" Margin="0,8,0,0"
+                                                        IsEnabled="{Binding CanPowerCommand}" Click="CancelShutdownButton_Click"/>
+                                                <Button Content="{Binding MaintenanceActionText}" Style="{StaticResource SecondaryButton}"
+                                                        Margin="8,8,0,0" IsEnabled="{Binding CanToggleMaintenance}"
+                                                        Click="ToggleDeviceMaintenanceButton_Click"/>
+                                            </UniformGrid>
+                                            <Button x:Name="OverrideSessionCleanupButton" Content="حل مشكلة التنظيف المتوقف"
+                                                    Style="{StaticResource DangerButton}" Margin="0,8,0,0" IsEnabled="False"
+                                                    Click="OverrideSessionCleanupButton_Click">
+                                                <Button.Visibility>
+                                                    <Binding Path="SessionCleanupPending">
+                                                        <Binding.Converter>
+                                                            <BooleanToVisibilityConverter/>
+                                                        </Binding.Converter>
+                                                    </Binding>
+                                                </Button.Visibility>
+                                            </Button>
+                                        </StackPanel>
+                                    </ScrollViewer>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Grid>
+                </TabItem>
+
+                <!-- ============ التنبيهات ============ -->
+                <TabItem x:Name="SessionAlertsTab" Header="التنبيهات">
+                    <Grid Margin="24,20,24,20">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <StackPanel Margin="0,0,0,16">
+                            <TextBlock Text="الجلسات التي توشك على الانتهاء" Style="{StaticResource SectionTitleText}"/>
+                            <TextBlock Text="تظهر هنا الجلسات التي وصلت إلى وقت التنبيه المضبوط في إعدادات التسعير."
+                                       Style="{StaticResource PageSubtitle}"/>
+                        </StackPanel>
+                        <Border Grid.Row="1" Style="{StaticResource TableFrame}">
+                            <Grid>
+                                <DataGrid x:Name="SessionAlertsGrid"
+                                          Visibility="{Binding Items.Count, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyVisible}}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="الجهاز" Binding="{Binding DeviceName}" Width="1.2*"/>
+                                        <DataGridTextColumn Header="العميل" Binding="{Binding CustomerName}" Width="*"/>
+                                        <DataGridTextColumn Header="الوقت المتبقي" Binding="{Binding RemainingText}" Width="*"/>
+                                        <DataGridTextColumn Header="وقت التنبيه" Binding="{Binding AlertedAtText}" Width="1.2*"/>
+                                        <DataGridTextColumn Header="الرسالة" Binding="{Binding Message}" Width="2*"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <Border x:Name="SessionAlertsEmptyText" Background="Transparent" IsHitTestVisible="False">
+                                    <pres:EmptyState Icon="{StaticResource IconBell}"
+                                                     Title="لا توجد تنبيهات حالياً"
+                                                     Description="ستظهر هنا الجلسات القريبة من نهايتها قبل انتهاء وقتها بالمدة التي تحددها."/>
+                                </Border>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <!-- ============ الألعاب ============ -->
+                <TabItem x:Name="GameLibraryTab" Header="الألعاب">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <Grid Margin="24,20,24,24">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.2*"/>
+                                <ColumnDefinition Width="16"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.ColumnSpan="3" Margin="0,0,0,16">
+                                <TextBlock Text="مكتبة الألعاب" Style="{StaticResource SectionTitleText}"/>
+                                <TextBlock Text="أضف الألعاب، وحدد مسار تشغيلها على كل جهاز، ووزّع التحديثات من المستودع المركزي."
+                                           Style="{StaticResource PageSubtitle}"/>
+                            </StackPanel>
+
+                            <!-- Games list -->
+                            <Border Grid.Row="1" Grid.Column="0" Style="{StaticResource TableFrame}" Height="400" VerticalAlignment="Top">
+                                <Grid>
+                                    <DataGrid x:Name="GameCatalogGrid" SelectionMode="Single"
+                                              SelectionChanged="GameCatalogGrid_SelectionChanged"
+                                              Visibility="{Binding Items.Count, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyVisible}}">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="اللعبة" Binding="{Binding Name}" Width="1.4*"/>
+                                            <DataGridTextColumn Header="التصنيف" Binding="{Binding Category}" Width="*"/>
+                                            <DataGridTextColumn Header="الأجهزة" Binding="{Binding InstalledDeviceCount}" Width="80"/>
+                                            <DataGridCheckBoxColumn Header="مفعّلة" Binding="{Binding IsEnabled}" Width="80"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                    <pres:EmptyState Icon="{StaticResource IconGamepad}"
+                                                     Title="لا توجد ألعاب مسجلة"
+                                                     Description="أضف أول لعبة من النموذج المجاور لتظهر هنا ويمكنك ربطها بالأجهزة."
+                                                     Visibility="{Binding Items.Count, ElementName=GameCatalogGrid, Converter={StaticResource EmptyVisible}}"/>
+                                </Grid>
+                            </Border>
+
+                            <!-- Game details -->
+                            <Border Grid.Row="1" Grid.Column="2" Style="{StaticResource CardBorder}" VerticalAlignment="Top">
+                                <StackPanel>
+                                    <TextBlock Text="بيانات اللعبة" Style="{StaticResource CardHeading}"/>
+                                    <TextBlock Text="اختر لعبة من القائمة لتعديلها، أو أدخل بيانات لعبة جديدة." Style="{StaticResource SecondaryText}" Margin="0,0,0,16"/>
+                                    <TextBlock Text="اسم اللعبة" Style="{StaticResource FieldLabelText}"/>
+                                    <TextBox x:Name="GameNameBox" Margin="0,0,0,12"/>
+                                    <TextBlock Text="التصنيف" Style="{StaticResource FieldLabelText}"/>
+                                    <TextBox x:Name="GameCategoryBox" Text="Other" Margin="0,0,0,12"/>
+                                    <TextBlock Text="الوصف" Style="{StaticResource FieldLabelText}"/>
+                                    <TextBox x:Name="GameDescriptionBox" MinHeight="72" TextWrapping="Wrap" AcceptsReturn="True"
+                                             VerticalScrollBarVisibility="Auto" Margin="0,0,0,12"/>
+                                    <Grid Margin="0,0,0,16">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="120"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel>
+                                            <TextBlock Text="ترتيب العرض" Style="{StaticResource FieldLabelText}"/>
+                                            <TextBox x:Name="GameSortOrderBox" Text="0" Style="{StaticResource NumericTextBox}"/>
+                                        </StackPanel>
+                                        <CheckBox x:Name="GameEnabledCheckBox" Grid.Column="1" Content="اللعبة مفعّلة" IsChecked="True"
+                                                  VerticalAlignment="Bottom" Margin="16,0,0,10"/>
+                                    </Grid>
+                                    <Button x:Name="SaveGameButton" Content="إنشاء لعبة" Style="{StaticResource PrimaryButton}"
+                                            Click="SaveGameButton_Click"/>
+                                    <TextBlock x:Name="GameEditorMessageText" Style="{StaticResource StatusMessageText}"/>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Installation -->
+                            <Border Grid.Row="2" Grid.ColumnSpan="3" Style="{StaticResource CardBorder}" Margin="0,16,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="إعداد التثبيت على الجهاز" Style="{StaticResource CardHeading}"/>
+                                    <TextBlock Text="حدد مسار تشغيل اللعبة على الجهاز المختار. لا يُسمح بتشغيلها للعملاء قبل اكتمال مراجعة خصوصية البيانات."
+                                               Style="{StaticResource SecondaryText}" Margin="0,0,0,16"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="16"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="الجهاز" Style="{StaticResource FieldLabelText}"/>
+                                            <ComboBox x:Name="GameTargetDeviceBox" DisplayMemberPath="DisplayName"
+                                                      SelectionChanged="GameTargetDeviceBox_SelectionChanged" Margin="0,0,0,12"/>
+                                            <TextBlock Text="مسار الملف التنفيذي (.exe)" Style="{StaticResource FieldLabelText}"/>
+                                            <TextBox x:Name="GameExecutablePathBox" Style="{StaticResource TechnicalTextBox}"
+                                                     ToolTip="مثال: C:\Games\Title\Game.exe" TextChanged="GameLaunchConfig_TextChanged"/>
+                                            <TextBlock Text="المسار الكامل على الجهاز المختار" Style="{StaticResource HelperText}" Margin="0,6,0,12"/>
+                                            <TextBlock Text="مجلد العمل" Style="{StaticResource FieldLabelText}"/>
+                                            <TextBox x:Name="GameWorkingDirectoryBox" Style="{StaticResource TechnicalTextBox}"
+                                                     TextChanged="GameLaunchConfig_TextChanged"/>
+                                            <TextBlock Text="اتركه فارغاً لاستخدام مجلد الملف التنفيذي" Style="{StaticResource HelperText}" Margin="0,6,0,12"/>
+                                            <TextBlock Text="معاملات التشغيل" Style="{StaticResource FieldLabelText}"/>
+                                            <TextBox x:Name="GameArgumentsBox" Style="{StaticResource TechnicalTextBox}"
+                                                     TextChanged="GameLaunchConfig_TextChanged"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <CheckBox x:Name="GameInstallationEnabledCheckBox" Content="التثبيت مفعّل على هذا الجهاز" IsChecked="True" Margin="0,0,0,14"/>
+                                            <CheckBox x:Name="GameCustomerDataIsolationVerifiedCheckBox" Content="تمت مراجعة خصوصية بيانات العملاء"
+                                                      ToolTip="فعّل هذا الخيار فقط بعد فحص أماكن حفظ الملفات والكاش لهذه اللعبة على هذا الجهاز."/>
+                                            <TextBlock Text="ملاحظات المراجعة (من 30 إلى 500 حرف)" Style="{StaticResource FieldLabelText}" Margin="0,14,0,6"/>
+                                            <TextBox x:Name="GameCustomerDataReviewNotesBox" MinHeight="96" TextWrapping="Wrap" AcceptsReturn="True"
+                                                     VerticalScrollBarVisibility="Auto"
+                                                     ToolTip="مطلوب: سجّل أين تم فحص ملفات الحفظ والكاش وبيانات المستخدم (من 30 إلى 500 حرف)."/>
+                                            <Border Style="{StaticResource InsetBorder}" Margin="0,12,0,0" Padding="12,10">
+                                                <TextBlock x:Name="GameCustomerDataReviewStatusText" Text="محظور: مطلوب إكمال مراجعة الخصوصية"
+                                                           Foreground="{StaticResource WarningBrush}" TextWrapping="Wrap"
+                                                           FontSize="{StaticResource FontSizeBodySecondary}"/>
+                                            </Border>
+                                            <Button Content="حفظ إعداد التثبيت" Style="{StaticResource PrimaryButton}" Margin="0,16,0,0"
+                                                    Click="SaveGameInstallationButton_Click"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Central game depot -->
+                            <Border Grid.Row="3" Grid.ColumnSpan="3" Style="{StaticResource CardBorder}" Margin="0,16,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="مستودع الألعاب المركزي" Style="{StaticResource CardHeading}"/>
+                                    <TextBlock Text="ارفع حزمة تحديث (ZIP) مرة واحدة ثم وزّعها على كل الأجهزة المهيأة."
+                                               Style="{StaticResource SecondaryText}" Margin="0,0,0,16"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="130"/>
+                                            <ColumnDefinition Width="12"/>
+                                            <ColumnDefinition Width="140"/>
+                                            <ColumnDefinition Width="12"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="8"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="8"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="رقم الإصدار" Style="{StaticResource FieldLabelText}"/>
+                                            <TextBox x:Name="GameReleaseVersionBox" Text="1.0.0" Style="{StaticResource TechnicalTextBox}"
+                                                     ToolTip="رقم الإصدار، مثل 1.2.0"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="القناة" Style="{StaticResource FieldLabelText}"/>
+                                            <ComboBox x:Name="GameReleaseChannelBox" SelectedIndex="0">
+                                                <ComboBoxItem Content="stable" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                                <ComboBoxItem Content="beta" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                                <ComboBoxItem Content="test" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="4">
+                                            <TextBlock Text="ملف الحزمة (ZIP)" Style="{StaticResource FieldLabelText}"/>
+                                            <TextBox x:Name="GameReleasePackagePathBox" Style="{StaticResource TechnicalTextBox}"
+                                                     ToolTip="اختر ملف ZIP لتحديث اللعبة"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="6" Content="استعراض" Style="{StaticResource SecondaryButton}"
+                                                VerticalAlignment="Bottom" Click="BrowseGamePackageButton_Click"/>
+                                        <Button Grid.Column="8" Content="رفع وتوزيع" Style="{StaticResource PrimaryButton}"
+                                                VerticalAlignment="Bottom" MinHeight="42" Click="UploadGameReleaseButton_Click"/>
+                                    </Grid>
+
+                                    <Grid Margin="0,18,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="16"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="الإصدارات المنشورة" Style="{StaticResource FieldLabelText}"/>
+                                            <Grid Height="170">
+                                                <ListBox x:Name="GameReleasesListBox">
+                                                    <ListBox.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <DockPanel>
+                                                                <TextBlock DockPanel.Dock="Right" Style="{StaticResource HelperText}" Margin="12,0,0,0"
+                                                                           Text="{Binding PackageSizeBytes, Converter={StaticResource Megabytes}, StringFormat={}{0} MB}"
+                                                                           FlowDirection="LeftToRight"/>
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <TextBlock Text="{Binding Version}" FontWeight="SemiBold" FlowDirection="LeftToRight"/>
+                                                                    <TextBlock Text="{Binding Channel, Converter={StaticResource ArabicLabel}}" Margin="10,0,0,0"
+                                                                               Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                                    <TextBlock Text="{Binding FileCount, StringFormat={}{0:N0} ملف}" Margin="10,0,0,0"
+                                                                               Foreground="{StaticResource TextMutedBrush}"/>
+                                                                </StackPanel>
+                                                            </DockPanel>
+                                                        </DataTemplate>
+                                                    </ListBox.ItemTemplate>
+                                                </ListBox>
+                                                <pres:EmptyState Icon="{StaticResource IconUpload}" Title="لا توجد إصدارات منشورة"
+                                                                 Description="ارفع حزمة ZIP لتظهر هنا."
+                                                                 Visibility="{Binding Items.Count, ElementName=GameReleasesListBox, Converter={StaticResource EmptyVisible}}"/>
+                                            </Grid>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="حالة التوزيع على الأجهزة" Style="{StaticResource FieldLabelText}"/>
+                                            <Grid Height="170">
+                                                <ListBox x:Name="GameDeploymentsListBox">
+                                                    <ListBox.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <TextBlock Text="{Binding DeviceName}" FontWeight="SemiBold"/>
+                                                                <TextBlock Text="{Binding Version}" Margin="10,0,0,0" FlowDirection="LeftToRight"
+                                                                           Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                                <TextBlock Text="{Binding Status, Converter={StaticResource ArabicLabel}}" Margin="10,0,0,0"
+                                                                           Foreground="{StaticResource TealBrush}"/>
+                                                            </StackPanel>
+                                                        </DataTemplate>
+                                                    </ListBox.ItemTemplate>
+                                                </ListBox>
+                                                <pres:EmptyState Icon="{StaticResource IconComputer}" Title="لا توجد سجلات توزيع"
+                                                                 Description="ستظهر حالة كل جهاز بعد توزيع إصدار."
+                                                                 Visibility="{Binding Items.Count, ElementName=GameDeploymentsListBox, Converter={StaticResource EmptyVisible}}"/>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Grid>
+                                    <Button Content="توزيع الإصدار المحدد على كل الأجهزة" Style="{StaticResource SecondaryButton}"
+                                            HorizontalAlignment="Left" Margin="0,14,0,0" Click="DeploySelectedGameReleaseButton_Click"/>
+                                    <TextBlock x:Name="GameDepotStatusText" Text="اختر لعبة لإدارة إصداراتها." Style="{StaticResource StatusMessageText}"/>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- ============ العملاء ============ -->
+                <TabItem x:Name="CustomersTab" Header="العملاء">
+                    <Grid Margin="24,20,24,20">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition Width="1.8*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Grid.Row="0" x:Name="CustomerListStatusText" Text="سجلات العملاء المحفوظة"
+                                   Style="{StaticResource CardTitleText}" Margin="0,0,0,12"/>
+                        <TextBlock Grid.Column="2" Grid.Row="0" x:Name="CustomerHistoryTitleText" Text="اختر عميلاً لعرض سجل جلساته"
+                                   Style="{StaticResource CardTitleText}" Margin="0,0,0,12"/>
+                        <Border Grid.Row="1" Grid.Column="0" Style="{StaticResource TableFrame}">
+                            <Grid>
+                                <DataGrid x:Name="CustomersGrid" SelectionMode="Single"
+                                          SelectionChanged="CustomersGrid_SelectionChanged"
+                                          Visibility="{Binding Items.Count, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyVisible}}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="العميل" Binding="{Binding Name}" Width="*"/>
+                                        <DataGridTextColumn Header="الهاتف" Binding="{Binding PhoneNumber}" Width="*"
+                                                            ElementStyle="{StaticResource TechnicalText}"/>
+                                        <DataGridTextColumn Header="الجلسات" Binding="{Binding SessionCount}" Width="90"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <pres:EmptyState Icon="{StaticResource IconPeople}" Title="لا يوجد عملاء محفوظون"
+                                                 Description="تُحفظ بيانات العميل عند بدء جلسة باسمه."
+                                                 Visibility="{Binding Items.Count, ElementName=CustomersGrid, Converter={StaticResource EmptyVisible}}"/>
+                            </Grid>
+                        </Border>
+                        <Border Grid.Row="1" Grid.Column="2" Style="{StaticResource TableFrame}">
+                            <Grid>
+                                <DataGrid x:Name="CustomerHistoryGrid"
+                                          Visibility="{Binding Items.Count, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyVisible}}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="الجهاز" Binding="{Binding DeviceName}" Width="*"/>
+                                        <DataGridTextColumn Header="البداية" Binding="{Binding StartedAtUtc, StringFormat={}{0:yyyy-MM-dd HH:mm}}" Width="1.2*"/>
+                                        <DataGridTextColumn Header="الحالة" Binding="{Binding Status, Converter={StaticResource ArabicLabel}}" Width="*"/>
+                                        <DataGridTextColumn Header="المبلغ" Binding="{Binding AmountText}" Width="100"/>
+                                        <DataGridTextColumn Header="الدفع" Binding="{Binding PaymentText}" Width="1.2*"/>
+                                        <DataGridTextColumn Header="الفاتورة" Binding="{Binding InvoiceNumber}" Width="1.2*"/>
+                                        <DataGridTextColumn Header="وقت الدفع" Binding="{Binding PaidAtUtc, StringFormat={}{0:yyyy-MM-dd HH:mm}}" Width="1.2*"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <pres:EmptyState Icon="{StaticResource IconHistory}" Title="لا توجد جلسات لعرضها"
+                                                 Description="اختر عميلاً من القائمة لعرض سجل جلساته ومدفوعاته."
+                                                 Visibility="{Binding Items.Count, ElementName=CustomerHistoryGrid, Converter={StaticResource EmptyVisible}}"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <!-- ============ الجلسات والتسعير ============ -->
+                <TabItem x:Name="SessionsPricingTab" Header="الجلسات والتسعير">
+                    <Grid Margin="24,20,24,20">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="تسعير الجلسات" Style="{StaticResource CardHeading}"/>
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="16"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="16"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="16"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="سعر الساعة (ج.م)" Style="{StaticResource FieldLabelText}"/>
+                                        <TextBox x:Name="HourlyRateBox" Text="0" Style="{StaticResource NumericTextBox}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="الحد الأدنى للحساب (ج.م)" Style="{StaticResource FieldLabelText}"/>
+                                        <TextBox x:Name="MinimumChargeBox" Text="0" Style="{StaticResource NumericTextBox}"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="4">
+                                        <TextBlock Text="تقريب الدقائق" Style="{StaticResource FieldLabelText}"/>
+                                        <TextBox x:Name="RoundingMinutesBox" Text="1" Style="{StaticResource NumericTextBox}"/>
+                                    </StackPanel>
+                                    <Button x:Name="SavePricingButton" Grid.Column="6" Content="حفظ التسعير"
+                                            Style="{StaticResource PrimaryButton}" VerticalAlignment="Bottom"
+                                            Click="SavePricingButton_Click"/>
+                                </Grid>
+                                <TextBlock x:Name="PricingStatusText"
+                                           Text="حدد سعر ساعة أكبر من صفر قبل بدء الجلسات."
+                                           Style="{StaticResource HelperText}" Margin="0,10,0,0" TextWrapping="Wrap"/>
+                                <Separator Margin="0,16"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="140"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="تنبيه الكاشير قبل انتهاء الجلسة (بالدقائق)" Style="{StaticResource BodyText}"
+                                               VerticalAlignment="Center" Margin="0,0,16,0"/>
+                                    <TextBox x:Name="ExpiryAlertLeadMinutesBox" Grid.Column="1" Text="5"
+                                             Style="{StaticResource NumericTextBox}"/>
+                                    <Button Grid.Column="2" Content="حفظ إعداد التنبيه" Style="{StaticResource SecondaryButton}"
+                                            Margin="12,0,0,0" Click="SaveExpiryAlertSettingButton_Click"/>
+                                    <TextBlock x:Name="ExpiryAlertSettingStatusText" Grid.Column="3" Style="{StaticResource StatusMessageText}"
+                                               Margin="16,0,0,0" VerticalAlignment="Center"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Grid.Row="1" Style="{StaticResource TableFrame}">
+                            <Grid>
+                                <DataGrid x:Name="SessionsGrid" SelectionMode="Single"
+                                          Visibility="{Binding Items.Count, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyVisible}}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="الجهاز" Binding="{Binding DeviceName}" Width="1.2*"/>
+                                        <DataGridTextColumn Header="العميل" Binding="{Binding CustomerName}" Width="*"/>
+                                        <DataGridTextColumn Header="الحالة" Binding="{Binding Status, Converter={StaticResource ArabicLabel}}" Width="*"/>
+                                        <DataGridTextColumn Header="مدة اللعب" Binding="{Binding ActiveTimeText}" Width="*"
+                                                            ElementStyle="{StaticResource TechnicalText}"/>
+                                        <DataGridTextColumn Header="التقدير" Binding="{Binding ChargeText}" Width="*"/>
+                                        <DataGridTextColumn Header="البداية" Binding="{Binding StartedText}" Width="1.2*"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <pres:EmptyState Icon="{StaticResource IconClock}" Title="لا توجد جلسات مفتوحة"
+                                                 Description="تظهر هنا الجلسات النشطة والمتوقفة مؤقتاً بعد بدء أول جلسة من شاشة الأجهزة."
+                                                 Visibility="{Binding Items.Count, ElementName=SessionsGrid, Converter={StaticResource EmptyVisible}}"/>
+                            </Grid>
+                        </Border>
+
+                        <Border Grid.Row="2" Style="{StaticResource CardBorder}" Margin="0,16,0,0" Padding="16,12">
+                            <DockPanel LastChildFill="False">
+                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                    <Button Content="إيقاف مؤقت" Style="{StaticResource SecondaryButton}" Click="PauseSessionButton_Click"/>
+                                    <Button Content="استئناف" Style="{StaticResource SecondaryButton}" Margin="8,0,0,0" Click="ResumeSessionButton_Click"/>
+                                    <TextBlock Text="دقائق إضافية" Style="{StaticResource BodyText}" VerticalAlignment="Center" Margin="20,0,8,0"/>
+                                    <TextBox Width="80" Style="{StaticResource NumericTextBox}"
+                                             Text="{Binding Text, ElementName=ExtendSessionMinutesBox, UpdateSourceTrigger=PropertyChanged}"/>
+                                    <Button Content="تمديد الوقت" Style="{StaticResource PrimaryButton}" Margin="8,0,0,0" Click="ExtendSessionButton_Click"/>
+                                </StackPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Content="تحديث" Style="{StaticResource GhostButton}" Click="RefreshButton_Click"/>
+                                    <Button Content="إنهاء الجلسة" Style="{StaticResource DangerButton}" Margin="8,0,0,0" Click="EndSessionButton_Click"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <!-- ============ الكاشير ============ -->
+                <TabItem x:Name="CashierTab" Header="الكاشير">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <Grid Margin="24,20,24,24">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <!-- Shift -->
+                            <Border Grid.Row="0" Style="{StaticResource CardBorder}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.6*"/>
+                                        <ColumnDefinition Width="24"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="16"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="الوردية" Style="{StaticResource CardHeading}"/>
+                                        <TextBlock x:Name="CashierShiftStatusText" Text="جارٍ التحقق من الوردية..."
+                                                   FontSize="{StaticResource FontSizeCardTitle}" FontWeight="SemiBold" Margin="0,8,0,4"/>
+                                        <TextBlock x:Name="CashierShiftSummaryText" Text="ستظهر إجماليات النقدية هنا."
+                                                   Style="{StaticResource SecondaryText}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="فتح وردية — عهدة البداية (ج.م)" Style="{StaticResource FieldLabelText}"/>
+                                        <TextBox x:Name="OpeningFloatBox" Text="0" Style="{StaticResource NumericTextBox}" Margin="0,0,0,10"/>
+                                        <Button x:Name="OpenShiftButton" Content="فتح الوردية" Style="{StaticResource PrimaryButton}"
+                                                Click="OpenShiftButton_Click"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="4">
+                                        <TextBlock Text="إغلاق وردية — النقدية المعدودة (ج.م)" Style="{StaticResource FieldLabelText}"/>
+                                        <TextBox x:Name="CountedCashBox" Text="0" Style="{StaticResource NumericTextBox}" Margin="0,0,0,10"/>
+                                        <Button x:Name="CloseShiftButton" Content="إغلاق الوردية" Style="{StaticResource DangerButton}"
+                                                Click="CloseShiftButton_Click"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- Unpaid sessions + checkout + expenses -->
+                            <Grid Grid.Row="1" Margin="0,16,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.5*"/>
+                                    <ColumnDefinition Width="16"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="جلسات بانتظار التحصيل" Style="{StaticResource CardTitleText}" Margin="0,0,0,12"/>
+                                    <Border Style="{StaticResource TableFrame}" Height="420">
+                                        <Grid>
+                                            <DataGrid x:Name="UnpaidSessionsGrid" SelectionMode="Single"
+                                                      SelectionChanged="UnpaidSessionsGrid_SelectionChanged"
+                                                      Visibility="{Binding Items.Count, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyVisible}}">
+                                                <DataGrid.Columns>
+                                                    <DataGridTextColumn Header="الجهاز" Binding="{Binding DeviceName}" Width="*"/>
+                                                    <DataGridTextColumn Header="انتهت" Binding="{Binding EndedText}" Width="1.2*"/>
+                                                    <DataGridTextColumn Header="مدة اللعب" Binding="{Binding ActiveText}" Width="*"
+                                                                        ElementStyle="{StaticResource TechnicalText}"/>
+                                                    <DataGridTextColumn Header="المستحق (ج.م)" Binding="{Binding AmountText}" Width="*"/>
+                                                </DataGrid.Columns>
+                                            </DataGrid>
+                                            <pres:EmptyState Icon="{StaticResource IconCheckCircle}"
+                                                             IconBrush="{StaticResource SuccessBrush}"
+                                                             Title="لا توجد جلسات بانتظار التحصيل"
+                                                             Description="كل الجلسات المنتهية تم تحصيلها. ستظهر هنا أي جلسة تنتهي وتحتاج لدفع."
+                                                             Visibility="{Binding Items.Count, ElementName=UnpaidSessionsGrid, Converter={StaticResource EmptyVisible}}"/>
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2">
+                                    <Border Style="{StaticResource CardBorder}">
+                                        <StackPanel>
+                                            <TextBlock Text="تحصيل الدفع" Style="{StaticResource CardHeading}"/>
+                                            <TextBlock x:Name="CheckoutSelectionText" Text="اختر جلسة من القائمة لتحصيلها."
+                                                       Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,6,0,14"/>
+                                            <TextBlock Text="طريقة الدفع" Style="{StaticResource FieldLabelText}"/>
+                                            <ComboBox x:Name="PaymentMethodBox" SelectedIndex="0" Margin="0,0,0,12">
+                                                <ComboBoxItem Content="Cash" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                                <ComboBoxItem Content="Card" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                                <ComboBoxItem Content="Wallet" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                                <ComboBoxItem Content="Transfer" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                            </ComboBox>
+                                            <TextBlock Text="المبلغ المستلم (ج.م)" Style="{StaticResource FieldLabelText}"/>
+                                            <TextBox x:Name="ReceivedAmountBox" Text="0" Style="{StaticResource NumericTextBox}" Margin="0,0,0,14"/>
+                                            <Button x:Name="CheckoutButton" Content="تحصيل وإصدار فاتورة" Style="{StaticResource PrimaryButton}"
+                                                    Click="CheckoutButton_Click"/>
+                                            <Separator Margin="0,16"/>
+                                            <TextBlock Text="إعادة طباعة فاتورة" Style="{StaticResource FieldLabelText}"/>
+                                            <TextBox x:Name="InvoiceNumberBox" Style="{StaticResource TechnicalTextBox}"
+                                                     ToolTip="رقم الفاتورة لإعادة الطباعة" Margin="0,0,0,10"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Button Content="تحميل الفاتورة" Style="{StaticResource SecondaryButton}" Click="LoadInvoiceButton_Click"/>
+                                                <Button x:Name="PrintInvoiceButton" Content="طباعة الإيصال" Style="{StaticResource SecondaryButton}"
+                                                        Margin="8,0,0,0" Click="PrintInvoiceButton_Click"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="ReceiptStatusText" Style="{StaticResource StatusMessageText}"/>
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- Expenses + daily report -->
+                            <Grid Grid.Row="2" Margin="0,16,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="16"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Style="{StaticResource CardBorder}" VerticalAlignment="Top">
+                                    <StackPanel>
+                                        <TextBlock Text="تسجيل مصروف على الوردية" Style="{StaticResource CardHeading}"/>
+                                        <TextBlock Text="وصف المصروف" Style="{StaticResource FieldLabelText}" Margin="0,12,0,6"/>
+                                        <TextBox x:Name="ExpenseDescriptionBox" ToolTip="وصف المصروف" Margin="0,0,0,12"/>
+                                        <Grid Margin="0,0,0,14">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="12"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="طريقة الدفع" Style="{StaticResource FieldLabelText}"/>
+                                                <ComboBox x:Name="ExpenseMethodBox" SelectedIndex="0">
+                                                    <ComboBoxItem Content="Cash" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                                    <ComboBoxItem Content="Card" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                                    <ComboBoxItem Content="Wallet" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                                    <ComboBoxItem Content="Transfer" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                                </ComboBox>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Text="المبلغ (ج.م)" Style="{StaticResource FieldLabelText}"/>
+                                                <TextBox x:Name="ExpenseAmountBox" Text="0" Style="{StaticResource NumericTextBox}"/>
+                                            </StackPanel>
+                                        </Grid>
+                                        <Button Content="تسجيل المصروف" Style="{StaticResource SecondaryButton}" Click="AddExpenseButton_Click"/>
+                                        <TextBlock x:Name="ExpenseStatusText" Style="{StaticResource StatusMessageText}"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border x:Name="DailyReportBorder" Grid.Column="2" Style="{StaticResource CardBorder}" VerticalAlignment="Top">
+                                    <StackPanel>
+                                        <TextBlock Text="التقرير اليومي" Style="{StaticResource CardHeading}"/>
+                                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                            <DatePicker x:Name="DailyReportDatePicker" Width="170"/>
+                                            <Button Content="عرض التقرير" Style="{StaticResource PrimaryButton}" Margin="10,0,0,0"
+                                                    Click="LoadDailyReportButton_Click"/>
+                                        </StackPanel>
+                                        <Border Style="{StaticResource InsetBorder}" Margin="0,14,0,0" Padding="14,12">
+                                            <TextBlock x:Name="DailyReportText" Text="اختر تاريخاً لعرض المبيعات المدفوعة والمصروفات."
+                                                       Style="{StaticResource SecondaryText}" TextWrapping="Wrap"/>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </Grid>
+                    </ScrollViewer>
+                </TabItem>
+
+                <!-- ============ الفواتير ============ -->
+                <TabItem x:Name="InvoicesTab" Header="الفواتير">
+                    <Grid Margin="24,20,24,20">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2.2*"/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Style="{StaticResource TableFrame}">
+                            <Grid>
+                                <DataGrid x:Name="InvoicesGrid" SelectionMode="Single"
+                                          SelectionChanged="InvoicesGrid_SelectionChanged"
+                                          Visibility="{Binding Items.Count, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyVisible}}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="رقم الفاتورة" Binding="{Binding InvoiceNumber}" Width="1.5*"
+                                                            ElementStyle="{StaticResource TechnicalText}"/>
+                                        <DataGridTextColumn Header="الجهاز" Binding="{Binding DeviceName}" Width="*"/>
+                                        <DataGridTextColumn Header="المبلغ (ج.م)" Binding="{Binding AmountText}" Width="*"/>
+                                        <DataGridTextColumn Header="الدفع" Binding="{Binding PaymentMethod, Converter={StaticResource ArabicLabel}}" Width="*"/>
+                                        <DataGridTextColumn Header="وقت الدفع" Binding="{Binding PaidAtText}" Width="1.2*"/>
+                                        <DataGridTextColumn Header="الحالة" Binding="{Binding Status, Converter={StaticResource ArabicLabel}}" Width="*"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <pres:EmptyState Icon="{StaticResource IconReceipt}" Title="لا توجد فواتير بعد"
+                                                 Description="تظهر الفواتير هنا بعد تحصيل أول جلسة من شاشة الكاشير."
+                                                 Visibility="{Binding Items.Count, ElementName=InvoicesGrid, Converter={StaticResource EmptyVisible}}"/>
+                            </Grid>
+                        </Border>
+                        <Border Grid.Column="2" Style="{StaticResource CardBorder}" VerticalAlignment="Top">
+                            <StackPanel>
+                                <TextBlock Text="تعديل الفاتورة" Style="{StaticResource CardHeading}"/>
+                                <TextBlock x:Name="InvoiceSelectionText" Text="اختر فاتورة مدفوعة من القائمة."
+                                           Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,6,0,14"/>
+                                <TextBlock Text="السبب (مطلوب)" Style="{StaticResource FieldLabelText}"/>
+                                <TextBox x:Name="InvoiceAdjustmentReasonBox" MinHeight="84" AcceptsReturn="True" TextWrapping="Wrap"
+                                         VerticalScrollBarVisibility="Auto" Margin="0,0,0,14"/>
+                                <Button x:Name="RefundInvoiceButton" Content="استرداد الفاتورة" Style="{StaticResource SecondaryButton}"
+                                        Click="RefundInvoiceButton_Click" Margin="0,0,0,8"/>
+                                <Button x:Name="CancelInvoiceButton" Content="إلغاء الفاتورة" Style="{StaticResource DangerButton}"
+                                        Click="CancelInvoiceButton_Click"/>
+                                <Button Content="تحديث الفواتير" Style="{StaticResource GhostButton}" Margin="0,12,0,0"
+                                        Click="RefreshInvoicesButton_Click"/>
+                                <TextBlock x:Name="InvoiceAdjustmentStatusText" Style="{StaticResource StatusMessageText}"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <!-- ============ التقارير ============ -->
+                <TabItem x:Name="ReportsTab" Header="التقارير">
+                    <Grid Margin="24,20,24,20">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+                        <Border Grid.Row="0" Style="{StaticResource CardBorder}" Margin="0,0,0,16">
+                            <WrapPanel VerticalAlignment="Center">
+                                <StackPanel Margin="0,0,16,0">
+                                    <TextBlock Text="من تاريخ" Style="{StaticResource FieldLabelText}"/>
+                                    <DatePicker x:Name="PeriodFromDatePicker" Width="170"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,16,0">
+                                    <TextBlock Text="إلى تاريخ" Style="{StaticResource FieldLabelText}"/>
+                                    <DatePicker x:Name="PeriodToDatePicker" Width="170"/>
+                                </StackPanel>
+                                <Button Content="عرض التقرير" Style="{StaticResource PrimaryButton}" VerticalAlignment="Bottom"
+                                        Margin="0,0,10,0" Click="LoadPeriodReportButton_Click"/>
+                                <Button Content="تصدير الملخص CSV" Style="{StaticResource SecondaryButton}" VerticalAlignment="Bottom"
+                                        Margin="0,0,10,0" Click="ExportPeriodSummaryButton_Click"/>
+                                <Button Content="تصدير الأجهزة CSV" Style="{StaticResource SecondaryButton}" VerticalAlignment="Bottom"
+                                        Click="ExportDeviceReportButton_Click"/>
+                            </WrapPanel>
+                        </Border>
+                        <Border Grid.Row="1" Style="{StaticResource CardBorder}" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="إجمالي الفترة" Style="{StaticResource CardHeading}"/>
+                                <TextBlock x:Name="PeriodReportSummaryText" Text="اختر فترة زمنية ثم اعرض التقرير."
+                                           FontSize="{StaticResource FontSizeCardTitle}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Grid.Row="2" Style="{StaticResource TableFrame}">
+                            <Grid>
+                                <DataGrid x:Name="DevicePeriodReportGrid"
+                                          Visibility="{Binding Items.Count, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyVisible}}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="الجهاز" Binding="{Binding DeviceName}" Width="2*"/>
+                                        <DataGridTextColumn Header="صافي الإيراد (ج.م)" Binding="{Binding RevenueText}" Width="*"/>
+                                        <DataGridTextColumn Header="عدد الجلسات" Binding="{Binding SessionsCount}" Width="*"/>
+                                        <DataGridTextColumn Header="ساعات اللعب" Binding="{Binding ActiveHoursText}" Width="*"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <pres:EmptyState Icon="{StaticResource IconChart}" Title="لا توجد بيانات للفترة"
+                                                 Description="اختر تاريخ البداية والنهاية ثم اضغط عرض التقرير لمشاهدة أداء كل جهاز."
+                                                 Visibility="{Binding Items.Count, ElementName=DevicePeriodReportGrid, Converter={StaticResource EmptyVisible}}"/>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <!-- ============ المستخدمون ============ -->
+                <TabItem x:Name="UsersTab" Header="المستخدمون">
+                    <Grid Margin="24,20,24,20">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.35*"/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Style="{StaticResource TableFrame}">
+                            <Grid>
+                                <DataGrid x:Name="ManagedUsersGrid" SelectionMode="Single"
+                                          SelectionChanged="ManagedUsersGrid_SelectionChanged"
+                                          Visibility="{Binding Items.Count, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyVisible}}">
+                                    <DataGrid.Columns>
+                                        <DataGridTextColumn Header="اسم المستخدم" Binding="{Binding UserName}" Width="*"
+                                                            ElementStyle="{StaticResource TechnicalText}"/>
+                                        <DataGridTextColumn Header="الاسم المعروض" Binding="{Binding DisplayName}" Width="1.3*"/>
+                                        <DataGridTextColumn Header="الدور" Binding="{Binding Role, Converter={StaticResource ArabicLabel}}" Width="*"/>
+                                        <DataGridCheckBoxColumn Header="مفعّل" Binding="{Binding IsEnabled}" Width="80"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <pres:EmptyState Icon="{StaticResource IconPeople}" Title="لا توجد حسابات"
+                                                 Description="أنشئ حساب كاشير من النموذج المجاور."
+                                                 Visibility="{Binding Items.Count, ElementName=ManagedUsersGrid, Converter={StaticResource EmptyVisible}}"/>
+                            </Grid>
+                        </Border>
+                        <Border Grid.Column="2" Style="{StaticResource CardBorder}">
+                            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                <StackPanel>
+                                    <TextBlock Text="حساب المستخدم" Style="{StaticResource CardHeading}" Margin="0,0,0,14"/>
+                                    <TextBlock Text="اسم المستخدم" Style="{StaticResource FieldLabelText}"/>
+                                    <TextBox x:Name="ManagedUserNameBox" Style="{StaticResource TechnicalTextBox}" Margin="0,0,0,12"/>
+                                    <TextBlock Text="الاسم المعروض" Style="{StaticResource FieldLabelText}"/>
+                                    <TextBox x:Name="ManagedUserDisplayNameBox" Margin="0,0,0,12"/>
+                                    <TextBlock Text="الدور" Style="{StaticResource FieldLabelText}"/>
+                                    <ComboBox x:Name="ManagedUserRoleBox" SelectedIndex="0" Margin="0,0,0,12">
+                                        <ComboBoxItem Content="Cashier" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                        <ComboBoxItem Content="Manager" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                        <ComboBoxItem Content="Owner" ContentTemplate="{StaticResource ArabicLabelTemplate}"/>
+                                    </ComboBox>
+                                    <CheckBox x:Name="ManagedUserEnabledBox" Content="الحساب مفعّل" IsChecked="True" Margin="0,0,0,14"/>
+                                    <TextBlock Text="كلمة المرور (حساب جديد أو إعادة تعيين)" Style="{StaticResource FieldLabelText}"/>
+                                    <PasswordBox x:Name="ManagedUserPasswordBox" Margin="0,0,0,16"/>
+                                    <WrapPanel>
+                                        <Button Content="إنشاء حساب" Style="{StaticResource PrimaryButton}" Margin="0,0,8,8"
+                                                Click="CreateManagedUserButton_Click"/>
+                                        <Button Content="حفظ المحدد" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8"
+                                                Click="SaveManagedUserButton_Click"/>
+                                        <Button Content="إعادة تعيين كلمة المرور" Style="{StaticResource SecondaryButton}" Margin="0,0,8,8"
+                                                Click="ResetManagedUserPasswordButton_Click"/>
+                                        <Button Content="جديد / مسح" Style="{StaticResource GhostButton}" Margin="0,0,8,8"
+                                                Click="NewManagedUserButton_Click"/>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="ManagedUserStatusText" Style="{StaticResource StatusMessageText}"/>
+                                    <TextBlock Text="المدير يستطيع إنشاء وإدارة حسابات الكاشير فقط. المالك يدير حسابات المديرين والكاشير."
+                                               Style="{StaticResource HelperText}" TextWrapping="Wrap" Margin="0,14,0,0"/>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Border>
+                    </Grid>
+                </TabItem>
+
+                <!-- ============ سجل العمليات ============ -->
+                <TabItem x:Name="AuditTab" Header="سجل العمليات">
+                    <Border Style="{StaticResource TableFrame}" Margin="24,20,24,20">
+                        <Grid>
+                            <DataGrid x:Name="AuditEntriesGrid"
+                                      Visibility="{Binding Items.Count, RelativeSource={RelativeSource Self}, Converter={StaticResource NonEmptyVisible}}">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="الوقت" Binding="{Binding OccurredText}" Width="1.2*"/>
+                                    <DataGridTextColumn Header="المنفّذ" Binding="{Binding ActorDisplayName}" Width="*"/>
+                                    <DataGridTextColumn Header="الإجراء" Binding="{Binding ActionLabel}" Width="1.2*"/>
+                                    <DataGridTextColumn Header="الهدف" Binding="{Binding TargetText}" Width="*"/>
+                                    <DataGridTextColumn Header="التفاصيل" Binding="{Binding DetailsText}" Width="2*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <pres:EmptyState Icon="{StaticResource IconHistory}" Title="لا توجد عمليات مسجلة"
+                                             Description="تُسجَّل هنا عمليات الدخول وتعديل الحسابات والفواتير والتسعير."
+                                             Visibility="{Binding Items.Count, ElementName=AuditEntriesGrid, Converter={StaticResource EmptyVisible}}"/>
+                        </Grid>
+                    </Border>
+                </TabItem>
+            </TabControl>
+
+            <!-- ============ Toast (driven by DashboardMessageText) ============ -->
+            <Border x:Name="ToastHost" Grid.Row="0" Grid.RowSpan="3" Style="{StaticResource ToastCard}"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="24" Panel.ZIndex="100">
+                <DockPanel>
+                    <Border DockPanel.Dock="Left" Style="{StaticResource ToastAccentBar}" Margin="0,0,12,0"/>
+                    <Path DockPanel.Dock="Left" Style="{StaticResource ToastIcon}" Margin="0,0,12,0"/>
+                    <TextBlock x:Name="DashboardMessageText" TextWrapping="Wrap" Foreground="{StaticResource TextPrimaryBrush}"
+                               VerticalAlignment="Center"/>
+                </DockPanel>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>
