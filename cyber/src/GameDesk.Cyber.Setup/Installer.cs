@@ -828,7 +828,17 @@ internal sealed class Installer
 
     private void StartServiceAndWaitForPort(string name)
     {
-        StartService(name);
+        Run("sc.exe", $"qc {name}");
+        try
+        {
+            StartService(name);
+        }
+        catch
+        {
+            Run("sc.exe", $"queryex {name}", required: false);
+            throw;
+        }
+
         var deadline = DateTime.UtcNow.AddSeconds(30);
         while (DateTime.UtcNow < deadline && !IsPortListening(port))
         {
@@ -838,7 +848,7 @@ internal sealed class Installer
         if (!IsPortListening(port))
         {
             throw new InvalidOperationException(
-                $"خدمة السيرفر اشتغلت بس المنفذ {port} مش مفتوح. شوف آخر سطور الخدمة في Event Viewer.");
+                $"خدمة السيرفر اشتغلت بس المنفذ {port} مش مفتوح. لو ملف التشخيص اتكتب، راجعه في ProgramData\\GameDesk\\Cyber\\Logs\\service-startup.log.");
         }
     }
 
