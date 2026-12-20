@@ -6,6 +6,8 @@ using System.Net.NetworkInformation;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -313,7 +315,7 @@ internal sealed class Installer
             Run("icacls.exe", $"\"{serverDataDirectory}\" /grant *{setupLogUserSid}:(X)");
             Run("icacls.exe", $"\"{setupLogDirectory}\" /grant *{setupLogUserSid}:(OI)(CI)RX /T /C");
         }
-        Run("icacls.exe", $"\"{GetCngPrivateKeyPath(certificate)}\" /grant *S-1-5-19:R \"NT SERVICE\\{ServerService}:R\"");
+        GrantServerServiceAccessToPrivateKey(certificate);
     }
 
     private void InstallAgentService()
@@ -618,39 +620,83 @@ internal sealed class Installer
         return request;
     }
 
-    private string GetCngPrivateKeyPath(X509Certificate2 certificate)
+    private void GrantServerServiceAccessToPrivateKey(X509Certificate2 certificate)
     {
-        var key = certificate.GetRSAPrivateKey()
+        using var privateKey = certificate.GetRSAPrivateKey()
             ?? throw new InvalidOperationException("الشهادة مالهاش مفتاح خاص على الجهاز ده.");
-        string path;
-        if (key is RSACng cng)
+        var localServiceSid = new SecurityIdentifier(WellKnownSidType.LocalServiceSid, null);
+        var serviceSid = (SecurityIdentifier)new NTAccount("NT SERVICE\\" + ServerService)
+            .Translate(typeof(SecurityIdentifier));
+
+        if (privateKey is RSACng cng)
         {
-            var uniqueName = cng.Key.UniqueName;
+            var providerName = cng.Key.Provider.Provider;
+            log.Info("    مزود مفتاح الشهادة: " + providerName);
+            if (IsLegacyCspProvider(providerName))
+            {
+                var uniqueName = cng.Key.UniqueName;
+                if (string.IsNullOrWhiteSpace(uniqueName))
+                    throw new InvalidOperationException("مفتاح CSP مالوش اسم حاوية فريد.");
+                var machineKeyPath = Path.Combine(
+                    ProgramDataDirectory, "Microsoft", "Crypto", "RSA", "MachineKeys", uniqueName);
+                GrantPrivateKeyFileReadAccess(machineKeyPath);
+                return;
+            }
+
+            GrantCngKeyReadAccess(cng.Key, localServiceSid, serviceSid);
+            return;
+        }
+
+        if (privateKey is RSACryptoServiceProvider csp)
+        {
+            var uniqueName = csp.CspKeyContainerInfo.UniqueKeyContainerName;
             if (string.IsNullOrWhiteSpace(uniqueName))
-            {
-                throw new InvalidOperationException("مفتاح الشهادة مالوش اسم في مخزن مفاتيح ويندوز.");
-            }
-
-            path = Path.Combine(ProgramDataDirectory, "Microsoft", "Crypto", "Keys", uniqueName);
+                throw new InvalidOperationException("مفتاح CSP مالوش اسم حاوية فريد.");
+            var machineKeyPath = Path.Combine(
+                ProgramDataDirectory, "Microsoft", "Crypto", "RSA", "MachineKeys", uniqueName);
+            GrantPrivateKeyFileReadAccess(machineKeyPath);
+            return;
         }
-        else if (key is RSACryptoServiceProvider csp)
+
+        throw new InvalidOperationException("نوع مفتاح الشهادة مش مدعوم على الجهاز ده: " + privateKey.GetType().Name);
+    }
+
+    private static bool IsLegacyCspProvider(string providerName) =>
+        providerName.Contains("Cryptographic Provider", StringComparison.OrdinalIgnoreCase) &&
+        !providerName.Contains("Key Storage Provider", StringComparison.OrdinalIgnoreCase);
+
+    private void GrantPrivateKeyFileReadAccess(string path)
+    {
+        if (!File.Exists(path))
+            throw new FileNotFoundException("ملف مفتاح CSP الخاص بالشهادة مش موجود.", path);
+        Run("icacls.exe", $"\"{path}\" /grant *S-1-5-19:R \"NT SERVICE\\{ServerService}:R\"");
+    }
+
+    private static void GrantCngKeyReadAccess(CngKey key, params SecurityIdentifier[] identities)
+    {
+        const string securityDescriptorProperty = "Security Descr";
+        const CngPropertyOptions daclSecurityInformation = (CngPropertyOptions)4;
+        var currentProperty = key.GetProperty(securityDescriptorProperty, daclSecurityInformation);
+        var descriptor = new CommonSecurityDescriptor(false, false, currentProperty.GetValue(), 0);
+        var dacl = descriptor.DiscretionaryAcl
+            ?? throw new InvalidOperationException("مفتاح الشهادة ملوش قائمة صلاحيات قابلة للتعديل.");
+
+        foreach (var identity in identities)
         {
-            var container = csp.CspKeyContainerInfo.UniqueKeyContainerName;
-            if (string.IsNullOrWhiteSpace(container))
-            {
-                throw new InvalidOperationException("مفتاح الشهادة مالوش حاوية في مخزن مفاتيح ويندوز.");
-            }
-
-            path = Path.Combine(ProgramDataDirectory, "Microsoft", "Crypto", "RSA", "MachineKeys", container);
-        }
-        else
-        {
-            throw new InvalidOperationException("نوع مفتاح الشهادة مش مدعوم على الجهاز ده: " + key.GetType().Name);
+            dacl.AddAccess(
+                AccessControlType.Allow,
+                identity,
+                (int)CryptoKeyRights.GenericRead,
+                InheritanceFlags.None,
+                PropagationFlags.None);
         }
 
-        return File.Exists(path)
-            ? path
-            : throw new FileNotFoundException("ملف المفتاح الخاص بالشهادة مش موجود.", path);
+        var updatedDescriptor = new byte[descriptor.BinaryLength];
+        descriptor.GetBinaryForm(updatedDescriptor, 0);
+        key.SetProperty(new CngProperty(
+            securityDescriptorProperty,
+            updatedDescriptor,
+            CngPropertyOptions.Persist | daclSecurityInformation));
     }
 
     private void TrustCertificate(X509Certificate2 certificate)
