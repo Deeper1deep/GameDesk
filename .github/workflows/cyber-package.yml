@@ -222,9 +222,50 @@ jobs:
           }
           if (-not $logs) { throw "Setup.exe reported success but wrote no log file to $logDirectory.`n$outputText" }
           if (-not [string]::IsNullOrWhiteSpace($logText)) { Write-Host $logText }
-          foreach ($name in @("GameDeskCyberServer", "GameDeskCyberAgent")) {
-            $service = Get-Service -Name $name -ErrorAction Stop
-            if ($service.Status -ne "Running") { throw "$name is $($service.Status), not Running." }
+
+          # The installer prefers the Windows service and falls back to a machine-startup task when the
+          # service never reports RUNNING (SCM error 1053). Either path is a valid install; what this
+          # step has to prove is the product: owner, device enrollment, and a session start and stop.
+          $startupPaths = @{ server = "service"; agent = "service" }
+          $pathsFile = Join-Path (Join-Path $env:ProgramData "GameDesk/Cyber") "startup-paths.json"
+          if (Test-Path -LiteralPath $pathsFile -PathType Leaf) {
+            $recorded = Get-Content -LiteralPath $pathsFile -Raw | ConvertFrom-Json
+            foreach ($componentName in @("server", "agent")) {
+              if ($recorded.$componentName) { $startupPaths[$componentName] = [string]$recorded.$componentName }
+            }
+          }
+          else {
+            Write-Host "startup-paths.json was not written; assuming the Windows service path."
+          }
+          Write-Host ("Startup path used: server={0} agent={1}" -f $startupPaths.server, $startupPaths.agent)
+
+          $components = @(
+            @{ Name = "server"; Service = "GameDeskCyberServer"; Task = "GameDeskCyberServerAtStartup"; Process = "GameDesk.Cyber.Server" },
+            @{ Name = "agent"; Service = "GameDeskCyberAgent"; Task = "GameDeskCyberAgentAtStartup"; Process = "GameDesk.Cyber.Agent" }
+          )
+          foreach ($component in $components) {
+            $mode = $startupPaths[$component.Name]
+            if ($mode -eq "startup-task") {
+              $task = Get-ScheduledTask -TaskName $component.Task -ErrorAction SilentlyContinue
+              if ($null -eq $task) { throw "$($component.Name) was started by the startup-task fallback, but scheduled task $($component.Task) does not exist." }
+              if ($task.State -ne "Running") { throw "Startup task $($component.Task) is $($task.State), not Running." }
+              Write-Host "$($component.Name) is running from the machine-startup scheduled task $($component.Task); the Windows service path failed for it."
+            }
+            else {
+              $service = Get-Service -Name $component.Service -ErrorAction Stop
+              if ($service.Status -ne "Running") { throw "$($component.Service) is $($service.Status), not Running." }
+              Write-Host "$($component.Name) is running as Windows service $($component.Service)."
+            }
+            if (-not (Get-Process -Name $component.Process -ErrorAction SilentlyContinue)) {
+              throw "The $($component.Name) process $($component.Process) is not running after Setup reported success."
+            }
+          }
+          foreach ($taskLog in @("server-task-startup.log", "agent-task-startup.log")) {
+            $taskLogPath = Join-Path $logDirectory $taskLog
+            if (Test-Path -LiteralPath $taskLogPath -PathType Leaf) {
+              Write-Host "== $taskLog"
+              Get-Content -LiteralPath $taskLogPath -Raw | Write-Host
+            }
           }
           $manager = Join-Path $env:ProgramFiles "GameDesk Cyber/Manager/GameDesk.Cyber.Manager.exe"
           if (-not (Test-Path -LiteralPath $manager -PathType Leaf)) { throw "The Manager was not installed at $manager." }
@@ -303,6 +344,13 @@ jobs:
           Start-Sleep -Seconds 5
           foreach ($name in @("GameDeskCyberServer", "GameDeskCyberAgent")) {
             if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw "$name still exists after uninstall." }
+          }
+          foreach ($taskName in @("GameDeskCyberServerAtStartup", "GameDeskCyberAgentAtStartup")) {
+            $null = schtasks /query /TN $taskName 2>$null
+            if ($LASTEXITCODE -eq 0) { throw "Startup task $taskName still exists after uninstall." }
+          }
+          foreach ($processName in @("GameDesk.Cyber.Server", "GameDesk.Cyber.Agent")) {
+            if (Get-Process -Name $processName -ErrorAction SilentlyContinue) { throw "$processName is still running after uninstall." }
           }
           Write-Host "Setup.exe installed, answered HTTPS, and uninstalled cleanly on a clean Windows machine."
 
