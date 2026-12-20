@@ -1298,11 +1298,9 @@
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="الوقت" Binding="{Binding OccurredText}" Width="1.2*"/>
                                     <DataGridTextColumn Header="المنفّذ" Binding="{Binding ActorDisplayName}" Width="*"/>
-                                    <DataGridTextColumn Header="الإجراء" Binding="{Binding Action}" Width="1.2*"
-                                                        ElementStyle="{StaticResource TechnicalText}"/>
+                                    <DataGridTextColumn Header="الإجراء" Binding="{Binding ActionLabel}" Width="1.2*"/>
                                     <DataGridTextColumn Header="الهدف" Binding="{Binding TargetText}" Width="*"/>
-                                    <DataGridTextColumn Header="التفاصيل" Binding="{Binding DetailsJson}" Width="2*"
-                                                        ElementStyle="{StaticResource TechnicalText}"/>
+                                    <DataGridTextColumn Header="التفاصيل" Binding="{Binding DetailsText}" Width="2*"/>
                                 </DataGrid.Columns>
                             </DataGrid>
                             <pres:EmptyState Icon="{StaticResource IconHistory}" Title="لا توجد عمليات مسجلة"
