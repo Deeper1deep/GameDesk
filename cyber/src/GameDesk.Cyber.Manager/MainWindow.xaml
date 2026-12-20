@@ -248,7 +248,7 @@
                             Click="RefreshButton_Click"/>
                     <Path DockPanel.Dock="Left" Style="{StaticResource GlyphPath}" Fill="{StaticResource DangerBrush}"
                           Data="{StaticResource IconCloudOff}" Margin="0,0,10,0"/>
-                    <TextBlock VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}"
+                    <TextBlock x:Name="ConnectionErrorText" VerticalAlignment="Center" Foreground="{StaticResource TextPrimaryBrush}"
                                Text="انقطع الاتصال بالخادم. يتم عرض آخر بيانات تم تحميلها، وستتجدد تلقائياً عند عودة الاتصال."
                                TextWrapping="Wrap"/>
                 </DockPanel>
@@ -651,7 +651,7 @@
                                         <CheckBox x:Name="GameEnabledCheckBox" Grid.Column="1" Content="اللعبة مفعّلة" IsChecked="True"
                                                   VerticalAlignment="Bottom" Margin="16,0,0,10"/>
                                     </Grid>
-                                    <Button x:Name="SaveGameButton" Content="Create game" Style="{StaticResource PrimaryButton}"
+                                    <Button x:Name="SaveGameButton" Content="إنشاء لعبة" Style="{StaticResource PrimaryButton}"
                                             Click="SaveGameButton_Click"/>
                                     <TextBlock x:Name="GameEditorMessageText" Style="{StaticResource StatusMessageText}"/>
                                 </StackPanel>
