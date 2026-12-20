@@ -526,15 +526,70 @@ internal sealed class Installer
             return existing;
         }
 
+        X509Certificate2 generated;
+        try
+        {
+            generated = CreateServerCertificateWithCsp(dnsName);
+        }
+        catch (Exception ex) when (ex is CryptographicException or NotSupportedException)
+        {
+            log.Warn("    تعذر إنشاء شهادة بمخزن مفاتيح CAPI، هنجرّب مخزن مفاتيح CNG القابل للتصدير: " + ex.Message);
+            generated = CreateServerCertificateWithCng(dnsName);
+        }
+
+        try
+        {
+            generated.FriendlyName = CertificateFriendlyName;
+            store.Add(generated);
+            return generated;
+        }
+        catch
+        {
+            generated.Dispose();
+            throw;
+        }
+    }
+
+    private X509Certificate2 CreateServerCertificateWithCsp(string dnsName)
+    {
+        // CreateSelfSigned copies the private key into the returned certificate. A machine CSP key
+        // marked archivable can be copied on stock Windows, unlike a non-exportable CNG key.
+        var parameters = new CspParameters(24)
+        {
+            KeyContainerName = "GameDeskCyber-" + Guid.NewGuid().ToString("N"),
+            KeyNumber = (int)KeyNumber.Exchange,
+            Flags = CspProviderFlags.UseMachineKeyStore | CspProviderFlags.UseArchivableKey
+        };
+        using var rsa = new RSACryptoServiceProvider(2048, parameters) { PersistKeyInCsp = true };
+        try
+        {
+            return CreateServerCertificateRequest(dnsName, rsa)
+                .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(3));
+        }
+        catch
+        {
+            rsa.PersistKeyInCsp = false;
+            throw;
+        }
+    }
+
+    private X509Certificate2 CreateServerCertificateWithCng(string dnsName)
+    {
         var keyParameters = new CngKeyCreationParameters
         {
             Provider = CngProvider.MicrosoftSoftwareKeyStorageProvider,
             KeyCreationOptions = CngKeyCreationOptions.MachineKey,
-            ExportPolicy = CngExportPolicies.None,
+            ExportPolicy = CngExportPolicies.AllowExport | CngExportPolicies.AllowPlaintextExport,
             KeyUsage = CngKeyUsages.AllUsages
         };
         using var cngKey = CngKey.Create(CngAlgorithm.Rsa, null, keyParameters);
         using var rsa = new RSACng(cngKey);
+        return CreateServerCertificateRequest(dnsName, rsa)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(3));
+    }
+
+    private CertificateRequest CreateServerCertificateRequest(string dnsName, RSA rsa)
+    {
         var request = new CertificateRequest($"CN={dnsName}", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         var san = new SubjectAlternativeNameBuilder();
         san.AddDnsName(dnsName);
@@ -547,10 +602,7 @@ internal sealed class Installer
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, critical: true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(
             X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, critical: true));
-        var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(3));
-        generated.FriendlyName = CertificateFriendlyName;
-        store.Add(generated);
-        return generated;
+        return request;
     }
 
     private string GetCngPrivateKeyPath(X509Certificate2 certificate)
