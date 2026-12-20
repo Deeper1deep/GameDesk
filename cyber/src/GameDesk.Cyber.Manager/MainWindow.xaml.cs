@@ -263,7 +263,14 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            SetConnectionState(false, SafeMessage(exception));
+            var message = SafeMessage(exception);
+            if (ArabicErrors.IsConnectionFailure(exception))
+                SetConnectionState(false, message);
+            else
+            {
+                SetConnectionState(true);
+                ShowToast(message, "Error");
+            }
         }
         finally
         {
@@ -283,8 +290,14 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            SetConnectionState(false, SafeMessage(exception));
-            ShowError(exception);
+            var message = SafeMessage(exception);
+            if (ArabicErrors.IsConnectionFailure(exception))
+                SetConnectionState(false, message);
+            else
+            {
+                SetConnectionState(true);
+                ShowToast(message, "Error");
+            }
         }
         finally
         {
