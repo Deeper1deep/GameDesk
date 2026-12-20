@@ -1,0 +1,906 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.NetworkInformation;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace GameDesk.Cyber.Setup;
+
+/// <summary>
+/// Runs the install as a sequence of named steps. Every step is logged before it starts, so a
+/// failure always names the step that broke, and the log file holds the commands and their output.
+/// </summary>
+internal sealed class Installer
+{
+    private const string InstallRoot = @"C:\Program Files\GameDesk Cyber";
+    private const string ServerService = "GameDeskCyberServer";
+    private const string AgentService = "GameDeskCyberAgent";
+    private const string WatchdogTask = "GameDeskCyberLauncherWatchdog";
+    private const string FirewallRule = "GameDesk Cyber HTTPS 5180";
+    private const string CertificateFriendlyName = "GameDesk Cyber LAN TLS";
+    private const string PayloadResource = "GameDesk.Cyber.Setup.Payload.zip";
+
+    private readonly SetupLog log;
+    private string stageDirectory = string.Empty;
+    private int port = 5180;
+
+    public Installer(SetupLog log)
+    {
+        this.log = log;
+    }
+
+    public static string InstalledManagerPath => Path.Combine(InstallRoot, "Manager", "GameDesk.Cyber.Manager.exe");
+
+    public InstallResult Install(InstallRequest request)
+    {
+        port = request.Port;
+        stageDirectory = Path.Combine(Path.GetTempPath(), "GameDeskCyberSetup-" + Guid.NewGuid().ToString("N"));
+        var completed = false;
+        try
+        {
+            Step("التحقق من البيانات المدخلة", request.Validate);
+            Step("فحص الجهاز قبل التثبيت", () => Preflight(request));
+            Step("استخراج ملفات التثبيت", ExtractPayload);
+            Step("إيقاف أي نسخة قديمة", StopExistingServices);
+            Step("نسخ ملفات البرنامج", CopyProgramFiles);
+
+            using var certificate = Step("إنشاء شهادة HTTPS للمحل", () => EnsureServerCertificate(request.Host));
+            Step("تسجيل الشهادة على الجهاز", () => TrustCertificate(certificate));
+            Step("تثبيت خدمة السيرفر", () => InstallServerService(request.Host, certificate));
+            Step("فتح المنفذ في الفايروول", CreateFirewallRule);
+            Step("تثبيت خدمة جهاز اللاعب", InstallAgentService);
+            Step("إنشاء الاختصارات", () => CreateShortcuts(certificate.Thumbprint));
+            Step("تشغيل السيرفر", () => StartServiceAndWaitForPort(ServerService));
+            var invitationCode = Step(
+                "إنشاء حساب المالك وربط الجهاز",
+                () => BootstrapOwnerAndPair(request, certificate.Thumbprint));
+            Step("ضبط برنامج الجهاز", () => ConfigureAgent(request, invitationCode));
+            Step("تشغيل خدمة الجهاز", () => StartService(AgentService));
+
+            completed = true;
+            return new InstallResult(InstalledManagerPath, $"https://{request.Host}:{request.Port}/", invitationCode);
+        }
+        finally
+        {
+            if (completed)
+            {
+                TryDeleteDirectory(stageDirectory);
+            }
+            else
+            {
+                log.Warn("التثبيت ما كملش. الملفات المستخرجة اتسابت للمراجعة في: " + stageDirectory);
+            }
+        }
+    }
+
+    public void Uninstall(bool interactive)
+    {
+        Step("إيقاف خدمة الجهاز", () => StopService(AgentService));
+        Step("إيقاف خدمة السيرفر", () => StopService(ServerService));
+        var thumbprint = ReadUninstallThumbprint();
+        if (!string.IsNullOrWhiteSpace(thumbprint))
+        {
+            Step("إزالة الشهادة", () =>
+            {
+                RemoveCertificate(StoreName.Root, thumbprint);
+                RemoveCertificate(StoreName.My, thumbprint);
+            });
+        }
+
+        Run("sc.exe", $"delete {AgentService}", required: false);
+        Run("sc.exe", $"delete {ServerService}", required: false);
+        Run("netsh.exe", $"advfirewall firewall delete rule name=\"{FirewallRule}\"", required: false);
+        Run("schtasks.exe", $"/Delete /TN \"{WatchdogTask}\" /F", required: false);
+        var startup = Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup);
+        TryDelete(Path.Combine(startup, "GameDesk Cyber Launcher Watchdog.lnk"));
+        var shortcut = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "GameDesk Cyber Manager.lnk");
+        TryDelete(shortcut);
+        Microsoft.Win32.Registry.LocalMachine.DeleteSubKeyTree(
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\GameDeskCyber",
+            throwOnMissingSubKey: false);
+
+        if (Directory.Exists(InstallRoot))
+        {
+            var cleanup = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                Arguments = $"/c timeout /t 2 /nobreak > nul & rmdir /s /q \"{InstallRoot}\""
+            };
+            Process.Start(cleanup);
+        }
+
+        if (interactive)
+        {
+            MessageBox.Show(
+                "تمت إزالة الخدمات وقواعد الفايروول والشهادات. سيكتمل حذف ملفات البرنامج بعد إغلاق المثبت. بيانات المحل والنسخ الاحتياطية في ProgramData لم يتم حذفها.",
+                "GameDesk Cyber");
+        }
+    }
+
+    private void Preflight(InstallRequest request)
+    {
+        log.Info($"    المسار: {InstallRoot}، المنفذ: {port}، السيرفر: {request.Host}");
+
+        var probe = Path.Combine(Path.GetTempPath(), "gdc-probe-" + Guid.NewGuid().ToString("N") + ".tmp");
+        File.WriteAllText(probe, "ok");
+        File.Delete(probe);
+        log.Info("    مجلد الملفات المؤقتة قابل للكتابة.");
+
+        long requiredBytes;
+        using (var payload = OpenPayload())
+        {
+            using var archive = new ZipArchive(payload, ZipArchiveMode.Read);
+            requiredBytes = archive.Entries.Sum(entry => entry.Length);
+        }
+
+        requiredBytes += new FileInfo(Environment.ProcessPath!).Length;
+        requiredBytes += 200L * 1024 * 1024;
+
+        var root = Path.GetPathRoot(InstallRoot) ?? @"C:\";
+        var drive = new DriveInfo(root);
+        var freeBytes = drive.AvailableFreeSpace;
+        log.Info($"    مساحة فاضية على {root}: {freeBytes / 1048576} ميجا، والمطلوب {requiredBytes / 1048576} ميجا.");
+        if (freeBytes < requiredBytes)
+        {
+            throw new InvalidOperationException(
+                $"المساحة الفاضية على {root} مش كفاية. محتاج {requiredBytes / 1048576} ميجا وفيه {freeBytes / 1048576} ميجا.");
+        }
+
+        if (!IsAdministrator())
+        {
+            throw new InvalidOperationException("التثبيت لازم يتشغل بصلاحيات مسؤول.");
+        }
+    }
+
+    private Stream OpenPayload()
+    {
+        var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadResource)
+            ?? throw new InvalidOperationException(
+                "ملفات التثبيت المضمنة مش موجودة جوه الملف ده. نزّل الحزمة تاني من نفس اللينك.");
+        log.Info($"    حجم ملفات التثبيت المضمنة: {payload.Length / 1048576.0:F1} ميجا.");
+        return payload;
+    }
+
+    private void ExtractPayload()
+    {
+        Directory.CreateDirectory(stageDirectory);
+        using var payload = OpenPayload();
+        try
+        {
+            using var archive = new ZipArchive(payload, ZipArchiveMode.Read);
+            log.Info($"    عدد الملفات المضمنة: {archive.Entries.Count}.");
+            archive.ExtractToDirectory(stageDirectory);
+        }
+        catch (InvalidDataException ex)
+        {
+            throw new InvalidOperationException(
+                "ملفات التثبيت المضمنة تالفة (الملف المضغوط مش سليم). نزّل الحزمة تاني.", ex);
+        }
+
+        log.Info("    الاستخراج خلص: " + stageDirectory);
+    }
+
+    private void StopExistingServices()
+    {
+        StopService(ServerService);
+        StopService(AgentService);
+
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < deadline && IsPortListening(port))
+        {
+            Thread.Sleep(500);
+        }
+
+        if (IsPortListening(port))
+        {
+            // A server started by hand from the package folder (the usual way to test) holds the port.
+            StopHandStartedServer();
+            deadline = DateTime.UtcNow.AddSeconds(10);
+            while (DateTime.UtcNow < deadline && IsPortListening(port))
+            {
+                Thread.Sleep(500);
+            }
+        }
+
+        if (IsPortListening(port))
+        {
+            throw new InvalidOperationException(
+                $"المنفذ {port} مستخدم بالفعل بواسطة برنامج تاني على الجهاز. اقفله، أو غيّر المنفذ في شاشة التثبيت.");
+        }
+    }
+
+    private void StopHandStartedServer()
+    {
+        var packageDirectory = Path.GetDirectoryName(Environment.ProcessPath);
+        var packageServerPath = string.IsNullOrWhiteSpace(packageDirectory)
+            ? null
+            : Path.GetFullPath(Path.Combine(packageDirectory, "Server", "GameDesk.Cyber.Server.exe"));
+
+        foreach (var process in Process.GetProcessesByName("GameDesk.Cyber.Server"))
+        {
+            string? processPath;
+            try
+            {
+                processPath = process.MainModule?.FileName;
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"    تعذر معرفة مسار نسخة السيرفر PID {process.Id}: {ex.Message}");
+                continue;
+            }
+
+            if (packageServerPath is null || string.IsNullOrWhiteSpace(processPath) ||
+                !string.Equals(Path.GetFullPath(processPath), packageServerPath, StringComparison.OrdinalIgnoreCase))
+            {
+                log.Info($"    سايب نسخة السيرفر PID {process.Id} لأنها مش نسخة الحزمة جنب Setup.exe.");
+                continue;
+            }
+
+            log.Warn($"    فيه نسخة السيرفر جنب Setup.exe شغالة بإيد من فولدر الحزمة (PID {process.Id})، هنقفلها عشان التثبيت ياخد المنفذ.");
+            try
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(10000);
+            }
+            catch (Exception ex)
+            {
+                log.Warn("    تعذر إغلاق النسخة دي: " + ex.Message);
+            }
+        }
+    }
+
+    private void CopyProgramFiles()
+    {
+        Directory.CreateDirectory(InstallRoot);
+        var runningSetup = Environment.ProcessPath
+            ?? throw new InvalidOperationException("مسار ملف التثبيت غير معروف.");
+        var installedSetup = Path.Combine(InstallRoot, "GameDesk-Cyber-Setup.exe");
+        if (!string.Equals(
+                Path.GetFullPath(runningSetup),
+                Path.GetFullPath(installedSetup),
+                StringComparison.OrdinalIgnoreCase))
+        {
+            File.Copy(runningSetup, installedSetup, overwrite: true);
+        }
+
+        CopyTree(Path.Combine(stageDirectory, "Server"), Path.Combine(InstallRoot, "Server"));
+        CopyTree(Path.Combine(stageDirectory, "Agent"), Path.Combine(InstallRoot, "Agent"));
+        CopyTree(Path.Combine(stageDirectory, "Manager"), Path.Combine(InstallRoot, "Manager"));
+        CopyTree(Path.Combine(stageDirectory, "Launcher"), Path.Combine(InstallRoot, "Launcher"));
+    }
+
+    private void InstallServerService(string host, X509Certificate2 certificate)
+    {
+        var programDataGameDesk = Path.Combine(ProgramDataDirectory, "GameDesk");
+        Directory.CreateDirectory(programDataGameDesk);
+        var certificatePath = Path.Combine(InstallRoot, "GameDeskCyberServer.cer");
+        File.WriteAllBytes(certificatePath, certificate.Export(X509ContentType.Cert));
+
+        CreateService(
+            ServerService,
+            "GameDesk Cyber Server",
+            Path.Combine(InstallRoot, "Server", "GameDesk.Cyber.Server.exe"),
+            @"NT AUTHORITY\LocalService",
+            serviceSid: true);
+        SetServiceEnvironment(ServerService, new[]
+        {
+            "GameDesk__Cyber__Network__Mode=Lan",
+            $"GameDesk__Cyber__Network__Port={port}",
+            $"GameDesk__Cyber__Tls__CertificateThumbprint={certificate.Thumbprint}",
+            $"GameDesk__Cyber__BootstrapSecret={Convert.ToBase64String(RandomNumberGenerator.GetBytes(48))}",
+            $"AllowedHosts={host};{Environment.MachineName};localhost;127.0.0.1"
+        });
+
+        Run("icacls.exe",
+            $"\"{programDataGameDesk}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-19:(OI)(CI)M \"NT SERVICE\\{ServerService}:(OI)(CI)M\" /T /C");
+        Run("icacls.exe", $"\"{GetCngPrivateKeyPath(certificate)}\" /grant *S-1-5-19:R \"NT SERVICE\\{ServerService}:R\"");
+    }
+
+    private void InstallAgentService()
+    {
+        CreateService(
+            AgentService,
+            "GameDesk Cyber PC Agent",
+            Path.Combine(InstallRoot, "Agent", "GameDesk.Cyber.Agent.exe"),
+            "LocalSystem",
+            serviceSid: false);
+        Run("icacls.exe",
+            $"\"{Path.Combine(InstallRoot, "Agent", "appsettings.json")}\" /inheritance:r /grant:r SYSTEM:R BUILTIN\\Administrators:F");
+        Run("icacls.exe",
+            $"\"{Path.Combine(InstallRoot, "Launcher")}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX /T /C");
+    }
+
+    private void CreateShortcuts(string thumbprint)
+    {
+        CreateManagerShortcut();
+        RegisterLauncherWatchdog();
+        RegisterUninstaller(thumbprint);
+    }
+
+    private string BootstrapOwnerAndPair(InstallRequest request, string thumbprint)
+    {
+        using var client = ConnectToServer(request, thumbprint);
+        var secret = ReadBootstrapSecret();
+        var bootstrap = new
+        {
+            bootstrapSecret = secret,
+            userName = request.OwnerUserName,
+            displayName = request.OwnerDisplayName,
+            password = request.OwnerPassword
+        };
+
+        using (var response = SendJson(client, HttpMethod.Post, "api/v1/auth/bootstrap", bootstrap))
+        {
+            if (response.StatusCode != HttpStatusCode.Conflict && !response.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException(
+                    $"تعذر إنشاء حساب المالك الأول. السيرفر رد بكود {(int)response.StatusCode}.");
+            }
+
+            log.Info($"    رد إنشاء حساب المالك: {(int)response.StatusCode}.");
+        }
+
+        RemoveBootstrapSecret();
+        StopService(ServerService);
+        StartService(ServerService);
+        WaitUntilReady(client, TimeSpan.FromSeconds(90));
+
+        string accessToken;
+        using (var response = SendJson(client, HttpMethod.Post, "api/v1/auth/login", new
+               {
+                   userName = request.OwnerUserName,
+                   password = request.OwnerPassword
+               }))
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException(
+                    $"تعذر تسجيل الدخول بحساب المالك. السيرفر رد بكود {(int)response.StatusCode}.");
+            }
+
+            using var document = JsonDocument.Parse(ReadBody(response));
+            accessToken = document.RootElement.GetProperty("accessToken").GetString() ?? string.Empty;
+        }
+
+        if (string.IsNullOrWhiteSpace(accessToken))
+        {
+            throw new InvalidOperationException("السيرفر ما رجعش رمز دخول صالح لحساب المالك.");
+        }
+
+        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+        using (var response = SendJson(client, HttpMethod.Post, "api/v1/devices/pairing-invitations", null))
+        {
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException(
+                    $"تعذر إنشاء دعوة ربط الجهاز. السيرفر رد بكود {(int)response.StatusCode}.");
+            }
+
+            using var document = JsonDocument.Parse(ReadBody(response));
+            var code = document.RootElement.GetProperty("code").GetString();
+            if (string.IsNullOrWhiteSpace(code))
+            {
+                throw new InvalidOperationException("السيرفر ما رجعش كود ربط صالح.");
+            }
+
+            log.Info("    اتعمل حساب المالك ودعوة ربط الجهاز.");
+            return code;
+        }
+    }
+
+    private HttpClient ConnectToServer(InstallRequest request, string thumbprint)
+    {
+        var candidates = new List<string> { "127.0.0.1", "localhost" };
+        if (!candidates.Contains(request.Host, StringComparer.OrdinalIgnoreCase))
+        {
+            candidates.Add(request.Host);
+        }
+
+        var failures = new List<string>();
+        foreach (var candidate in candidates)
+        {
+            var handler = new HttpClientHandler
+            {
+                ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
+                    certificate is not null &&
+                    string.Equals(certificate.GetCertHashString(), thumbprint, StringComparison.OrdinalIgnoreCase)
+            };
+            var client = new HttpClient(handler)
+            {
+                BaseAddress = new Uri($"https://{candidate}:{port}/"),
+                Timeout = TimeSpan.FromSeconds(10)
+            };
+
+            if (WaitUntilReady(client, TimeSpan.FromSeconds(30)))
+            {
+                log.Info($"    السيرفر رد على https://{candidate}:{port}.");
+                return client;
+            }
+
+            failures.Add($"https://{candidate}:{port}");
+            client.Dispose();
+        }
+
+        throw new InvalidOperationException(
+            "خدمة السيرفر ما وصلتش لحالة Ready خلال 90 ثانية. جرّبنا: " + string.Join("، ", failures) +
+            ". شوف آخر سطور السيرفر في Event Viewer أو اللوج، أو جرّب تشغيله من سطر الأوامر.");
+    }
+
+    private bool WaitUntilReady(HttpClient client, TimeSpan budget)
+    {
+        var deadline = DateTime.UtcNow + budget;
+        while (DateTime.UtcNow < deadline)
+        {
+            try
+            {
+                using var response = client.Send(new HttpRequestMessage(HttpMethod.Get, "health/ready"));
+                if (response.IsSuccessStatusCode)
+                {
+                    return true;
+                }
+            }
+            catch (HttpRequestException)
+            {
+            }
+            catch (TaskCanceledException)
+            {
+            }
+
+            Thread.Sleep(1000);
+        }
+
+        return false;
+    }
+
+    private static HttpResponseMessage SendJson(HttpClient client, HttpMethod method, string path, object? body)
+    {
+        var request = new HttpRequestMessage(method, path);
+        if (body is not null)
+        {
+            request.Content = JsonContent.Create(body);
+        }
+
+        return client.Send(request);
+    }
+
+    private static string ReadBody(HttpResponseMessage response) =>
+        response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+
+    private string ReadBootstrapSecret()
+    {
+        using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServerService}");
+        var values = key?.GetValue("Environment") as string[] ?? Array.Empty<string>();
+        const string prefix = "GameDesk__Cyber__BootstrapSecret=";
+        var entry = values.FirstOrDefault(value => value.StartsWith(prefix, StringComparison.Ordinal));
+        return entry is null
+            ? throw new InvalidOperationException("مفتاح إعداد المالك الأول مش موجود في إعدادات الخدمة.")
+            : entry[prefix.Length..];
+    }
+
+    private void RemoveBootstrapSecret()
+    {
+        // The one-time bootstrap secret must not remain in the Service Control Manager registry.
+        using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+            $@"SYSTEM\CurrentControlSet\Services\{ServerService}",
+            writable: true);
+        var current = key?.GetValue("Environment") as string[] ?? Array.Empty<string>();
+        const string prefix = "GameDesk__Cyber__BootstrapSecret=";
+        key?.SetValue(
+            "Environment",
+            current.Where(value => !value.StartsWith(prefix, StringComparison.Ordinal)).ToArray(),
+            Microsoft.Win32.RegistryValueKind.MultiString);
+    }
+
+    private void ConfigureAgent(InstallRequest request, string invitationCode)
+    {
+        var path = Path.Combine(InstallRoot, "Agent", "appsettings.json");
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var root = JsonNode.Parse(document.RootElement.GetRawText())
+            ?? throw new InvalidOperationException("ملف إعدادات الجهاز مش مقروء: " + path);
+        var section = root["GameDeskCyber"]
+            ?? throw new InvalidOperationException("ملف إعدادات الجهاز ناقص قسم GameDeskCyber: " + path);
+        section["ServerUrl"] = $"https://{request.Host}:{port}";
+        section["PairingCode"] = string.IsNullOrWhiteSpace(request.PairingCode) ? invitationCode : request.PairingCode;
+        section["DisplayName"] = request.DeviceName;
+        File.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    private X509Certificate2 EnsureServerCertificate(string dnsName)
+    {
+        using var store = new X509Store(StoreName.My, StoreLocation.LocalMachine);
+        store.Open(OpenFlags.ReadWrite);
+        var existing = store.Certificates.Cast<X509Certificate2>().FirstOrDefault(c =>
+            c.FriendlyName == CertificateFriendlyName && c.HasPrivateKey &&
+            c.NotAfter > DateTime.Now &&
+            c.GetNameInfo(X509NameType.DnsName, forIssuer: false).Equals(dnsName, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            log.Info("    فيه شهادة صالحة موجودة، هنستخدمها.");
+            return existing;
+        }
+
+        var keyParameters = new CngKeyCreationParameters
+        {
+            Provider = CngProvider.MicrosoftSoftwareKeyStorageProvider,
+            KeyCreationOptions = CngKeyCreationOptions.MachineKey,
+            ExportPolicy = CngExportPolicies.None,
+            KeyUsage = CngKeyUsages.AllUsages
+        };
+        using var cngKey = CngKey.Create(CngAlgorithm.Rsa, null, keyParameters);
+        using var rsa = new RSACng(cngKey);
+        var request = new CertificateRequest($"CN={dnsName}", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        var san = new SubjectAlternativeNameBuilder();
+        san.AddDnsName(dnsName);
+        san.AddDnsName(Environment.MachineName);
+        san.AddDnsName("localhost");
+        san.AddIpAddress(IPAddress.Loopback);
+        request.CertificateExtensions.Add(san.Build());
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+            new OidCollection { new("1.3.6.1.5.5.7.3.1") }, critical: false));
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, critical: true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, critical: true));
+        var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddYears(3));
+        generated.FriendlyName = CertificateFriendlyName;
+        store.Add(generated);
+        return generated;
+    }
+
+    private string GetCngPrivateKeyPath(X509Certificate2 certificate)
+    {
+        var key = certificate.GetRSAPrivateKey()
+            ?? throw new InvalidOperationException("الشهادة مالهاش مفتاح خاص على الجهاز ده.");
+        string path;
+        if (key is RSACng cng)
+        {
+            var uniqueName = cng.Key.UniqueName;
+            if (string.IsNullOrWhiteSpace(uniqueName))
+            {
+                throw new InvalidOperationException("مفتاح الشهادة مالوش اسم في مخزن مفاتيح ويندوز.");
+            }
+
+            path = Path.Combine(ProgramDataDirectory, "Microsoft", "Crypto", "Keys", uniqueName);
+        }
+        else if (key is RSACryptoServiceProvider csp)
+        {
+            var container = csp.CspKeyContainerInfo.UniqueKeyContainerName;
+            if (string.IsNullOrWhiteSpace(container))
+            {
+                throw new InvalidOperationException("مفتاح الشهادة مالوش حاوية في مخزن مفاتيح ويندوز.");
+            }
+
+            path = Path.Combine(ProgramDataDirectory, "Microsoft", "Crypto", "RSA", "MachineKeys", container);
+        }
+        else
+        {
+            throw new InvalidOperationException("نوع مفتاح الشهادة مش مدعوم على الجهاز ده: " + key.GetType().Name);
+        }
+
+        return File.Exists(path)
+            ? path
+            : throw new FileNotFoundException("ملف المفتاح الخاص بالشهادة مش موجود.", path);
+    }
+
+    private void TrustCertificate(X509Certificate2 certificate)
+    {
+        using var root = new X509Store(StoreName.Root, StoreLocation.LocalMachine);
+        root.Open(OpenFlags.ReadWrite);
+        if (!root.Certificates.Cast<X509Certificate2>().Any(c => c.Thumbprint == certificate.Thumbprint))
+        {
+            root.Add(X509CertificateLoader.LoadCertificate(certificate.RawData));
+        }
+    }
+
+    private void CreateService(string name, string display, string executable, string account, bool serviceSid)
+    {
+        if (!File.Exists(executable))
+        {
+            throw new FileNotFoundException("ملفات أحد المكونات مش موجودة.", executable);
+        }
+
+        var exists = Run("sc.exe", $"query {name}", required: false);
+        if (exists.ExitCode == 0)
+        {
+            Run("sc.exe", $"config {name} binPath= \"{executable}\" DisplayName= \"{display}\" start= delayed-auto obj= \"{account}\"");
+        }
+        else
+        {
+            Run("sc.exe", $"create {name} binPath= \"{executable}\" DisplayName= \"{display}\" start= delayed-auto obj= \"{account}\"");
+        }
+
+        Run("sc.exe", $"description {name} \"{display}\"");
+        Run("sc.exe", $"failure {name} reset= 86400 actions= restart/5000/restart/30000/restart/60000");
+        Run("sc.exe", $"failureflag {name} 1");
+        if (serviceSid)
+        {
+            Run("sc.exe", $"sidtype {name} unrestricted");
+        }
+    }
+
+    private static void SetServiceEnvironment(string service, string[] values)
+    {
+        using var key = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(
+            $@"SYSTEM\CurrentControlSet\Services\{service}",
+            writable: true);
+        key!.SetValue("Environment", values, Microsoft.Win32.RegistryValueKind.MultiString);
+    }
+
+    private void CreateFirewallRule()
+    {
+        Run("netsh.exe", $"advfirewall firewall delete rule name=\"{FirewallRule}\"", required: false);
+        Run("netsh.exe",
+            $"advfirewall firewall add rule name=\"{FirewallRule}\" dir=in action=allow protocol=TCP localport={port} remoteip=localsubnet profile=domain,private");
+    }
+
+    private void CreateManagerShortcut()
+    {
+        var shortcut = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+            "GameDesk Cyber Manager.lnk");
+        Directory.CreateDirectory(Path.GetDirectoryName(shortcut)!);
+        var script = Type.GetTypeFromProgID("WScript.Shell")
+            ?? throw new InvalidOperationException("Windows Script Host مش متاح على الجهاز ده.");
+        dynamic shell = Activator.CreateInstance(script)!;
+        dynamic link = shell.CreateShortcut(shortcut);
+        link.TargetPath = InstalledManagerPath;
+        link.WorkingDirectory = Path.Combine(InstallRoot, "Manager");
+        link.Description = "GameDesk Cyber shop Manager";
+        link.Save();
+    }
+
+    private void RegisterLauncherWatchdog()
+    {
+        var startup = Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup);
+        Directory.CreateDirectory(startup);
+        var script = Type.GetTypeFromProgID("WScript.Shell")
+            ?? throw new InvalidOperationException("Windows Script Host مش متاح على الجهاز ده.");
+        dynamic shell = Activator.CreateInstance(script)!;
+        dynamic link = shell.CreateShortcut(Path.Combine(startup, "GameDesk Cyber Launcher Watchdog.lnk"));
+        link.TargetPath = Path.Combine(InstallRoot, "Launcher", "GameDesk.Cyber.Launcher.exe");
+        link.Arguments = "--watchdog";
+        link.WorkingDirectory = Path.Combine(InstallRoot, "Launcher");
+        link.Description = "GameDesk Cyber customer Launcher watchdog";
+        link.Save();
+    }
+
+    private static void RegisterUninstaller(string thumbprint)
+    {
+        using var key = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\GameDeskCyber",
+            writable: true);
+        key!.SetValue("DisplayName", "GameDesk Cyber");
+        key.SetValue("DisplayVersion", "1.0.0");
+        key.SetValue("Publisher", "GameDesk");
+        key.SetValue("InstallLocation", InstallRoot);
+        key.SetValue("CertificateThumbprint", thumbprint);
+        key.SetValue("UninstallString", $"\"{Path.Combine(InstallRoot, "GameDesk-Cyber-Setup.exe")}\" --uninstall");
+        key.SetValue("NoModify", 1, Microsoft.Win32.RegistryValueKind.DWord);
+        key.SetValue("NoRepair", 1, Microsoft.Win32.RegistryValueKind.DWord);
+    }
+
+    private static string? ReadUninstallThumbprint()
+    {
+        using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+            @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\GameDeskCyber");
+        return key?.GetValue("CertificateThumbprint") as string;
+    }
+
+    private static void RemoveCertificate(StoreName storeName, string thumbprint)
+    {
+        using var store = new X509Store(storeName, StoreLocation.LocalMachine);
+        store.Open(OpenFlags.ReadWrite);
+        foreach (var certificate in store.Certificates
+                     .Cast<X509Certificate2>()
+                     .Where(c => c.Thumbprint == thumbprint)
+                     .ToArray())
+        {
+            store.Remove(certificate);
+        }
+    }
+
+    private void StopService(string name)
+    {
+        Run("sc.exe", $"stop {name}", required: false);
+        Thread.Sleep(1200);
+    }
+
+    private void StartService(string name) => Run("sc.exe", $"start {name}");
+
+    private void StartServiceAndWaitForPort(string name)
+    {
+        StartService(name);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline && !IsPortListening(port))
+        {
+            Thread.Sleep(500);
+        }
+
+        if (!IsPortListening(port))
+        {
+            throw new InvalidOperationException(
+                $"خدمة السيرفر اشتغلت بس المنفذ {port} مش مفتوح. شوف آخر سطور الخدمة في Event Viewer.");
+        }
+    }
+
+    private static bool IsPortListening(int value) =>
+        IPGlobalProperties.GetIPGlobalProperties()
+            .GetActiveTcpListeners()
+            .Any(endpoint => endpoint.Port == value);
+
+    private static string ProgramDataDirectory
+    {
+        get
+        {
+            var path = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            return string.IsNullOrWhiteSpace(path) ? @"C:\ProgramData" : path;
+        }
+    }
+
+    private static bool IsAdministrator()
+    {
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return new System.Security.Principal.WindowsPrincipal(identity)
+            .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+    }
+
+    private static void CopyTree(string source, string destination)
+    {
+        if (!Directory.Exists(source))
+        {
+            throw new DirectoryNotFoundException("حزمة المكونات مش مكتملة: " + source);
+        }
+
+        Directory.CreateDirectory(destination);
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(destination, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, overwrite: true);
+        }
+    }
+
+    private void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Warn("تعذر حذف مجلد الاستخراج المؤقت: " + ex.Message);
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception)
+        {
+            // Best effort cleanup only.
+        }
+    }
+
+    /// <summary>
+    /// Runs an external tool with asynchronous stream reads (so a chatty tool can never fill a
+    /// pipe and hang the install) and a hard timeout.
+    /// </summary>
+    private (int ExitCode, string Output) Run(string file, string arguments, bool required = true, int timeoutSeconds = 180)
+    {
+        log.Info($"    > {Path.GetFileName(file)} {arguments}");
+        var startInfo = new ProcessStartInfo(file, arguments)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+
+        var output = new StringBuilder();
+        using var process = new Process { StartInfo = startInfo };
+        process.OutputDataReceived += (_, e) => Append(output, e.Data);
+        process.ErrorDataReceived += (_, e) => Append(output, e.Data);
+        process.Start();
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        if (!process.WaitForExit(timeoutSeconds * 1000))
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch (Exception)
+            {
+                // The process may already be gone.
+            }
+
+            throw new TimeoutException($"{Path.GetFileName(file)} ما خلصش خلال {timeoutSeconds} ثانية.");
+        }
+
+        process.WaitForExit();
+        string text;
+        lock (output)
+        {
+            text = output.ToString().Trim();
+        }
+
+        log.Info($"    < {Path.GetFileName(file)} خرج بكود {process.ExitCode}.");
+        if (text.Length > 0)
+        {
+            log.Info("    " + Trim(text));
+        }
+
+        if (required && process.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"{Path.GetFileName(file)} فشل ({process.ExitCode}): {Trim(text)}");
+        }
+
+        return (process.ExitCode, text);
+    }
+
+    private static void Append(StringBuilder builder, string? line)
+    {
+        if (line is null)
+        {
+            return;
+        }
+
+        lock (builder)
+        {
+            builder.AppendLine(line);
+        }
+    }
+
+    private static string Trim(string text) =>
+        text.Length <= 2000 ? text : text[..2000] + "…";
+
+    private void Step(string title, Action action) => Step(title, () =>
+    {
+        action();
+        return true;
+    });
+
+    private T Step<T>(string title, Func<T> action)
+    {
+        log.Info("==> " + title);
+        var stopwatch = Stopwatch.StartNew();
+        try
+        {
+            var value = action();
+            log.Info($"    تم: {title} ({stopwatch.ElapsedMilliseconds} ms)");
+            return value;
+        }
+        catch (Exception ex)
+        {
+            log.Error($"    فشل: {title} ({stopwatch.ElapsedMilliseconds} ms) - {ex.GetType().Name}: {ex.Message}");
+            throw new SetupStepException(title, ex);
+        }
+    }
+}
+
+internal sealed class SetupStepException : Exception
+{
+    public SetupStepException(string step, Exception innerException)
+        : base(innerException.Message, innerException)
+    {
+        Step = step;
+    }
+
+    public string Step { get; }
+}
