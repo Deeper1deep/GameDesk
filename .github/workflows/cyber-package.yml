@@ -299,6 +299,7 @@ jobs:
           Write-Host "Setup.exe installed, answered HTTPS, and uninstalled cleanly on a clean Windows machine."
 
       - name: Upload Windows Cyber test package
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: GameDesk-Cyber-Windows-x64-Installer
