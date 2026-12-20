@@ -169,6 +169,42 @@ jobs:
           Compress-Archive -Path (Join-Path $root "*") -DestinationPath $zip -CompressionLevel Optimal
           if ((Get-Item $zip).Length -lt 1000000) { throw "Package ZIP is unexpectedly small." }
           "PACKAGE_PATH=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Check the published Server is self-contained and starts on its own
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $serverDir = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Test/Server"
+          foreach ($name in @("GameDesk.Cyber.Server.exe", "GameDesk.Cyber.Server.dll", "GameDesk.Cyber.Server.runtimeconfig.json", "hostfxr.dll", "hostpolicy.dll", "coreclr.dll")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $serverDir $name) -PathType Leaf)) {
+              throw "The published Server is missing $name, so it is not a complete self-contained publish."
+            }
+          }
+          $frameworkDlls = @(Get-ChildItem -LiteralPath $serverDir -Filter "System.*.dll" -File).Count
+          Write-Host "Self-contained markers present; $frameworkDlls System.*.dll files in the Server folder."
+          Get-Content -LiteralPath (Join-Path $serverDir "GameDesk.Cyber.Server.runtimeconfig.json") -Raw | Write-Host
+
+          # Run the binary with no SCM and no task scheduler in the way. If it dies, this is the only
+          # place its exception will show up.
+          $stdoutPath = Join-Path $env:RUNNER_TEMP "direct-server-run.log"
+          $stderrPath = Join-Path $env:RUNNER_TEMP "direct-server-run.err.log"
+          $direct = Start-Process -FilePath (Join-Path $serverDir "GameDesk.Cyber.Server.exe") -WorkingDirectory $serverDir -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -PassThru -NoNewWindow
+          Start-Sleep -Seconds 20
+          $alive = -not $direct.HasExited
+          $exitCode = if ($direct.HasExited) { $direct.ExitCode } else { "n/a" }
+          $listening = [bool](Get-NetTCPConnection -LocalPort 5180 -State Listen -ErrorAction SilentlyContinue)
+          if ($alive) { Stop-Process -Id $direct.Id -Force -ErrorAction SilentlyContinue }
+          $summary = @("## Direct server run (package folder)", "- alive after 20s: $alive", "- exit code: $exitCode", "- listening on 5180: $listening", "- System.*.dll count: $frameworkDlls")
+          $summary | ForEach-Object { Write-Host $_ }
+          if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ($summary -join "`n") -Encoding utf8 }
+          foreach ($path in @($stdoutPath, $stderrPath)) {
+            Write-Host "== $path"
+            $text = if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Raw } else { "(missing)" }
+            Write-Host $text
+            if ($env:GITHUB_STEP_SUMMARY) {
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ("`n### " + (Split-Path $path -Leaf) + "`n" + '```' + "`n" + $text + "`n" + '```') -Encoding utf8
+            }
+          }
+
       - name: Install the packaged Setup.exe end to end on a clean Windows machine
         shell: pwsh
         run: |
@@ -365,6 +401,33 @@ jobs:
             if (Get-Process -Name $processName -ErrorAction SilentlyContinue) { throw "$processName is still running after uninstall." }
           }
           Write-Report "- Setup.exe installed, answered HTTPS, and uninstalled cleanly on a clean Windows machine."
+
+      - name: Run the installed Server directly when the install failed
+        if: failure()
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:ProgramFiles "GameDesk Cyber/Server/GameDesk.Cyber.Server.exe"
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Write-Host "The installed Server binary is missing at $exe"; return }
+          $serverDir = Split-Path -Parent $exe
+          $stdoutPath = Join-Path $env:RUNNER_TEMP "installed-server-run.log"
+          $stderrPath = Join-Path $env:RUNNER_TEMP "installed-server-run.err.log"
+          $direct = Start-Process -FilePath $exe -WorkingDirectory $serverDir -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -PassThru -NoNewWindow
+          Start-Sleep -Seconds 20
+          $alive = -not $direct.HasExited
+          $exitCode = if ($direct.HasExited) { $direct.ExitCode } else { "n/a" }
+          $listening = [bool](Get-NetTCPConnection -LocalPort 5180 -State Listen -ErrorAction SilentlyContinue)
+          if ($alive) { Stop-Process -Id $direct.Id -Force -ErrorAction SilentlyContinue }
+          $summary = @("## Direct run of the installed server", "- alive after 20s: $alive", "- exit code: $exitCode", "- listening on 5180: $listening")
+          $summary | ForEach-Object { Write-Host $_ }
+          if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ($summary -join "`n") -Encoding utf8 }
+          foreach ($path in @($stdoutPath, $stderrPath)) {
+            Write-Host "== $path"
+            $text = if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Raw } else { "(missing)" }
+            Write-Host $text
+            if ($env:GITHUB_STEP_SUMMARY) {
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ("`n### " + (Split-Path $path -Leaf) + "`n" + '```' + "`n" + $text + "`n" + '```') -Encoding utf8
+            }
+          }
 
       - name: Write the Cyber install report
         if: always()
