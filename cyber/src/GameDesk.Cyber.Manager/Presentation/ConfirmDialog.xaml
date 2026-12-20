@@ -1,0 +1,42 @@
+<Window x:Class="GameDesk.Cyber.Manager.Presentation.ConfirmDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="500" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" WindowStyle="None" AllowsTransparency="True"
+        Background="Transparent" ShowInTaskbar="False" FlowDirection="RightToLeft"
+        FontFamily="{StaticResource UiFont}" Foreground="{StaticResource TextPrimaryBrush}"
+        KeyDown="Window_KeyDown">
+    <!-- Dark confirmation dialog that replaces the white system MessageBox. -->
+    <Border Margin="14" Padding="24" CornerRadius="16"
+            Background="{StaticResource SurfaceElevatedBrush}"
+            BorderBrush="{StaticResource GridHeaderBorderBrush}" BorderThickness="1"
+            MouseLeftButtonDown="Header_MouseLeftButtonDown">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="28" ShadowDepth="6" Opacity="0.55" Color="Black"/>
+        </Border.Effect>
+        <StackPanel>
+            <StackPanel Orientation="Horizontal">
+                <Border x:Name="IconChip" Width="44" Height="44" CornerRadius="22"
+                        Background="{StaticResource InfoSubtleBrush}">
+                    <Path x:Name="IconPath" Width="22" Height="22" Stretch="Uniform"
+                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                          Fill="{StaticResource InfoBrush}"
+                          Data="{StaticResource IconInfo}"/>
+                </Border>
+                <TextBlock x:Name="TitleText" Margin="14,0,0,0" VerticalAlignment="Center"
+                           Style="{StaticResource CardTitleText}"/>
+            </StackPanel>
+            <TextBlock x:Name="MessageText" Margin="0,18,0,0" TextWrapping="Wrap"
+                       Style="{StaticResource BodyText}"
+                       Foreground="{StaticResource TextSecondaryBrush}" LineHeight="24"/>
+            <StackPanel Orientation="Horizontal" Margin="0,24,0,0">
+                <Button x:Name="PrimaryButton" MinWidth="120" Style="{StaticResource PrimaryButton}"
+                        Click="PrimaryButton_Click" IsDefault="True"/>
+                <Button x:Name="SecondaryButton" MinWidth="110" Margin="10,0,0,0"
+                        Style="{StaticResource SecondaryButton}" Click="SecondaryButton_Click"/>
+                <Button x:Name="TertiaryButton" MinWidth="110" Margin="10,0,0,0"
+                        Style="{StaticResource SecondaryButton}" Click="TertiaryButton_Click"/>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

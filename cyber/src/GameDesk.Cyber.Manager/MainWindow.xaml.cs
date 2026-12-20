@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Threading;
+using GameDesk.Cyber.Manager.Presentation;
 using GameDesk.Cyber.Manager.Services;
 using GameDesk.Cyber.Domain.Sessions;
 
@@ -40,6 +41,12 @@ public partial class MainWindow : Window
     private PersistedManagerSession? _session;
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool _busy;
+    private readonly DispatcherTimer _clockTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer _toastTimer = new();
+    private List<CyberSessionSummary> _latestSessions = [];
+    private string? _pendingToastKind;
+    private const string DefaultConnectionError =
+        "انقطع الاتصال بالخادم. يتم عرض آخر بيانات تم تحميلها، وستتجدد تلقائياً عند عودة الاتصال.";
     private bool IsShopManager => _session?.Role is "Owner" or "Manager";
 
     public MainWindow()
@@ -57,7 +64,7 @@ public partial class MainWindow : Window
         SessionAlertsGrid.ItemsSource = _sessionAlerts;
         _expiryAlertLeadMinutes = _preferencesStore.LoadExpiryAlertLeadMinutes();
         ExpiryAlertLeadMinutesBox.Text = _expiryAlertLeadMinutes.ToString(CultureInfo.InvariantCulture);
-        ExpiryAlertSettingStatusText.Text = $"Current: {_expiryAlertLeadMinutes} min";
+        ExpiryAlertSettingStatusText.Text = $"الحالي: {_expiryAlertLeadMinutes} دقيقة";
         foreach (var alerted in _preferencesStore.LoadAlertedSessionSchedules())
         {
             _alertedSessionSchedules[alerted.Key] = alerted.Value;
@@ -80,6 +87,7 @@ public partial class MainWindow : Window
         _refreshTimer.Tick += RefreshTimer_Tick;
         Closed += (_, _) => _refreshTimer.Stop();
         Loaded += MainWindow_Loaded;
+        InitializePresentation();
     }
 
     private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -97,7 +105,7 @@ public partial class MainWindow : Window
             _api = new CyberApiClient(saved.ServerUrl);
             _api.SetAccessToken(saved.AccessToken);
             var identity = await _api.GetIdentityAsync();
-            SignedInText.Text = $"{identity.DisplayName} • {identity.Role}";
+            SignedInText.Text = $"{identity.DisplayName} • {ArabicLabels.Translate(identity.Role)}";
             await ShowDashboardAsync();
         }
         catch
@@ -149,8 +157,8 @@ public partial class MainWindow : Window
 
             SetupView.Visibility = Visibility.Collapsed;
             ShowLogin();
-            LoginErrorText.Text = "Owner account created. Sign in with the new credentials.";
-            LoginErrorText.Foreground = System.Windows.Media.Brushes.LightGreen;
+            LoginErrorText.Text = "تم إنشاء حساب المالك. سجّل الدخول بالبيانات الجديدة.";
+            LoginErrorText.Foreground = (Brush)FindResource("SuccessBrush");
         }
         catch (Exception exception)
         {
@@ -167,6 +175,7 @@ public partial class MainWindow : Window
         if (_busy) return;
         SetBusy(true);
         LoginErrorText.Text = string.Empty;
+        LoginErrorText.ClearValue(TextBlock.ForegroundProperty);
 
         try
         {
@@ -181,7 +190,7 @@ public partial class MainWindow : Window
                 login.Role);
             _sessionStore.Save(_session);
             PasswordBox.Clear();
-            SignedInText.Text = $"{login.DisplayName} • {login.Role}";
+            SignedInText.Text = $"{login.DisplayName} • {ArabicLabels.Translate(login.Role)}";
             await ShowDashboardAsync();
         }
         catch (Exception exception)
@@ -221,7 +230,7 @@ public partial class MainWindow : Window
         DailyReportBorder.Visibility = managerAccess ? Visibility.Visible : Visibility.Collapsed;
         if (!managerAccess)
             CashierTab.IsSelected = true;
-        ServerStatusText.Text = $"Connected • {_session?.ServerUrl}";
+        SetConnectionState(true);
         await RefreshDashboardAsync();
         _refreshTimer.Start();
     }
@@ -250,12 +259,11 @@ public partial class MainWindow : Window
                 await RefreshSessionsAsync();
                 await RefreshCashierAsync();
             }
-            ServerStatusText.Text = $"Connected • {_session?.ServerUrl}";
+            SetConnectionState(true);
         }
         catch (Exception exception)
         {
-            ServerStatusText.Text = "Server connection interrupted";
-            DashboardMessageText.Text = SafeMessage(exception);
+            SetConnectionState(false, SafeMessage(exception));
         }
         finally
         {
@@ -270,11 +278,13 @@ public partial class MainWindow : Window
         try
         {
             await RefreshDashboardAsync();
-            DashboardMessageText.Text = $"Updated {DateTime.Now:t}";
+            SetConnectionState(true);
+            DashboardMessageText.Text = $"تم التحديث {DateTime.Now:t}";
         }
         catch (Exception exception)
         {
-            DashboardMessageText.Text = SafeMessage(exception);
+            SetConnectionState(false, SafeMessage(exception));
+            ShowError(exception);
         }
         finally
         {
@@ -312,6 +322,7 @@ public partial class MainWindow : Window
         _devices.Clear();
         foreach (var device in devices)
             _devices.Add(new DeviceRow(device));
+        ApplySessionsToDevices();
 
         GameTargetDeviceBox.SelectedItem = selectedDeviceId is { } previousDevice
             ? _devices.FirstOrDefault(x => x.Id == previousDevice)
@@ -330,8 +341,11 @@ public partial class MainWindow : Window
         UpdateCleanupOverrideButton();
     }
 
-    private void DevicesGrid_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e) =>
+    private void DevicesGrid_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
         UpdateCleanupOverrideButton();
+        SyncSessionSelectionToDevice();
+    }
 
     private void UpdateCleanupOverrideButton()
     {
@@ -348,7 +362,7 @@ public partial class MainWindow : Window
             !device.SessionCleanupPending ||
             device.SessionCleanupStalledAtUtc is null)
         {
-            DashboardMessageText.Text = "Select a device with stalled cleanup first.";
+            DashboardMessageText.Text = "اختر جهازاً تعثّر تنظيفه أولاً.";
             return;
         }
 
@@ -365,7 +379,7 @@ public partial class MainWindow : Window
         {
             Content = new TextBlock
             {
-                Text = "I manually verified that the temporary Windows customer profile has been deleted from this PC.",
+                Text = "تحققت يدوياً من حذف ملف ويندوز المؤقت الخاص بالعميل من هذا الجهاز.",
                 TextWrapping = TextWrapping.Wrap,
                 MaxWidth = 460
             },
@@ -373,23 +387,26 @@ public partial class MainWindow : Window
         };
         var confirmButton = new Button
         {
-            Content = "Confirm profile deletion and restore device",
+            Content = "تأكيد حذف الملف وإعادة الجهاز للخدمة",
             IsDefault = true,
             IsEnabled = false,
-            Padding = new Thickness(12, 7, 12, 7),
-            Background = new SolidColorBrush(Color.FromRgb(143, 48, 56))
+            Style = (Style)FindResource("DangerButton")
         };
         var cancelButton = new Button
         {
-            Content = "Cancel",
+            Content = "إلغاء",
             IsCancel = true,
-            Padding = new Thickness(12, 7, 12, 7),
+            Style = (Style)FindResource("SecondaryButton"),
             Margin = new Thickness(8, 0, 0, 0)
         };
         var dialog = new Window
         {
-            Title = $"Resolve cleanup • {device.DisplayName}",
+            Title = $"حل مشكلة التنظيف • {device.DisplayName}",
             Owner = this,
+            FlowDirection = FlowDirection.RightToLeft,
+            Background = (Brush)FindResource("BackgroundBrush"),
+            Foreground = (Brush)FindResource("TextPrimaryBrush"),
+            FontFamily = (FontFamily)FindResource("UiFont"),
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             SizeToContent = SizeToContent.WidthAndHeight,
             ResizeMode = ResizeMode.NoResize,
@@ -400,33 +417,33 @@ public partial class MainWindow : Window
                 {
                     new TextBlock
                     {
-                        Text = "The Agent could not confirm deletion of the customer's temporary profile.",
+                        Text = "لم يتمكن الـ Agent من تأكيد حذف الملف المؤقت الخاص بالعميل.",
                         TextWrapping = TextWrapping.Wrap,
                         FontWeight = FontWeights.Bold,
                         Margin = new Thickness(0, 0, 0, 7)
                     },
                     new TextBlock
                     {
-                        Text = $"Last error: {device.CleanupError ?? "No error details were reported."}",
+                        Text = $"آخر خطأ: {device.CleanupError ?? "لم يتم الإبلاغ عن تفاصيل الخطأ."}",
                         TextWrapping = TextWrapping.Wrap,
                         MaxWidth = 480,
                         Margin = new Thickness(0, 0, 0, 12)
                     },
                     new TextBlock
                     {
-                        Text = "Do not continue until you have physically checked the PC and manually deleted the temporary profile if it still exists.",
+                        Text = "لا تتابع قبل أن تفحص الجهاز بنفسك وتحذف الملف المؤقت يدوياً إن كان لا يزال موجوداً.",
                         TextWrapping = TextWrapping.Wrap,
                         MaxWidth = 480,
-                        Foreground = Brushes.DarkRed,
+                        Foreground = (Brush)FindResource("DangerBrush"),
                         Margin = new Thickness(0, 0, 0, 8)
                     },
-                    new TextBlock { Text = "Reason (10–500 characters):", Margin = new Thickness(0, 0, 0, 4) },
+                    new TextBlock { Text = "السبب (من 10 إلى 500 حرف):", Margin = new Thickness(0, 0, 0, 4) },
                     reasonBox,
                     verifiedBox,
                     new StackPanel
                     {
                         Orientation = Orientation.Horizontal,
-                        HorizontalAlignment = HorizontalAlignment.Right,
+                        HorizontalAlignment = HorizontalAlignment.Left,
                         Children = { confirmButton, cancelButton }
                     }
                 }
@@ -454,11 +471,11 @@ public partial class MainWindow : Window
             await RefreshDevicesAsync();
             await RefreshAuditAsync();
             DashboardMessageText.Text =
-                $"{device.DisplayName} restored after manual profile-deletion verification. The override was recorded in the audit log.";
+                $"تمت إعادة {device.DisplayName} للخدمة بعد التحقق اليدوي من حذف الملف المؤقت. سُجّل هذا الإجراء في سجل العمليات.";
         }
         catch (Exception exception)
         {
-            DashboardMessageText.Text = SafeMessage(exception);
+            ShowError(exception);
         }
         finally
         {
@@ -477,11 +494,11 @@ public partial class MainWindow : Window
         CustomersGrid.SelectedItem = selectedId is { } id
             ? _customers.FirstOrDefault(x => x.CustomerId == id)
             : null;
-        CustomerListStatusText.Text = $"{_customers.Count:N0} saved customer(s)";
+        CustomerListStatusText.Text = $"{_customers.Count:N0} عميل محفوظ";
         if (CustomersGrid.SelectedItem is null)
         {
             _customerHistory.Clear();
-            CustomerHistoryTitleText.Text = "Select a customer to view their history";
+            CustomerHistoryTitleText.Text = "اختر عميلاً لعرض سجل جلساته";
         }
     }
 
@@ -496,7 +513,7 @@ public partial class MainWindow : Window
             foreach (var session in history.Sessions)
                 _customerHistory.Add(session);
             CustomerHistoryTitleText.Text =
-                $"{history.Name} • {history.PhoneNumber ?? "No phone"} • {history.Sessions.Count:N0} session(s)";
+                $"{history.Name} • {history.PhoneNumber ?? "بدون رقم هاتف"} • {history.Sessions.Count:N0} جلسة";
         }
         catch (Exception exception)
         {
@@ -508,6 +525,7 @@ public partial class MainWindow : Window
     {
         if (_api is null) return;
         var sessions = await _api.GetOpenSessionsAsync();
+        var previousSessionId = (SessionsGrid.SelectedItem as SessionRow)?.SessionId;
         var activeIds = sessions.Select(x => x.SessionId).ToHashSet();
         foreach (var session in sessions)
         {
@@ -555,7 +573,7 @@ public partial class MainWindow : Window
                      _alertedSessionSchedules.TryGetValue(session.SessionId, out var alertedSchedule) &&
                      alertedSchedule == savedSchedule)
             {
-                _sessionAlerts.Add(new SessionExpiryAlertRow(session, DateTimeOffset.Now, "Previously alerted"));
+                _sessionAlerts.Add(new SessionExpiryAlertRow(session, DateTimeOffset.Now, "تم التنبيه سابقاً"));
             }
         }
 
@@ -570,6 +588,7 @@ public partial class MainWindow : Window
                 _sessionAlerts.Remove(alert);
         }
 
+        _latestSessions = sessions.ToList();
         _sessions.Clear();
         foreach (var session in sessions)
             _sessions.Add(new SessionRow(session));
@@ -577,9 +596,8 @@ public partial class MainWindow : Window
         SessionAlertsEmptyText.Visibility = _sessionAlerts.Count == 0
             ? Visibility.Visible
             : Visibility.Collapsed;
-        var alertByDevice = _sessionAlerts.ToDictionary(x => x.DeviceId);
-        foreach (var device in _devices)
-            device.SetExpiryAlert(alertByDevice.TryGetValue(device.Id, out var alert) ? alert : null);
+        ApplySessionsToDevices();
+        RestoreSessionSelection(previousSessionId);
     }
 
     private async Task RefreshCashierAsync()
@@ -588,12 +606,12 @@ public partial class MainWindow : Window
 
         var shift = await _api.GetCurrentShiftAsync();
         CashierShiftStatusText.Text = shift.IsOpen
-            ? $"OPEN • {shift.OpenedAtUtc?.ToLocalTime():g}"
-            : "NO OPEN SHIFT";
+            ? $"مفتوحة • {shift.OpenedAtUtc?.ToLocalTime():g}"
+            : "لا توجد وردية مفتوحة";
         CashierShiftSummaryText.Text = shift.IsOpen
-            ? $"Opened by {shift.OpenedBy}. Expected drawer: {FromMinorUnits(shift.ExpectedCashMinor)} EGP " +
-              $"(cash sales {FromMinorUnits(shift.CashPaymentsMinor)} − cash expenses {FromMinorUnits(shift.CashExpensesMinor)} + float {FromMinorUnits(shift.OpeningFloatMinor)})."
-            : "Open a shift before receiving payments or recording expenses.";
+            ? $"فتحها {shift.OpenedBy}. المتوقع في الدرج: {FromMinorUnits(shift.ExpectedCashMinor)} ج.م " +
+              $"(مبيعات نقدية {FromMinorUnits(shift.CashPaymentsMinor)} − مصروفات نقدية {FromMinorUnits(shift.CashExpensesMinor)} + عهدة البداية {FromMinorUnits(shift.OpeningFloatMinor)})."
+            : "افتح وردية قبل استلام المدفوعات أو تسجيل المصروفات.";
         OpenShiftButton.IsEnabled = !shift.IsOpen;
         CloseShiftButton.IsEnabled = shift.IsOpen;
         CheckoutButton.IsEnabled = shift.IsOpen;
@@ -611,7 +629,7 @@ public partial class MainWindow : Window
             UnpaidSessionsGrid.SelectedIndex = 0;
 
         if (_unpaidSessions.Count == 0)
-            CheckoutSelectionText.Text = "No completed unpaid sessions.";
+            CheckoutSelectionText.Text = "لا توجد جلسات منتهية بانتظار التحصيل.";
     }
 
     private async Task RefreshInvoicesAsync()
@@ -635,8 +653,8 @@ public partial class MainWindow : Window
         RefundInvoiceButton.IsEnabled = actionable && !_busy;
         CancelInvoiceButton.IsEnabled = actionable && !_busy;
         InvoiceSelectionText.Text = selected is null
-            ? "Select a paid invoice."
-            : $"{selected.InvoiceNumber} • {selected.DeviceName} • {selected.AmountText} EGP • {selected.Status}";
+            ? "اختر فاتورة مدفوعة."
+            : $"{selected.InvoiceNumber} • {selected.DeviceName} • {selected.AmountText} ج.م • {ArabicLabels.Translate(selected.Status)}";
     }
 
     private void InvoicesGrid_SelectionChanged(object sender, SelectionChangedEventArgs e) =>
@@ -662,21 +680,20 @@ public partial class MainWindow : Window
         if (_busy || _api is null) return;
         if (InvoicesGrid.SelectedItem is not InvoiceRow selected || selected.Status != "Paid")
         {
-            InvoiceAdjustmentStatusText.Text = "Select a paid invoice first.";
+            InvoiceAdjustmentStatusText.Text = "اختر فاتورة مدفوعة أولاً.";
             return;
         }
 
         var reason = InvoiceAdjustmentReasonBox.Text.Trim();
         if (reason.Length is < 3 or > 500)
         {
-            InvoiceAdjustmentStatusText.Text = "Enter a reason between 3 and 500 characters.";
+            InvoiceAdjustmentStatusText.Text = "اكتب سبباً من 3 إلى 500 حرف.";
             return;
         }
 
-        var action = refund ? "refund" : "cancel";
-        if (MessageBox.Show(
-                $"Are you sure you want to {action} invoice {selected.InvoiceNumber} for {selected.AmountText} EGP?\nReason: {reason}",
-                refund ? "Confirm invoice refund" : "Confirm invoice cancellation",
+        if (GdMessageBox.Show(this, 
+                $"هل أنت متأكد من {(refund ? "استرداد" : "إلغاء")} الفاتورة {selected.InvoiceNumber} بمبلغ {selected.AmountText} ج.م؟\nالسبب: {reason}",
+                refund ? "تأكيد استرداد الفاتورة" : "تأكيد إلغاء الفاتورة",
                 MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
 
@@ -688,8 +705,8 @@ public partial class MainWindow : Window
                 : await _api.CancelInvoiceAsync(selected.InvoiceNumber, reason);
             InvoiceAdjustmentReasonBox.Clear();
             InvoiceAdjustmentStatusText.Text = refund
-                ? $"Invoice refunded. {result.InvoiceNumber} • {FromMinorUnits(result.AmountMinor)} EGP."
-                : $"Invoice cancelled. {result.InvoiceNumber}.";
+                ? $"تم استرداد الفاتورة {result.InvoiceNumber} • {FromMinorUnits(result.AmountMinor)} ج.م."
+                : $"تم إلغاء الفاتورة {result.InvoiceNumber}.";
             await RefreshInvoicesAsync();
             await RefreshAuditAsync();
             await RefreshCashierAsync();
@@ -726,7 +743,7 @@ public partial class MainWindow : Window
 
         if (GameCatalogGrid.SelectedItem is not GameRow game)
         {
-            SaveGameButton.Content = "Create game";
+            SaveGameButton.Content = "إنشاء لعبة";
             return;
         }
 
@@ -735,7 +752,7 @@ public partial class MainWindow : Window
         GameDescriptionBox.Text = game.Description;
         GameSortOrderBox.Text = game.SortOrder.ToString(CultureInfo.InvariantCulture);
         GameEnabledCheckBox.IsChecked = game.IsEnabled;
-        SaveGameButton.Content = "Save changes";
+        SaveGameButton.Content = "حفظ التعديلات";
         await LoadSelectedGameInstallationAsync();
         await RefreshGameDepotAsync();
     }
@@ -770,8 +787,8 @@ public partial class MainWindow : Window
             GameCustomerDataReviewStatusText.Text =
                 installation?.CustomerDataIsolationVerified == true &&
                 installation.CustomerDataReviewedAtUtc is { } reviewedAt
-                    ? $"Verified on {reviewedAt.LocalDateTime:yyyy-MM-dd HH:mm} (this PC)"
-                    : "Blocked: review this game's saves and caches on this PC before customer launch.";
+                    ? $"تمت المراجعة في {reviewedAt.LocalDateTime:yyyy-MM-dd HH:mm} (على هذا الجهاز)"
+                    : "محظور: راجع ملفات الحفظ والكاش الخاصة باللعبة على هذا الجهاز قبل تشغيلها للعملاء.";
         }
         catch (Exception exception)
         {
@@ -787,7 +804,7 @@ public partial class MainWindow : Window
         GameCustomerDataIsolationVerifiedCheckBox.IsChecked = false;
         GameCustomerDataReviewNotesBox.Clear();
         GameCustomerDataReviewStatusText.Text =
-            "Launch settings changed. Save them, inspect the game's data paths again, then approve a fresh review.";
+            "تغيّرت إعدادات التشغيل. احفظها، وافحص مسارات بيانات اللعبة مرة أخرى، ثم اعتمد مراجعة جديدة.";
     }
 
     private async void SaveGameButton_Click(object sender, RoutedEventArgs e)
@@ -796,7 +813,7 @@ public partial class MainWindow : Window
         if (!int.TryParse(GameSortOrderBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sortOrder) ||
             sortOrder < 0)
         {
-            GameEditorMessageText.Text = "Sort order must be a non-negative whole number.";
+            GameEditorMessageText.Text = "ترتيب العرض يجب أن يكون عدداً صحيحاً صفراً أو أكبر.";
             return;
         }
 
@@ -812,7 +829,7 @@ public partial class MainWindow : Window
                     GameCategoryBox.Text.Trim(),
                     sortOrder,
                     GameEnabledCheckBox.IsChecked == true);
-                GameEditorMessageText.Text = "Game created.";
+                GameEditorMessageText.Text = "تم إنشاء اللعبة.";
             }
             else
             {
@@ -823,7 +840,7 @@ public partial class MainWindow : Window
                     GameCategoryBox.Text.Trim(),
                     sortOrder,
                     GameEnabledCheckBox.IsChecked == true);
-                GameEditorMessageText.Text = "Game details saved.";
+                GameEditorMessageText.Text = "تم حفظ بيانات اللعبة.";
             }
 
             await RefreshGamesAsync();
@@ -844,7 +861,7 @@ public partial class MainWindow : Window
         {
             _gameReleases.Clear();
             _gameDeployments.Clear();
-            GameDepotStatusText.Text = "Select a game to manage releases.";
+            GameDepotStatusText.Text = "اختر لعبة لإدارة إصداراتها.";
             return;
         }
 
@@ -861,8 +878,8 @@ public partial class MainWindow : Window
                 _gameDeployments.Add(deployment);
 
             GameDepotStatusText.Text = _gameReleases.Count == 0
-                ? "No published releases yet. Upload a ZIP package once, then distribute it to all configured PCs."
-                : $"{_gameReleases.Count} published release(s) • {_gameDeployments.Count(x => x.Status == "Completed")} completed deployment(s) • {_gameDeployments.Count(x => x.Status is "Queued" or "Downloading")} pending.";
+                ? "لا توجد إصدارات منشورة بعد. ارفع حزمة ZIP مرة واحدة ثم وزّعها على كل الأجهزة المهيأة."
+                : $"{_gameReleases.Count} إصدار منشور • {_gameDeployments.Count(x => x.Status == "Completed")} توزيع مكتمل • {_gameDeployments.Count(x => x.Status is "Queued" or "Downloading")} قيد الانتظار.";
         }
         catch (Exception exception)
         {
@@ -874,8 +891,8 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "Select game update package",
-            Filter = "ZIP game packages (*.zip)|*.zip",
+            Title = "اختر حزمة تحديث اللعبة",
+            Filter = "حزم الألعاب ZIP (*.zip)|*.zip",
             CheckFileExists = true,
             Multiselect = false
         };
@@ -891,21 +908,21 @@ public partial class MainWindow : Window
 
         if (GameCatalogGrid.SelectedItem is not GameRow game)
         {
-            GameDepotStatusText.Text = "Select a game before uploading a release.";
+            GameDepotStatusText.Text = "اختر لعبة قبل رفع إصدار.";
             return;
         }
 
         var version = GameReleaseVersionBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(version))
         {
-            GameDepotStatusText.Text = "Enter a version such as 1.2.0.";
+            GameDepotStatusText.Text = "أدخل رقم إصدار مثل 1.2.0.";
             return;
         }
 
         var packagePath = GameReleasePackagePathBox.Text.Trim();
         if (!File.Exists(packagePath))
         {
-            GameDepotStatusText.Text = "Choose an existing ZIP package.";
+            GameDepotStatusText.Text = "اختر ملف ZIP موجوداً.";
             return;
         }
 
@@ -913,14 +930,14 @@ public partial class MainWindow : Window
             ?? "stable";
 
         SetBusy(true);
-        GameDepotStatusText.Text = "Uploading the release to the central server...";
+        GameDepotStatusText.Text = "جارٍ رفع الإصدار إلى الخادم المركزي...";
         try
         {
             var release = await _api.UploadGameReleaseAsync(game.GameId, version, channel, packagePath);
-            GameDepotStatusText.Text = $"Version {release.Version} uploaded and verified. Queueing all configured PCs...";
+            GameDepotStatusText.Text = $"تم رفع الإصدار {release.Version} والتحقق منه. جارٍ جدولة التوزيع على كل الأجهزة المهيأة...";
             var deployments = await _api.DeployGameReleaseAsync(game.GameId, release.ReleaseId);
             await RefreshGameDepotAsync();
-            GameDepotStatusText.Text = $"Version {release.Version} published. Distribution queued for {deployments.Count} PC(s). The Agent installs it when each PC is idle.";
+            GameDepotStatusText.Text = $"تم نشر الإصدار {release.Version}. جُدول التوزيع على {deployments.Count} جهاز، وسيثبّته الـ Agent عندما يكون كل جهاز خاملاً.";
         }
         catch (Exception exception)
         {
@@ -940,7 +957,7 @@ public partial class MainWindow : Window
         if (GameCatalogGrid.SelectedItem is not GameRow game ||
             GameReleasesListBox.SelectedItem is not CyberGameReleaseView release)
         {
-            GameDepotStatusText.Text = "Select a game and one of its published releases.";
+            GameDepotStatusText.Text = "اختر لعبة وأحد إصداراتها المنشورة.";
             return;
         }
 
@@ -949,7 +966,7 @@ public partial class MainWindow : Window
         {
             var deployments = await _api.DeployGameReleaseAsync(game.GameId, release.ReleaseId);
             await RefreshGameDepotAsync();
-            GameDepotStatusText.Text = $"Version {release.Version} queued for {deployments.Count} configured PC(s).";
+            GameDepotStatusText.Text = $"تمت جدولة الإصدار {release.Version} على {deployments.Count} جهاز مهيأ.";
         }
         catch (Exception exception)
         {
@@ -966,12 +983,12 @@ public partial class MainWindow : Window
         if (_busy || _api is null) return;
         if (GameCatalogGrid.SelectedItem is not GameRow game)
         {
-            GameEditorMessageText.Text = "Select a game before configuring its installation.";
+            GameEditorMessageText.Text = "اختر لعبة قبل إعداد تثبيتها.";
             return;
         }
         if (GameTargetDeviceBox.SelectedItem is not DeviceRow device)
         {
-            GameEditorMessageText.Text = "Select a target PC.";
+            GameEditorMessageText.Text = "اختر الجهاز المستهدف.";
             return;
         }
 
@@ -994,8 +1011,8 @@ public partial class MainWindow : Window
             await LoadSelectedGameInstallationAsync();
             GameEditorMessageText.Text =
                 GameCustomerDataIsolationVerifiedCheckBox.IsChecked == true
-                    ? $"Installation saved for {device.DisplayName}; its customer-data review is active."
-                    : $"Installation saved for {device.DisplayName}. Customer launches remain blocked until this PC's privacy review is completed.";
+                    ? $"تم حفظ إعداد التثبيت لـ {device.DisplayName}، ومراجعة خصوصية بيانات العملاء مفعّلة."
+                    : $"تم حفظ إعداد التثبيت لـ {device.DisplayName}. يظل تشغيل اللعبة للعملاء محظوراً حتى تكتمل مراجعة الخصوصية لهذا الجهاز.";
         }
         catch (Exception exception)
         {
@@ -1017,11 +1034,11 @@ public partial class MainWindow : Window
             .ToString(CultureInfo.InvariantCulture);
 
         PricingStatusText.Text = pricing.IsConfigured
-            ? "Pricing is configured. Sessions can be started."
-            : "Set an hourly rate greater than zero before starting sessions.";
+            ? "التسعير مضبوط. يمكن بدء الجلسات."
+            : "حدد سعر ساعة أكبر من صفر قبل بدء الجلسات.";
         PricingStatusText.Foreground = pricing.IsConfigured
-            ? (System.Windows.Media.Brush)FindResource("SecondaryBrush")
-            : System.Windows.Media.Brushes.OrangeRed;
+            ? (Brush)FindResource("TextSecondaryBrush")
+            : (Brush)FindResource("WarningBrush");
     }
 
     private void SaveExpiryAlertSettingButton_Click(object sender, RoutedEventArgs e)
@@ -1029,7 +1046,7 @@ public partial class MainWindow : Window
         if (!int.TryParse(ExpiryAlertLeadMinutesBox.Text, NumberStyles.None,
                 CultureInfo.InvariantCulture, out var minutes) || minutes is < 0 or > 60)
         {
-            ExpiryAlertSettingStatusText.Text = "Enter a whole number from 0 to 60. Zero disables warnings.";
+            ExpiryAlertSettingStatusText.Text = "أدخل عدداً صحيحاً من 0 إلى 60. الصفر يعطّل التنبيهات.";
             return;
         }
 
@@ -1038,13 +1055,13 @@ public partial class MainWindow : Window
             _preferencesStore.SaveExpiryAlertLeadMinutes(minutes);
             _expiryAlertLeadMinutes = minutes;
             ExpiryAlertSettingStatusText.Text = minutes == 0
-                ? "Warnings disabled"
-                : $"Saved • {minutes} min before session end";
-            DashboardMessageText.Text = "Session expiry alert setting saved.";
+                ? "التنبيهات معطّلة"
+                : $"تم الحفظ • قبل نهاية الجلسة بـ {minutes} دقيقة";
+            DashboardMessageText.Text = "تم حفظ إعداد تنبيه انتهاء الجلسة.";
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            ExpiryAlertSettingStatusText.Text = "Could not save this setting on the current PC.";
+            ExpiryAlertSettingStatusText.Text = "تعذر حفظ هذا الإعداد على هذا الجهاز.";
         }
     }
 
@@ -1056,15 +1073,15 @@ public partial class MainWindow : Window
         {
             if (!decimal.TryParse(HourlyRateBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var hourlyRate) ||
                 hourlyRate <= 0)
-                throw new InvalidOperationException("Enter a valid hourly rate greater than zero.");
+                throw new InvalidOperationException("أدخل سعر ساعة صحيحاً أكبر من صفر.");
 
             if (!decimal.TryParse(MinimumChargeBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var minimumCharge) ||
                 minimumCharge < 0)
-                throw new InvalidOperationException("Enter a valid non-negative minimum charge.");
+                throw new InvalidOperationException("أدخل حداً أدنى للحساب صحيحاً (صفر أو أكبر).");
 
             if (!int.TryParse(RoundingMinutesBox.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var roundingMinutes) ||
                 roundingMinutes is < 1 or > 60)
-                throw new InvalidOperationException("Rounding must be between 1 and 60 minutes.");
+                throw new InvalidOperationException("التقريب يجب أن يكون من 1 إلى 60 دقيقة.");
 
             await _api.UpdatePricingAsync(
                 ToMinorUnits(hourlyRate),
@@ -1073,11 +1090,11 @@ public partial class MainWindow : Window
                 "Nearest");
 
             await RefreshPricingAsync();
-            DashboardMessageText.Text = "Pricing saved successfully.";
+            DashboardMessageText.Text = "تم حفظ التسعير بنجاح.";
         }
         catch (Exception exception)
         {
-            DashboardMessageText.Text = SafeMessage(exception);
+            ShowError(exception);
         }
         finally
         {
@@ -1091,7 +1108,7 @@ public partial class MainWindow : Window
         if (!decimal.TryParse(OpeningFloatBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var openingFloat) ||
             openingFloat < 0)
         {
-            ExpenseStatusText.Text = "Enter a valid opening float.";
+            ShowToast("أدخل عهدة بداية صحيحة.", "Warning");
             return;
         }
 
@@ -1100,11 +1117,11 @@ public partial class MainWindow : Window
         {
             await _api.OpenShiftAsync(ToMinorUnits(openingFloat));
             await RefreshCashierAsync();
-            DashboardMessageText.Text = "Cashier shift opened.";
+            DashboardMessageText.Text = "تم فتح وردية الكاشير.";
         }
         catch (Exception exception)
         {
-            DashboardMessageText.Text = SafeMessage(exception);
+            ShowError(exception);
         }
         finally
         {
@@ -1118,13 +1135,13 @@ public partial class MainWindow : Window
         if (!decimal.TryParse(CountedCashBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var countedCash) ||
             countedCash < 0)
         {
-            DashboardMessageText.Text = "Enter the actual cash counted in the drawer.";
+            DashboardMessageText.Text = "أدخل النقدية الفعلية التي عددتها في الدرج.";
             return;
         }
 
-        if (MessageBox.Show(
-                "Close the current shift using the cash amount you counted? This cannot be undone.",
-                "Close cashier shift",
+        if (GdMessageBox.Show(this, 
+                "إغلاق الوردية الحالية بالمبلغ الذي عددته؟ لا يمكن التراجع عن هذا الإجراء.",
+                "إغلاق وردية الكاشير",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
@@ -1135,12 +1152,12 @@ public partial class MainWindow : Window
             var closed = await _api.CloseShiftAsync(ToMinorUnits(countedCash));
             var difference = closed.CashDifferenceMinor.GetValueOrDefault();
             DashboardMessageText.Text =
-                $"Shift closed. Drawer difference: {FromMinorUnits(difference)} EGP.";
+                $"تم إغلاق الوردية. فرق الدرج: {FromMinorUnits(difference)} ج.م.";
             await RefreshCashierAsync();
         }
         catch (Exception exception)
         {
-            DashboardMessageText.Text = SafeMessage(exception);
+            ShowError(exception);
         }
         finally
         {
@@ -1154,7 +1171,7 @@ public partial class MainWindow : Window
             return;
 
         CheckoutSelectionText.Text =
-            $"{selected.DeviceName} • {selected.ActiveText} played • {selected.AmountText} EGP due.";
+            $"{selected.DeviceName} • مدة اللعب {selected.ActiveText} • المستحق {selected.AmountText} ج.م.";
         ReceivedAmountBox.Text = selected.AmountValue.ToString("0.00", CultureInfo.CurrentCulture);
     }
 
@@ -1163,21 +1180,21 @@ public partial class MainWindow : Window
         if (_busy || _api is null) return;
         if (UnpaidSessionsGrid.SelectedItem is not UnpaidSessionRow selected)
         {
-            ReceiptStatusText.Text = "Select a completed unpaid session first.";
+            ReceiptStatusText.Text = "اختر جلسة منتهية بانتظار التحصيل أولاً.";
             return;
         }
 
         if (!decimal.TryParse(ReceivedAmountBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var received) ||
             received < 0)
         {
-            ReceiptStatusText.Text = "Enter a valid received amount.";
+            ReceiptStatusText.Text = "أدخل مبلغاً مستلماً صحيحاً.";
             return;
         }
 
         var method = (PaymentMethodBox.SelectedItem as System.Windows.Controls.ComboBoxItem)?.Content?.ToString() ?? "Cash";
-        if (MessageBox.Show(
-                $"Collect {FromMinorUnits(selected.AmountMinor)} EGP for {selected.DeviceName} by {method}?",
-                "Confirm checkout",
+        if (GdMessageBox.Show(this, 
+                $"تحصيل {FromMinorUnits(selected.AmountMinor)} ج.م عن {selected.DeviceName} ({ArabicLabels.Translate(method)})؟",
+                "تأكيد التحصيل",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
@@ -1191,8 +1208,8 @@ public partial class MainWindow : Window
             InvoiceNumberBox.Text = invoice.InvoiceNumber;
             PrintInvoiceButton.IsEnabled = true;
             ReceiptStatusText.Text =
-                $"Invoice {invoice.InvoiceNumber}\nPaid: {FromMinorUnits(invoice.AmountMinor)} EGP • " +
-                $"Received: {FromMinorUnits(invoice.ReceivedMinor)} EGP • Change: {FromMinorUnits(invoice.ChangeMinor)} EGP";
+                $"الفاتورة {invoice.InvoiceNumber}\nالمدفوع: {FromMinorUnits(invoice.AmountMinor)} ج.م • " +
+                $"المستلم: {FromMinorUnits(invoice.ReceivedMinor)} ج.م • الباقي: {FromMinorUnits(invoice.ChangeMinor)} ج.م";
             await RefreshCashierAsync();
         }
         catch (Exception exception)
@@ -1212,7 +1229,7 @@ public partial class MainWindow : Window
         var invoiceNumber = InvoiceNumberBox.Text.Trim();
         if (string.IsNullOrWhiteSpace(invoiceNumber))
         {
-            ReceiptStatusText.Text = "Enter an invoice number to retrieve it.";
+            ReceiptStatusText.Text = "أدخل رقم الفاتورة لاسترجاعها.";
             return;
         }
 
@@ -1222,8 +1239,8 @@ public partial class MainWindow : Window
             _lastInvoice = await _api.GetInvoiceAsync(invoiceNumber);
             PrintInvoiceButton.IsEnabled = true;
             ReceiptStatusText.Text =
-                $"Invoice {_lastInvoice.InvoiceNumber}\nPaid: {FromMinorUnits(_lastInvoice.AmountMinor)} EGP • " +
-                $"Method: {_lastInvoice.PaymentMethod} • Cashier: {_lastInvoice.CashierDisplayName}";
+                $"الفاتورة {_lastInvoice.InvoiceNumber}\nالمدفوع: {FromMinorUnits(_lastInvoice.AmountMinor)} ج.م • " +
+                $"طريقة الدفع: {ArabicLabels.Translate(_lastInvoice.PaymentMethod)} • الكاشير: {_lastInvoice.CashierDisplayName}";
         }
         catch (Exception exception)
         {
@@ -1241,7 +1258,7 @@ public partial class MainWindow : Window
     {
         if (_lastInvoice is null)
         {
-            ReceiptStatusText.Text = "Load or create an invoice before printing.";
+            ReceiptStatusText.Text = "حمّل فاتورة أو أنشئ واحدة قبل الطباعة.";
             return;
         }
 
@@ -1256,7 +1273,8 @@ public partial class MainWindow : Window
         {
             PagePadding = new Thickness(28),
             ColumnWidth = double.PositiveInfinity,
-            FontFamily = new FontFamily("Consolas"),
+            FontFamily = new FontFamily("Segoe UI, Tahoma"),
+            FlowDirection = FlowDirection.RightToLeft,
             FontSize = 12
         };
 
@@ -1267,28 +1285,28 @@ public partial class MainWindow : Window
             FontWeight = FontWeights.Bold,
             Margin = new Thickness(0, 0, 0, 4)
         });
-        document.Blocks.Add(new Paragraph(new Run("SESSION PAYMENT RECEIPT"))
+        document.Blocks.Add(new Paragraph(new Run("إيصال دفع جلسة"))
         {
             TextAlignment = TextAlignment.Center,
             FontSize = 11,
             Margin = new Thickness(0, 0, 0, 16)
         });
-        document.Blocks.Add(new Paragraph(new Run($"Invoice: {invoice.InvoiceNumber}")));
-        document.Blocks.Add(new Paragraph(new Run($"Date: {invoice.PaidAtUtc.ToLocalTime():g}")));
-        document.Blocks.Add(new Paragraph(new Run($"Device: {invoice.DeviceName}")));
-        document.Blocks.Add(new Paragraph(new Run($"Session: {invoice.SessionStartedAtUtc.ToLocalTime():g} - {invoice.SessionEndedAtUtc.ToLocalTime():g}")));
-        document.Blocks.Add(new Paragraph(new Run($"Play time: {durationText}")));
-        document.Blocks.Add(new Paragraph(new Run($"Payment: {invoice.PaymentMethod}")));
-        document.Blocks.Add(new Paragraph(new Run($"Amount: {FromMinorUnits(invoice.AmountMinor):N2} EGP"))
+        document.Blocks.Add(new Paragraph(new Run($"الفاتورة: {invoice.InvoiceNumber}")));
+        document.Blocks.Add(new Paragraph(new Run($"التاريخ: {invoice.PaidAtUtc.ToLocalTime():g}")));
+        document.Blocks.Add(new Paragraph(new Run($"الجهاز: {invoice.DeviceName}")));
+        document.Blocks.Add(new Paragraph(new Run($"الجلسة: {invoice.SessionStartedAtUtc.ToLocalTime():g} - {invoice.SessionEndedAtUtc.ToLocalTime():g}")));
+        document.Blocks.Add(new Paragraph(new Run($"مدة اللعب: {durationText}")));
+        document.Blocks.Add(new Paragraph(new Run($"طريقة الدفع: {ArabicLabels.Translate(invoice.PaymentMethod)}")));
+        document.Blocks.Add(new Paragraph(new Run($"المبلغ: {FromMinorUnits(invoice.AmountMinor):N2} ج.م"))
         {
             FontSize = 15,
             FontWeight = FontWeights.Bold,
             Margin = new Thickness(0, 12, 0, 4)
         });
-        document.Blocks.Add(new Paragraph(new Run($"Received: {FromMinorUnits(invoice.ReceivedMinor):N2} EGP")));
-        document.Blocks.Add(new Paragraph(new Run($"Change: {FromMinorUnits(invoice.ChangeMinor):N2} EGP")));
-        document.Blocks.Add(new Paragraph(new Run($"Cashier: {invoice.CashierDisplayName}")));
-        document.Blocks.Add(new Paragraph(new Run("Thank you."))
+        document.Blocks.Add(new Paragraph(new Run($"المستلم: {FromMinorUnits(invoice.ReceivedMinor):N2} ج.م")));
+        document.Blocks.Add(new Paragraph(new Run($"الباقي: {FromMinorUnits(invoice.ChangeMinor):N2} ج.م")));
+        document.Blocks.Add(new Paragraph(new Run($"الكاشير: {invoice.CashierDisplayName}")));
+        document.Blocks.Add(new Paragraph(new Run("شكراً لزيارتكم."))
         {
             TextAlignment = TextAlignment.Center,
             Margin = new Thickness(0, 18, 0, 0)
@@ -1305,7 +1323,7 @@ public partial class MainWindow : Window
         if (!decimal.TryParse(ExpenseAmountBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var amount) ||
             amount <= 0)
         {
-            ExpenseStatusText.Text = "Enter an expense amount greater than zero.";
+            ExpenseStatusText.Text = "أدخل مبلغ مصروف أكبر من صفر.";
             return;
         }
 
@@ -1315,7 +1333,7 @@ public partial class MainWindow : Window
         try
         {
             var expense = await _api.AddExpenseAsync(description, method, ToMinorUnits(amount));
-            ExpenseStatusText.Text = $"Recorded {expense.Description}: {FromMinorUnits(expense.AmountMinor)} EGP.";
+            ExpenseStatusText.Text = $"تم تسجيل المصروف «{expense.Description}»: {FromMinorUnits(expense.AmountMinor)} ج.م.";
             ExpenseDescriptionBox.Clear();
             ExpenseAmountBox.Text = "0";
             await RefreshCashierAsync();
@@ -1337,7 +1355,7 @@ public partial class MainWindow : Window
             PeriodToDatePicker.SelectedDate is not { } toDate ||
             toDate.Date < fromDate.Date)
         {
-            PeriodReportSummaryText.Text = "Choose a valid date range (from date must not be after to date).";
+            PeriodReportSummaryText.Text = "اختر نطاق تواريخ صحيحاً (تاريخ البداية لا يجب أن يكون بعد تاريخ النهاية).";
             return;
         }
 
@@ -1353,10 +1371,10 @@ public partial class MainWindow : Window
 
             PeriodReportSummaryText.Text =
                 $"{report.FromDate:dd/MM/yyyy} – {report.ToDate:dd/MM/yyyy}  •  " +
-                $"Revenue: {FromMinorUnits(report.TotalRevenueMinor):N2} EGP  •  " +
-                $"Refunds: {FromMinorUnits(report.TotalRefundsMinor):N2} EGP  •  " +
-                $"Net: {FromMinorUnits(report.NetRevenueMinor):N2} EGP  •  " +
-                $"Sessions: {report.SessionsCount:N0}";
+                $"الإيراد: {FromMinorUnits(report.TotalRevenueMinor):N2} ج.م  •  " +
+                $"المرتجعات: {FromMinorUnits(report.TotalRefundsMinor):N2} ج.م  •  " +
+                $"الصافي: {FromMinorUnits(report.NetRevenueMinor):N2} ج.م  •  " +
+                $"الجلسات: {report.SessionsCount:N0}";
         }
         catch (Exception exception)
         {
@@ -1374,14 +1392,14 @@ public partial class MainWindow : Window
     {
         if (_periodReport is not { } report)
         {
-            PeriodReportSummaryText.Text = "Load a period report before exporting.";
+            PeriodReportSummaryText.Text = "اعرض تقرير الفترة قبل التصدير.";
             return;
         }
 
         var dialog = new SaveFileDialog
         {
-            Title = "Export period summary",
-            Filter = "CSV files (*.csv)|*.csv",
+            Title = "تصدير ملخص الفترة",
+            Filter = "ملفات CSV (*.csv)|*.csv",
             FileName = $"cyber-report-{report.FromDate:yyyyMMdd}-{report.ToDate:yyyyMMdd}.csv",
             DefaultExt = ".csv",
             AddExtension = true
@@ -1401,7 +1419,7 @@ public partial class MainWindow : Window
         try
         {
             File.WriteAllText(dialog.FileName, csv + Environment.NewLine, new System.Text.UTF8Encoding(true));
-            PeriodReportSummaryText.Text = $"Summary exported to {dialog.FileName}";
+            PeriodReportSummaryText.Text = $"تم تصدير الملخص إلى {dialog.FileName}";
         }
         catch (Exception exception)
         {
@@ -1413,14 +1431,14 @@ public partial class MainWindow : Window
     {
         if (_periodReport is not { } report)
         {
-            PeriodReportSummaryText.Text = "Load a period report before exporting.";
+            PeriodReportSummaryText.Text = "اعرض تقرير الفترة قبل التصدير.";
             return;
         }
 
         var dialog = new SaveFileDialog
         {
-            Title = "Export device report",
-            Filter = "CSV files (*.csv)|*.csv",
+            Title = "تصدير تقرير الأجهزة",
+            Filter = "ملفات CSV (*.csv)|*.csv",
             FileName = $"cyber-devices-{report.FromDate:yyyyMMdd}-{report.ToDate:yyyyMMdd}.csv",
             DefaultExt = ".csv",
             AddExtension = true
@@ -1437,7 +1455,7 @@ public partial class MainWindow : Window
         {
             File.WriteAllText(dialog.FileName, string.Join(Environment.NewLine, rows) + Environment.NewLine,
                 new System.Text.UTF8Encoding(true));
-            PeriodReportSummaryText.Text = $"Device report exported to {dialog.FileName}";
+            PeriodReportSummaryText.Text = $"تم تصدير تقرير الأجهزة إلى {dialog.FileName}";
         }
         catch (Exception exception)
         {
@@ -1460,7 +1478,7 @@ public partial class MainWindow : Window
         if (_busy || _api is null) return;
         if (DailyReportDatePicker.SelectedDate is not { } selectedDate)
         {
-            DailyReportText.Text = "Choose a report date.";
+            DailyReportText.Text = "اختر تاريخ التقرير.";
             return;
         }
 
@@ -1469,13 +1487,13 @@ public partial class MainWindow : Window
         {
             var report = await _api.GetDailyReportAsync(DateOnly.FromDateTime(selectedDate));
             DailyReportText.Text =
-                $"Sales: {FromMinorUnits(report.TotalSalesMinor)} EGP " +
-                $"(Cash {FromMinorUnits(report.CashSalesMinor)}, Card {FromMinorUnits(report.CardSalesMinor)}, " +
-                $"Wallet {FromMinorUnits(report.WalletSalesMinor)}, Transfer {FromMinorUnits(report.TransferSalesMinor)}) • " +
-                $"Refunds: {FromMinorUnits(report.TotalRefundsMinor)} EGP • Cancelled: {FromMinorUnits(report.TotalCancelledMinor)} EGP • " +
-                $"Expenses: {FromMinorUnits(report.TotalExpensesMinor)} EGP • " +
-                $"Net: {FromMinorUnits(report.NetRevenueMinor)} EGP • " +
-                $"Paid sessions: {report.PaidSessionsCount:N0}.";
+                $"المبيعات: {FromMinorUnits(report.TotalSalesMinor)} ج.م " +
+                $"(نقدي {FromMinorUnits(report.CashSalesMinor)}، بطاقة {FromMinorUnits(report.CardSalesMinor)}، " +
+                $"محفظة {FromMinorUnits(report.WalletSalesMinor)}، تحويل {FromMinorUnits(report.TransferSalesMinor)}) • " +
+                $"المرتجعات: {FromMinorUnits(report.TotalRefundsMinor)} ج.م • الملغاة: {FromMinorUnits(report.TotalCancelledMinor)} ج.م • " +
+                $"المصروفات: {FromMinorUnits(report.TotalExpensesMinor)} ج.م • " +
+                $"الصافي: {FromMinorUnits(report.NetRevenueMinor)} ج.م • " +
+                $"الجلسات المدفوعة: {report.PaidSessionsCount:N0}.";
         }
         catch (Exception exception)
         {
@@ -1509,8 +1527,21 @@ public partial class MainWindow : Window
         var entries = await _api.GetAuditEntriesAsync(100);
         _auditRows.Clear();
         foreach (var entry in entries)
-            _auditRows.Add(new CyberAuditRow(entry));
+        {
+            var resolvedName = entry.TargetType switch
+            {
+                "device" => _devices.FirstOrDefault(x => SameId(x.Id, entry.TargetId))?.DisplayName,
+                "user" => _managedUsers.FirstOrDefault(x => SameId(x.Id, entry.TargetId))?.UserName,
+                _ => null
+            };
+            _auditRows.Add(new CyberAuditRow(
+                entry,
+                AuditPresenter.Target(entry.TargetType, entry.TargetId, resolvedName)));
+        }
     }
+
+    private static bool SameId(Guid id, string text) =>
+        string.Equals(id.ToString("D"), text, StringComparison.OrdinalIgnoreCase);
 
     private void ManagedUsersGrid_SelectionChanged(
         object sender,
@@ -1528,7 +1559,7 @@ public partial class MainWindow : Window
                 item.Content?.ToString(), user.Role, StringComparison.OrdinalIgnoreCase));
         ManagedUserEnabledBox.IsChecked = user.IsEnabled;
         ManagedUserPasswordBox.Clear();
-        ManagedUserStatusText.Text = $"Editing {user.DisplayName} ({user.Role}).";
+        ManagedUserStatusText.Text = $"تعديل {user.DisplayName} ({ArabicLabels.Translate(user.Role)}).";
     }
 
     private void NewManagedUserButton_Click(object sender, RoutedEventArgs e)
@@ -1540,7 +1571,7 @@ public partial class MainWindow : Window
         ManagedUserRoleBox.SelectedIndex = 0;
         ManagedUserEnabledBox.IsChecked = true;
         ManagedUserPasswordBox.Clear();
-        ManagedUserStatusText.Text = "Enter the new account details.";
+        ManagedUserStatusText.Text = "أدخل بيانات الحساب الجديد.";
     }
 
     private string SelectedManagedRole() =>
@@ -1559,13 +1590,13 @@ public partial class MainWindow : Window
             password.Length is < 12 or > 256)
         {
             ManagedUserStatusText.Text =
-                "Enter a username (3–40 characters), display name (2–120), and password (at least 12 characters).";
+                "أدخل اسم مستخدم (3–40 حرفاً) واسماً معروضاً (2–120 حرفاً) وكلمة مرور لا تقل عن 12 حرفاً.";
             return;
         }
 
-        if (MessageBox.Show(
-                $"Create {role} account '{userName}'?",
-                "Create shop user",
+        if (GdMessageBox.Show(this, 
+                $"إنشاء حساب {ArabicLabels.Translate(role)} باسم '{userName}'؟",
+                "إنشاء مستخدم",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
@@ -1575,7 +1606,7 @@ public partial class MainWindow : Window
         {
             var created = await _api.CreateManagedUserAsync(userName, displayName, password, role);
             ManagedUserPasswordBox.Clear();
-            ManagedUserStatusText.Text = $"Created {created.DisplayName} ({created.Role}).";
+            ManagedUserStatusText.Text = $"تم إنشاء {created.DisplayName} ({ArabicLabels.Translate(created.Role)}).";
             await RefreshManagedUsersAsync();
             await RefreshAuditAsync();
             ManagedUsersGrid.SelectedItem = _managedUsers.FirstOrDefault(x => x.Id == created.Id);
@@ -1596,22 +1627,22 @@ public partial class MainWindow : Window
         if (_busy || _api is null) return;
         if (ManagedUsersGrid.SelectedItem is not CyberManagedUser selected)
         {
-            ManagedUserStatusText.Text = "Select an existing account first.";
+            ManagedUserStatusText.Text = "اختر حساباً موجوداً أولاً.";
             return;
         }
 
         var displayName = ManagedUserDisplayNameBox.Text.Trim();
         if (displayName.Length is < 2 or > 120)
         {
-            ManagedUserStatusText.Text = "Display name must contain 2–120 characters.";
+            ManagedUserStatusText.Text = "الاسم المعروض يجب أن يكون من 2 إلى 120 حرفاً.";
             return;
         }
 
         var role = SelectedManagedRole();
         var enabled = ManagedUserEnabledBox.IsChecked == true;
-        if (MessageBox.Show(
-                $"Save changes to '{selected.UserName}'? Existing sign-ins are revoked when the role or enabled state changes.",
-                "Update shop user",
+        if (GdMessageBox.Show(this, 
+                $"حفظ التعديلات على '{selected.UserName}'؟ تُلغى جلسات الدخول الحالية عند تغيير الدور أو حالة التفعيل.",
+                "تعديل مستخدم",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
@@ -1621,7 +1652,7 @@ public partial class MainWindow : Window
         {
             var saved = await _api.UpdateManagedUserAsync(
                 selected.Id, displayName, role, enabled);
-            ManagedUserStatusText.Text = $"Saved {saved.DisplayName}.";
+            ManagedUserStatusText.Text = $"تم حفظ {saved.DisplayName}.";
             await RefreshManagedUsersAsync();
             await RefreshAuditAsync();
             ManagedUsersGrid.SelectedItem = _managedUsers.FirstOrDefault(x => x.Id == saved.Id);
@@ -1641,20 +1672,20 @@ public partial class MainWindow : Window
         if (_busy || _api is null) return;
         if (ManagedUsersGrid.SelectedItem is not CyberManagedUser selected)
         {
-            ManagedUserStatusText.Text = "Select an account before resetting its password.";
+            ManagedUserStatusText.Text = "اختر حساباً قبل إعادة تعيين كلمة مروره.";
             return;
         }
 
         var newPassword = ManagedUserPasswordBox.Password;
         if (newPassword.Length is < 12 or > 256)
         {
-            ManagedUserStatusText.Text = "Password must contain at least 12 characters.";
+            ManagedUserStatusText.Text = "كلمة المرور يجب ألا تقل عن 12 حرفاً.";
             return;
         }
 
-        if (MessageBox.Show(
-                $"Reset the password for '{selected.UserName}'? All of that user's existing sign-ins will be revoked.",
-                "Reset shop user password",
+        if (GdMessageBox.Show(this, 
+                $"إعادة تعيين كلمة مرور '{selected.UserName}'؟ سيتم إلغاء كل جلسات دخول هذا المستخدم.",
+                "إعادة تعيين كلمة المرور",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
@@ -1664,7 +1695,7 @@ public partial class MainWindow : Window
         {
             await _api.ResetManagedUserPasswordAsync(selected.Id, newPassword);
             ManagedUserPasswordBox.Clear();
-            ManagedUserStatusText.Text = $"Password reset for {selected.UserName}.";
+            ManagedUserStatusText.Text = $"تمت إعادة تعيين كلمة مرور {selected.UserName}.";
             await RefreshAuditAsync();
         }
         catch (Exception exception)
@@ -1683,20 +1714,20 @@ public partial class MainWindow : Window
         if (_busy || _api is null) return;
         if (DevicesGrid.SelectedItem is not DeviceRow device)
         {
-            DashboardMessageText.Text = "Select a PC before starting a session.";
+            DashboardMessageText.Text = "اختر جهازاً قبل بدء الجلسة.";
             return;
         }
 
         if (!string.Equals(device.Status, "Online", StringComparison.Ordinal))
         {
-            DashboardMessageText.Text = "The selected PC must be online and available.";
+            DashboardMessageText.Text = "يجب أن يكون الجهاز المختار متصلاً ومتاحاً.";
             return;
         }
 
         if (!int.TryParse(NewSessionMinutesBox.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var minutes) ||
             minutes is < 0 or > 1_440)
         {
-            DashboardMessageText.Text = "Enter a session duration from 0 to 1440 minutes. Use 0 for an open session.";
+            DashboardMessageText.Text = "أدخل مدة جلسة من 0 إلى 1440 دقيقة. استخدم 0 لجلسة مفتوحة.";
             return;
         }
 
@@ -1717,11 +1748,11 @@ public partial class MainWindow : Window
             await RefreshCustomersAsync();
             await RefreshDevicesAsync();
             await RefreshSessionsAsync();
-            DashboardMessageText.Text = $"Session started on {device.DisplayName}.";
+            DashboardMessageText.Text = $"تم بدء الجلسة على {device.DisplayName}.";
         }
         catch (Exception exception)
         {
-            DashboardMessageText.Text = SafeMessage(exception);
+            ShowError(exception);
         }
         finally
         {
@@ -1740,24 +1771,24 @@ public partial class MainWindow : Window
         if (_busy || _api is null) return;
         if (SessionsGrid.SelectedItem is not SessionRow selected)
         {
-            DashboardMessageText.Text = "Select an active session first.";
+            DashboardMessageText.Text = "اختر جلسة نشطة أولاً.";
             return;
         }
         if (selected.Status is not ("Running" or "Paused"))
         {
-            DashboardMessageText.Text = "Only an active session can be extended.";
+            DashboardMessageText.Text = "يمكن تمديد الجلسة النشطة فقط.";
             return;
         }
         if (!int.TryParse(ExtendSessionMinutesBox.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) ||
             minutes is < 1 or > 1440)
         {
-            DashboardMessageText.Text = "Enter a whole number of minutes from 1 to 1440.";
+            DashboardMessageText.Text = "أدخل عدداً صحيحاً من الدقائق بين 1 و1440.";
             return;
         }
 
-        var confirm = MessageBox.Show(
-            $"Add {minutes} minutes to {selected.DeviceName}? The additional time will be billed at this session's saved hourly rate.",
-            "Extend session",
+        var confirm = GdMessageBox.Show(this, 
+            $"إضافة {minutes} دقيقة إلى {selected.DeviceName}؟ ستُحسب الدقائق الإضافية بسعر الساعة المحفوظ لهذه الجلسة.",
+            "تمديد الجلسة",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes) return;
@@ -1768,11 +1799,11 @@ public partial class MainWindow : Window
             var updated = await _api.ExtendSessionAsync(selected.SessionId, minutes);
             await RefreshSessionsAsync();
             var plannedMinutes = updated.PlannedDurationMilliseconds.GetValueOrDefault() / 60_000;
-            DashboardMessageText.Text = $"Added {minutes} minutes. Planned limit is now {plannedMinutes:N0} minutes from session start.";
+            DashboardMessageText.Text = $"تمت إضافة {minutes} دقيقة. الحد المخطط للجلسة أصبح {plannedMinutes:N0} دقيقة من بدايتها.";
         }
         catch (Exception exception)
         {
-            DashboardMessageText.Text = SafeMessage(exception);
+            ShowError(exception);
         }
         finally
         {
@@ -1784,13 +1815,13 @@ public partial class MainWindow : Window
     {
         if (SessionsGrid.SelectedItem is not SessionRow selected)
         {
-            DashboardMessageText.Text = "Select an active session first.";
+            DashboardMessageText.Text = "اختر جلسة نشطة أولاً.";
             return;
         }
 
-        var confirmation = MessageBox.Show(
-            $"End the session on {selected.DeviceName}? The final charge will be calculated by the server.",
-            "End session",
+        var confirmation = GdMessageBox.Show(this, 
+            $"إنهاء الجلسة على {selected.DeviceName}؟ سيحسب الخادم المبلغ النهائي.",
+            "إنهاء الجلسة",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning);
 
@@ -1805,7 +1836,7 @@ public partial class MainWindow : Window
         if (_busy || _api is null) return;
         if (SessionsGrid.SelectedItem is not SessionRow selected)
         {
-            DashboardMessageText.Text = "Select an active session first.";
+            DashboardMessageText.Text = "اختر جلسة نشطة أولاً.";
             return;
         }
 
@@ -1813,8 +1844,8 @@ public partial class MainWindow : Window
             action == "resume" && selected.Status != "Paused")
         {
             DashboardMessageText.Text = action == "pause"
-                ? "Only a running session can be paused."
-                : "Only a paused session can be resumed.";
+                ? "يمكن الإيقاف المؤقت للجلسة قيد التشغيل فقط."
+                : "يمكن استئناف الجلسة المتوقفة مؤقتاً فقط.";
             return;
         }
 
@@ -1840,15 +1871,15 @@ public partial class MainWindow : Window
                 await RefreshCashierAsync();
             DashboardMessageText.Text = action switch
             {
-                "pause" => "Session paused.",
-                "resume" => "Session resumed.",
-                "end" => "Session ended. Payment is waiting in the cashier queue.",
-                _ => "Session updated."
+                "pause" => "تم إيقاف الجلسة مؤقتاً.",
+                "resume" => "تم استئناف الجلسة.",
+                "end" => "تم إنهاء الجلسة. الدفع بانتظار التحصيل في شاشة الكاشير.",
+                _ => "تم تحديث الجلسة."
             };
         }
         catch (Exception exception)
         {
-            DashboardMessageText.Text = SafeMessage(exception);
+            ShowError(exception);
         }
         finally
         {
@@ -1861,22 +1892,22 @@ public partial class MainWindow : Window
         if (_busy || _api is null) return;
         if (DevicesGrid.SelectedItem is not DeviceRow device)
         {
-            DashboardMessageText.Text = "Select a PC first.";
+            DashboardMessageText.Text = "اختر جهازاً أولاً.";
             return;
         }
 
         if (device.Status is "Busy" or "PendingApproval")
         {
-            DashboardMessageText.Text = "End the active session or finish PC enrollment before changing maintenance mode.";
+            DashboardMessageText.Text = "أنهِ الجلسة النشطة أو أكمل تسجيل الجهاز قبل تغيير وضع الصيانة.";
             return;
         }
 
         var enable = device.Status != "Maintenance";
         var prompt = enable
-            ? $"Place {device.DisplayName} into maintenance? New paid sessions will be blocked until maintenance is disabled."
-            : $"Return {device.DisplayName} from maintenance? It will be marked Online only when its last heartbeat is recent.";
+            ? $"وضع {device.DisplayName} في الصيانة؟ سيتم منع الجلسات الجديدة حتى تُلغى الصيانة."
+            : $"إخراج {device.DisplayName} من الصيانة؟ سيظهر متاحاً فقط إذا كان آخر اتصال له حديثاً.";
 
-        if (MessageBox.Show(prompt, "Device maintenance", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        if (GdMessageBox.Show(this, prompt, "صيانة الجهاز", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
 
         SetBusy(true);
@@ -1885,12 +1916,12 @@ public partial class MainWindow : Window
             var result = await _api.SetDeviceMaintenanceAsync(device.Id, enable);
             await RefreshDevicesAsync();
             DashboardMessageText.Text = result.Enabled
-                ? $"{device.DisplayName} is in maintenance. New sessions are blocked."
-                : $"{device.DisplayName} left maintenance and is {result.Status}.";
+                ? $"تم وضع {device.DisplayName} في الصيانة. الجلسات الجديدة موقوفة."
+                : $"خرج {device.DisplayName} من الصيانة وحالته {ArabicLabels.Translate(result.Status)}.";
         }
         catch (Exception exception)
         {
-            DashboardMessageText.Text = SafeMessage(exception);
+            ShowError(exception);
         }
         finally
         {
@@ -1912,34 +1943,41 @@ public partial class MainWindow : Window
         if (_busy || _api is null) return;
         if (DevicesGrid.SelectedItem is not DeviceRow device)
         {
-            DashboardMessageText.Text = "Select a PC first.";
+            DashboardMessageText.Text = "اختر جهازاً أولاً.";
             return;
         }
 
         if (device.Status != "Online")
         {
             DashboardMessageText.Text = device.Status == "Busy"
-                ? "End the active session before restarting or shutting down this PC."
-                : "The selected PC is not online.";
+                ? "أنهِ الجلسة النشطة قبل إعادة تشغيل الجهاز أو إيقافه."
+                : "الجهاز المختار غير متصل.";
             return;
         }
 
+        var commandLabel = commandType switch
+        {
+            "Restart" => "إعادة التشغيل",
+            "Shutdown" => "إيقاف التشغيل",
+            _ => "إلغاء إيقاف التشغيل"
+        };
+
         var prompt = commandType switch
         {
-            "Restart" => $"Restart {device.DisplayName}? Any unsaved work on that PC may be lost.",
-            "Shutdown" => $"Shut down {device.DisplayName}? Any unsaved work on that PC may be lost.",
-            _ => $"Cancel a pending shutdown on {device.DisplayName}?"
+            "Restart" => $"إعادة تشغيل {device.DisplayName}؟ قد يضيع أي عمل غير محفوظ على الجهاز.",
+            "Shutdown" => $"إيقاف تشغيل {device.DisplayName}؟ قد يضيع أي عمل غير محفوظ على الجهاز.",
+            _ => $"إلغاء إيقاف التشغيل المعلّق على {device.DisplayName}؟"
         };
 
         if (commandType != "CancelShutdown" &&
-            MessageBox.Show(prompt, "Confirm PC command", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            GdMessageBox.Show(this, prompt, "تأكيد أمر الجهاز", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
             return;
 
         SetBusy(true);
         try
         {
             var queued = await _api.QueueDeviceCommandAsync(device.Id, commandType);
-            DashboardMessageText.Text = $"{commandType} queued for {device.DisplayName}.";
+            DashboardMessageText.Text = $"{commandLabel}: تمت الجدولة للجهاز {device.DisplayName}.";
 
             // Wait briefly for the Agent's poll/ack cycle. A disconnected Agent leaves
             // the command Pending and the server expires it automatically.
@@ -1953,18 +1991,18 @@ public partial class MainWindow : Window
 
                 if (current.Status is "Completed" or "Failed" or "Expired")
                 {
-                    DashboardMessageText.Text = $"{commandType}: {current.Status} — {current.ResultMessage ?? current.ResultCode}";
+                    DashboardMessageText.Text = $"{commandLabel}: {ArabicLabels.Translate(current.Status)} — {current.ResultMessage ?? current.ResultCode}";
                     break;
                 }
 
-                DashboardMessageText.Text = $"{commandType}: {current.Status.ToLowerInvariant()}…";
+                DashboardMessageText.Text = $"{commandLabel}: {ArabicLabels.Translate(current.Status)}…";
             }
 
             await RefreshDevicesAsync();
         }
         catch (Exception exception)
         {
-            DashboardMessageText.Text = SafeMessage(exception);
+            ShowError(exception);
         }
         finally
         {
@@ -1979,12 +2017,12 @@ public partial class MainWindow : Window
         try
         {
             var invitation = await _api.CreatePairingInvitationAsync();
-            PairingCodeText.Text = $"CODE  {invitation.Code}";
-            DashboardMessageText.Text = $"Expires {invitation.ExpiresAtUtc.ToLocalTime():t}";
+            PairingCodeText.Text = invitation.Code;
+            DashboardMessageText.Text = $"ينتهي الكود الساعة {invitation.ExpiresAtUtc.ToLocalTime():t}";
         }
         catch (Exception exception)
         {
-            DashboardMessageText.Text = SafeMessage(exception);
+            ShowError(exception);
         }
         finally
         {
@@ -2029,12 +2067,161 @@ public partial class MainWindow : Window
         }
     }
 
+    // ------------------------------------------------------------------
+    // Presentation helpers. They only drive visuals: no API call, command or business rule lives here.
+    // ------------------------------------------------------------------
+    private void InitializePresentation()
+    {
+        _clockTimer.Tick += (_, _) =>
+        {
+            if (DashboardView.Visibility != Visibility.Visible)
+                return;
+            foreach (var device in _devices)
+                device.Tick();
+        };
+        _clockTimer.Start();
+
+        _toastTimer.Tick += (_, _) => HideToast();
+        ToastHost.MouseLeftButtonUp += (_, _) => HideToast();
+        DependencyPropertyDescriptor
+            .FromProperty(TextBlock.TextProperty, typeof(TextBlock))
+            .AddValueChanged(DashboardMessageText, (_, _) => PresentToast());
+
+        // The device actions use SessionsGrid.SelectedItem, so keep it aligned with the device on screen.
+        MainTabs.SelectionChanged += (_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, MainTabs) && ReferenceEquals(MainTabs.SelectedItem, DevicesTab))
+                SyncSessionSelectionToDevice();
+        };
+
+        Closed += (_, _) =>
+        {
+            _clockTimer.Stop();
+            _toastTimer.Stop();
+        };
+    }
+
+    private void ApplySessionsToDevices()
+    {
+        var sessionByDevice = new Dictionary<Guid, CyberSessionSummary>();
+        foreach (var session in _latestSessions)
+            sessionByDevice[session.DeviceId] = session;
+        var alertByDevice = new Dictionary<Guid, SessionExpiryAlertRow>();
+        foreach (var alert in _sessionAlerts)
+            alertByDevice.TryAdd(alert.DeviceId, alert);
+
+        foreach (var device in _devices)
+        {
+            device.SetSession(sessionByDevice.GetValueOrDefault(device.Id));
+            device.SetExpiryAlert(alertByDevice.GetValueOrDefault(device.Id));
+        }
+    }
+
+    private void SyncSessionSelectionToDevice()
+    {
+        if (DevicesGrid.SelectedItem is not DeviceRow device)
+            return;
+        SessionsGrid.SelectedItem = _sessions.FirstOrDefault(x => x.DeviceId == device.Id);
+    }
+
+    private void RestoreSessionSelection(Guid? previousSessionId)
+    {
+        if (ReferenceEquals(MainTabs.SelectedItem, DevicesTab) && DevicesGrid.SelectedItem is DeviceRow)
+        {
+            SyncSessionSelectionToDevice();
+            return;
+        }
+
+        if (previousSessionId is { } id)
+            SessionsGrid.SelectedItem = _sessions.FirstOrDefault(x => x.SessionId == id);
+    }
+
+    private void SetConnectionState(bool connected, string? detail = null)
+    {
+        ServerStatusText.Text = connected ? "متصل" : "انقطع الاتصال";
+        ServerAddressText.Text = _session?.ServerUrl ?? string.Empty;
+        ConnectionDot.Fill = (Brush)FindResource(connected ? "SuccessBrush" : "DangerBrush");
+        ConnectionErrorBanner.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
+        if (!connected)
+        {
+            ConnectionErrorText.Text = string.IsNullOrWhiteSpace(detail)
+                ? DefaultConnectionError
+                : $"{detail} يتم عرض آخر بيانات تم تحميلها.";
+        }
+    }
+
+    private void ShowToast(string text, string kind)
+    {
+        _pendingToastKind = kind;
+        if (DashboardMessageText.Text == text)
+            PresentToast();
+        else
+            DashboardMessageText.Text = text;
+    }
+
+    private void ShowError(Exception exception) =>
+        ShowToast(SafeMessage(exception), exception is InvalidOperationException ? "Warning" : "Error");
+
+    private void PresentToast()
+    {
+        var text = DashboardMessageText.Text;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            _pendingToastKind = null;
+            HideToast();
+            return;
+        }
+
+        var kind = _pendingToastKind ?? ClassifyToast(text);
+        _pendingToastKind = null;
+        ToastHost.Tag = kind;
+        ToastHost.Visibility = Visibility.Visible;
+        _toastTimer.Stop();
+        _toastTimer.Interval = TimeSpan.FromSeconds(kind == "Error" ? 10 : 6);
+        _toastTimer.Start();
+    }
+
+    private void HideToast()
+    {
+        _toastTimer.Stop();
+        ToastHost.Visibility = Visibility.Collapsed;
+    }
+
+    private static string ClassifyToast(string text)
+    {
+        var value = text.TrimStart();
+        if (value.StartsWith("تم", StringComparison.Ordinal))
+            return "Success";
+        foreach (var prefix in new[]
+                 {
+                     "تعذر", "فشل", "لم يستجب", "انتهت", "مش قادر", "الخادم", "حصل خطأ", "انقطع"
+                 })
+        {
+            if (value.StartsWith(prefix, StringComparison.Ordinal))
+                return "Error";
+        }
+
+        foreach (var prefix in new[]
+                 {
+                     "اختر", "اختار", "اكتب", "أدخل", "حدد", "اعرض", "حمّل", "افتح", "أنهِ", "يجب",
+                     "يمكن", "لازم", "ظبّط", "المبلغ", "الوقت", "الجهاز", "الجلسة", "الفاتورة", "الحساب",
+                     "البيانات", "العملية", "الحاجة", "فيه", "مفيش", "حجم", "حزمة", "معاملات", "رد الخادم"
+                 })
+        {
+            if (value.StartsWith(prefix, StringComparison.Ordinal))
+                return "Warning";
+        }
+
+        return "Info";
+    }
+
     private void ShowLogin()
     {
         LoginView.Visibility = Visibility.Visible;
         SetupView.Visibility = Visibility.Collapsed;
         DashboardView.Visibility = Visibility.Collapsed;
         LoginErrorText.Text = string.Empty;
+        LoginErrorText.ClearValue(TextBlock.ForegroundProperty);
         SignedInText.Text = string.Empty;
     }
 
@@ -2044,13 +2231,14 @@ public partial class MainWindow : Window
         LoginButton.IsEnabled = !busy;
         CreateOwnerButton.IsEnabled = !busy;
         SavePricingButton.IsEnabled = !busy;
+        BusyIndicator.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         UpdateInvoiceActions();
     }
 
     private static long ToMinorUnits(decimal amount)
     {
         if (amount < 0 || amount > long.MaxValue / 100m)
-            throw new InvalidOperationException("The amount is outside the supported range.");
+            throw new ArgumentOutOfRangeException(nameof(amount), "المبلغ خارج النطاق المسموح. راجع الرقم.");
 
         return checked((long)decimal.Round(amount * 100m, 0, MidpointRounding.AwayFromZero));
     }
@@ -2058,25 +2246,9 @@ public partial class MainWindow : Window
     private static string FromMinorUnits(long amountMinor) =>
         (amountMinor / 100m).ToString("0.00", CultureInfo.CurrentCulture);
 
-    private static string SafeMessage(Exception exception) =>
-        exception switch
-        {
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized } =>
-                "Your sign-in or device authorization has expired. Sign in again.",
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden } =>
-                "Your account does not have permission for this operation.",
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.Conflict } =>
-                "The operation conflicts with the current device or session state. Refresh and try again.",
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest } http => http.Message,
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests } http => http.Message,
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.ServiceUnavailable } http => http.Message,
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.InternalServerError } http => http.Message,
-            HttpRequestException =>
-                "Cannot reach the server. Check the address and local network.",
-            TaskCanceledException =>
-                "The server did not respond in time.",
-            _ => exception.Message
-        };
+    // Every failure reaches the operator as one short Arabic sentence. The technical detail
+    // (HTTP status, Server code, English exception text) goes to ManagerLog, never to the screen.
+    private static string SafeMessage(Exception exception) => ArabicErrors.Describe(exception);
 }
 
 public sealed class SessionExpiryAlertRow : INotifyPropertyChanged
@@ -2087,9 +2259,9 @@ public sealed class SessionExpiryAlertRow : INotifyPropertyChanged
         SessionId = session.SessionId;
         DeviceId = session.DeviceId;
         DeviceName = session.DeviceName;
-        CustomerName = string.IsNullOrWhiteSpace(session.CustomerName) ? "Walk-in" : session.CustomerName;
+        CustomerName = string.IsNullOrWhiteSpace(session.CustomerName) ? "زبون عادي" : session.CustomerName;
         AlertedAtText = alertedAtText ?? alertedAt.ToLocalTime().ToString("g");
-        Message = "Session is approaching its planned end.";
+        Message = "الجلسة تقترب من نهاية وقتها المحدد.";
         UpdateRemaining(session.RemainingMilliseconds);
     }
 
@@ -2111,7 +2283,7 @@ public sealed class SessionExpiryAlertRow : INotifyPropertyChanged
         }
 
         var remaining = TimeSpan.FromMilliseconds(Math.Max(0, remainingMilliseconds.Value));
-        RemainingText = $"{(long)remaining.TotalMinutes:N0}m {remaining.Seconds:00}s";
+        RemainingText = $"{(long)remaining.TotalMinutes:00}:{remaining.Seconds:00}";
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RemainingText)));
     }
 }
@@ -2120,20 +2292,44 @@ public sealed class DeviceRow : INotifyPropertyChanged
 {
     private bool _hasExpiryAlert;
     private string _expiryAlertText = "—";
+    private CyberSessionSummary? _session;
+    private DateTimeOffset _sessionCapturedAt = DateTimeOffset.UtcNow;
 
     public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void Raise(params string[] names)
+    {
+        foreach (var name in names)
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
 
     public void SetExpiryAlert(SessionExpiryAlertRow? alert)
     {
         var hasAlert = alert is not null;
-        var text = alert is null ? "—" : $"⚠ {alert.RemainingText} left";
+        var text = alert is null ? "—" : $"⚠ متبقي {alert.RemainingText}";
         if (_hasExpiryAlert == hasAlert && _expiryAlertText == text)
             return;
 
         _hasExpiryAlert = hasAlert;
         _expiryAlertText = text;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasExpiryAlert)));
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ExpiryAlertText)));
+        Raise(nameof(HasExpiryAlert), nameof(ExpiryAlertText));
+    }
+
+    /// <summary>Presentation only: attaches the open session (if any) so the card can show its countdown.</summary>
+    public void SetSession(CyberSessionSummary? session)
+    {
+        _session = session;
+        _sessionCapturedAt = DateTimeOffset.UtcNow;
+        Raise(nameof(HasSession), nameof(HeroText), nameof(HeroCaption), nameof(CustomerText),
+            nameof(CustomerDetailText), nameof(SessionStatusLabel), nameof(CanStartSession),
+            nameof(CanPause), nameof(CanResume));
+    }
+
+    /// <summary>Called once per second by the UI clock so the countdown moves between server refreshes.</summary>
+    public void Tick()
+    {
+        if (_session is { Status: "Running" })
+            Raise(nameof(HeroText));
     }
 
     public bool HasExpiryAlert => _hasExpiryAlert;
@@ -2149,10 +2345,10 @@ public sealed class DeviceRow : INotifyPropertyChanged
         CleanupText = !device.SessionCleanupPending
             ? "—"
             : device.SessionCleanupStalledAtUtc is { } stalled
-                ? $"STALLED • {stalled.ToLocalTime():g}"
+                ? $"متعثر • {stalled.ToLocalTime():g}"
                 : device.SessionCleanupPendingSinceUtc is { } pending
-                    ? $"Cleaning since {pending.ToLocalTime():g}"
-                    : "Cleaning data";
+                    ? $"جارٍ التنظيف منذ {pending.ToLocalTime():g}"
+                    : "جارٍ تنظيف البيانات";
 
         Status = device.Status == "Maintenance"
             ? "Maintenance"
@@ -2165,7 +2361,7 @@ public sealed class DeviceRow : INotifyPropertyChanged
         MemoryText = device.MemoryUsedBytes is { } used && device.MemoryTotalBytes is { } total
             ? $"{used / 1_048_576:N0}/{total / 1_048_576:N0} MB"
             : "—";
-        LastSeenText = device.LastSeenAtUtc?.ToLocalTime().ToString("g") ?? "Never";
+        LastSeenText = device.LastSeenAtUtc?.ToLocalTime().ToString("g") ?? "لم يظهر بعد";
     }
 
     public Guid Id { get; }
@@ -2180,6 +2376,88 @@ public sealed class DeviceRow : INotifyPropertyChanged
     public DateTimeOffset? SessionCleanupStalledAtUtc { get; }
     public string CleanupText { get; }
     public string? CleanupError { get; }
+
+    // ---- presentation-only projections of the state above ----
+    public string StateKey => Status switch
+    {
+        "Online" => "Available",
+        "Busy" => "InUse",
+        "Offline" => "Offline",
+        "Maintenance" => "Maintenance",
+        "Cleanup stalled" => "Error",
+        "Cleaning data" => "Cleaning",
+        _ => "Pending"
+    };
+
+    public string StateLabel => Status switch
+    {
+        "Cleanup stalled" => "تعذر تنظيف الجهاز",
+        "Cleaning data" => "جارٍ تنظيف البيانات",
+        _ => ArabicLabels.Translate(Status)
+    };
+
+    public bool HasSession => _session is not null;
+
+    private double ElapsedMilliseconds =>
+        _session is { Status: "Running" }
+            ? Math.Max(0, (DateTimeOffset.UtcNow - _sessionCapturedAt).TotalMilliseconds)
+            : 0;
+
+    private static string FormatClock(double milliseconds)
+    {
+        var time = TimeSpan.FromMilliseconds(Math.Max(0, milliseconds));
+        return time.TotalHours >= 1
+            ? $"{(long)time.TotalHours:00}:{time.Minutes:00}:{time.Seconds:00}"
+            : $"{time.Minutes:00}:{time.Seconds:00}";
+    }
+
+    public string HeroText
+    {
+        get
+        {
+            if (_session is { } session)
+            {
+                return session.RemainingMilliseconds is { } remaining
+                    ? FormatClock(remaining - ElapsedMilliseconds)
+                    : FormatClock(session.ActiveMilliseconds + ElapsedMilliseconds);
+            }
+
+            return StateKey switch
+            {
+                "Available" => "جاهز للاستخدام",
+                "InUse" => "قيد الاستخدام",
+                "Offline" => "غير متصل",
+                "Maintenance" => "تحت الصيانة",
+                "Error" => "تعذر تنظيف الجهاز",
+                "Cleaning" => "جارٍ تنظيف البيانات",
+                _ => "بانتظار الموافقة"
+            };
+        }
+    }
+
+    public string HeroCaption =>
+        _session is not { } session
+            ? "حالة الجهاز"
+            : session.Status == "Paused"
+                ? "الجلسة متوقفة مؤقتاً"
+                : session.RemainingMilliseconds is null
+                    ? "وقت اللعب (جلسة مفتوحة)"
+                    : "الوقت المتبقي";
+
+    private string SessionCustomerName =>
+        _session is null
+            ? "—"
+            : string.IsNullOrWhiteSpace(_session.CustomerName) ? "زبون عادي" : _session.CustomerName;
+
+    public string CustomerText => $"العميل: {SessionCustomerName}";
+    public string CustomerDetailText => SessionCustomerName;
+    public string SessionStatusLabel => _session is null ? "لا توجد جلسة" : ArabicLabels.Translate(_session.Status);
+    public bool CanStartSession => Status == "Online" && _session is null;
+    public bool CanPause => _session is { Status: "Running" };
+    public bool CanResume => _session is { Status: "Paused" };
+    public bool CanPowerCommand => Status == "Online";
+    public bool CanToggleMaintenance => Status is not ("Busy" or "PendingApproval");
+    public string MaintenanceActionText => Status == "Maintenance" ? "إخراج من الصيانة" : "وضع في الصيانة";
 }
 
 public sealed class GameRow
@@ -2222,21 +2500,21 @@ public sealed class DevicePeriodReportRow
 
 public sealed class CyberAuditRow
 {
-    public CyberAuditRow(CyberAuditEntry entry)
+    public CyberAuditRow(CyberAuditEntry entry, string targetText)
     {
         Id = entry.Id;
         ActorDisplayName = entry.ActorDisplayName;
-        Action = entry.Action;
-        TargetText = $"{entry.TargetType}: {entry.TargetId}";
-        DetailsJson = entry.DetailsJson;
+        ActionLabel = AuditPresenter.ActionLabel(entry.Action);
+        TargetText = targetText;
+        DetailsText = AuditPresenter.Details(entry.Action, entry.DetailsJson);
         OccurredText = entry.OccurredAtUtc.ToLocalTime().ToString("g");
     }
 
     public Guid Id { get; }
     public string ActorDisplayName { get; }
-    public string Action { get; }
+    public string ActionLabel { get; }
     public string TargetText { get; }
-    public string DetailsJson { get; }
+    public string DetailsText { get; }
     public string OccurredText { get; }
 }
 
@@ -2290,16 +2568,18 @@ public sealed class SessionRow
     public SessionRow(CyberSessionSummary session)
     {
         SessionId = session.SessionId;
+        DeviceId = session.DeviceId;
         DeviceName = session.DeviceName;
-        CustomerName = string.IsNullOrWhiteSpace(session.CustomerName) ? "Walk-in" : session.CustomerName;
+        CustomerName = string.IsNullOrWhiteSpace(session.CustomerName) ? "زبون عادي" : session.CustomerName;
         Status = session.Status;
         var active = TimeSpan.FromMilliseconds(Math.Max(0, session.ActiveMilliseconds));
         ActiveTimeText = $"{(long)active.TotalHours:00}:{active.Minutes:00}:{active.Seconds:00}";
-        ChargeText = $"{(session.EstimatedPlayChargeMinor / 100m).ToString("N2", CultureInfo.CurrentCulture)} EGP";
+        ChargeText = $"{(session.EstimatedPlayChargeMinor / 100m).ToString("N2", CultureInfo.CurrentCulture)} ج.م";
         StartedText = session.StartedAtUtc.ToLocalTime().ToString("g");
     }
 
     public Guid SessionId { get; }
+    public Guid DeviceId { get; }
     public string DeviceName { get; }
     public string CustomerName { get; }
     public string Status { get; }

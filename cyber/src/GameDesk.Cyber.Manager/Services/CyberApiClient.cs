@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using System.IO;
 using System.Net.Http.Headers;
@@ -636,6 +637,7 @@ public sealed class CyberApiClient : IDisposable
         if (response.IsSuccessStatusCode)
             return;
 
+        string? code = null;
         string? detail = null;
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
         if (!string.IsNullOrWhiteSpace(body))
@@ -643,14 +645,22 @@ public sealed class CyberApiClient : IDisposable
             try
             {
                 using var document = JsonDocument.Parse(body);
-                foreach (var key in new[] { "error", "title", "detail" })
+                if (document.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    if (document.RootElement.TryGetProperty(key, out var value) &&
-                        value.ValueKind == JsonValueKind.String)
+                    foreach (var key in new[] { "error", "title", "detail" })
                     {
-                        detail = value.GetString();
-                        if (!string.IsNullOrWhiteSpace(detail))
-                            break;
+                        if (!TryReadString(document.RootElement, key, out var text))
+                            continue;
+
+                        // The Server answers with a machine code for state conflicts and with a
+                        // human sentence for business-rule failures. Keep them apart.
+                        if (key == "error" && IsMachineCode(text))
+                        {
+                            code ??= text;
+                            continue;
+                        }
+
+                        detail ??= text;
                     }
                 }
             }
@@ -660,16 +670,26 @@ public sealed class CyberApiClient : IDisposable
             }
         }
 
-        var message = $"GameDesk Cyber API returned HTTP {(int)response.StatusCode} ({response.StatusCode}).";
-        if (!string.IsNullOrWhiteSpace(detail))
-            message += " " + (detail.Length > 240 ? detail[..240] : detail);
-
-        var retryAfter = response.Headers.RetryAfter?.ToString();
-        if (!string.IsNullOrWhiteSpace(retryAfter))
-            message += $" Retry after {retryAfter}.";
-
-        throw new HttpRequestException(message, null, response.StatusCode);
+        throw new CyberApiException(response.StatusCode, code, detail, response.Headers.RetryAfter?.ToString());
     }
+
+    private static bool TryReadString(JsonElement root, string name, out string value)
+    {
+        if (root.TryGetProperty(name, out var element) && element.ValueKind == JsonValueKind.String &&
+            !string.IsNullOrWhiteSpace(element.GetString()))
+        {
+            value = element.GetString()!;
+            return true;
+        }
+
+        value = string.Empty;
+        return false;
+    }
+
+    private static bool IsMachineCode(string value) =>
+        value.Length is > 2 and <= 64 &&
+        value.Contains('-') &&
+        value.All(character => character is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
 
     private HttpRequestMessage AuthorizedRequest(HttpMethod method, string path)
     {
@@ -685,5 +705,38 @@ public sealed class CyberApiClient : IDisposable
     {
         _http.Dispose();
         _uploadHttp.Dispose();
+    }
+}
+
+/// <summary>
+/// A failed Server call. Carries the machine code and the Server's own text so the Manager can show
+/// an Arabic sentence to the operator while the technical detail goes to the log.
+/// </summary>
+public sealed class CyberApiException : HttpRequestException
+{
+    public CyberApiException(HttpStatusCode statusCode, string? code, string? detail, string? retryAfter)
+        : base(Describe(statusCode, code, detail, retryAfter), null, statusCode)
+    {
+        Code = code;
+        Detail = detail;
+        RetryAfter = retryAfter;
+    }
+
+    public string? Code { get; }
+
+    public string? Detail { get; }
+
+    public string? RetryAfter { get; }
+
+    private static string Describe(HttpStatusCode statusCode, string? code, string? detail, string? retryAfter)
+    {
+        var text = $"GameDesk Cyber API returned HTTP {(int)statusCode} ({statusCode}).";
+        if (!string.IsNullOrWhiteSpace(code))
+            text += $" code={code}.";
+        if (!string.IsNullOrWhiteSpace(detail))
+            text += " " + (detail.Length > 240 ? detail[..240] : detail);
+        if (!string.IsNullOrWhiteSpace(retryAfter))
+            text += $" Retry after {retryAfter}.";
+        return text;
     }
 }

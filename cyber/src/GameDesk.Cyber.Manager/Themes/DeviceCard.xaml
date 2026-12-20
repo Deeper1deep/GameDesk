@@ -1,0 +1,278 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:pres="clr-namespace:GameDesk.Cyber.Manager.Presentation">
+    <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="/GameDesk.Cyber.Manager;component/Themes/Colors.xaml"/>
+        <ResourceDictionary Source="/GameDesk.Cyber.Manager;component/Themes/Typography.xaml"/>
+        <ResourceDictionary Source="/GameDesk.Cyber.Manager;component/Themes/Spacing.xaml"/>
+        <ResourceDictionary Source="/GameDesk.Cyber.Manager;component/Themes/Icons.xaml"/>
+    </ResourceDictionary.MergedDictionaries>
+
+    <!-- ===== Device state badge =====
+         The DataContext is a DeviceRow. Every state has a colour, an icon AND an Arabic label. -->
+    <Style x:Key="StateBadgeChip" TargetType="Border">
+        <Setter Property="CornerRadius" Value="999"/>
+        <Setter Property="Padding" Value="10,4"/>
+        <Setter Property="Background" Value="{StaticResource OfflineSubtleBrush}"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding StateKey}" Value="Available">
+                <Setter Property="Background" Value="{StaticResource SuccessSubtleBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="InUse">
+                <Setter Property="Background" Value="{StaticResource AccentSubtleBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Maintenance">
+                <Setter Property="Background" Value="{StaticResource WarningSubtleBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Error">
+                <Setter Property="Background" Value="{StaticResource DangerSubtleBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Cleaning">
+                <Setter Property="Background" Value="{StaticResource InfoSubtleBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Pending">
+                <Setter Property="Background" Value="{StaticResource InfoSubtleBrush}"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="StateBadgeIcon" TargetType="Path">
+        <Setter Property="Width" Value="14"/>
+        <Setter Property="Height" Value="14"/>
+        <Setter Property="Stretch" Value="Uniform"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Fill" Value="{StaticResource TextSecondaryBrush}"/>
+        <Setter Property="Data" Value="{StaticResource IconCloudOff}"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding StateKey}" Value="Available">
+                <Setter Property="Fill" Value="{StaticResource SuccessBrush}"/>
+                <Setter Property="Data" Value="{StaticResource IconCheckCircle}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="InUse">
+                <Setter Property="Fill" Value="{StaticResource AccentHoverBrush}"/>
+                <Setter Property="Data" Value="{StaticResource IconPlay}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Maintenance">
+                <Setter Property="Fill" Value="{StaticResource WarningBrush}"/>
+                <Setter Property="Data" Value="{StaticResource IconWrench}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Error">
+                <Setter Property="Fill" Value="{StaticResource DangerBrush}"/>
+                <Setter Property="Data" Value="{StaticResource IconError}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Cleaning">
+                <Setter Property="Fill" Value="{StaticResource InfoBrush}"/>
+                <Setter Property="Data" Value="{StaticResource IconRefresh}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Pending">
+                <Setter Property="Fill" Value="{StaticResource InfoBrush}"/>
+                <Setter Property="Data" Value="{StaticResource IconClock}"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <Style x:Key="StateBadgeText" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="{StaticResource FontSizeBodySecondary}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+        <Setter Property="Margin" Value="6,0,0,0"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding StateKey}" Value="Available">
+                <Setter Property="Foreground" Value="{StaticResource SuccessBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="InUse">
+                <Setter Property="Foreground" Value="{StaticResource AccentHoverBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Maintenance">
+                <Setter Property="Foreground" Value="{StaticResource WarningBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Error">
+                <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Cleaning">
+                <Setter Property="Foreground" Value="{StaticResource InfoBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Pending">
+                <Setter Property="Foreground" Value="{StaticResource InfoBrush}"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Reusable badge: <ContentControl Content="{Binding}" ContentTemplate="{StaticResource DeviceStateBadge}"/> -->
+    <DataTemplate x:Key="DeviceStateBadge">
+        <Border Style="{StaticResource StateBadgeChip}" HorizontalAlignment="Left">
+            <StackPanel Orientation="Horizontal">
+                <Path Style="{StaticResource StateBadgeIcon}"/>
+                <TextBlock Style="{StaticResource StateBadgeText}" Text="{Binding StateLabel}"/>
+            </StackPanel>
+        </Border>
+    </DataTemplate>
+
+    <!-- Hero line of the card: a large countdown while a session is active, a readable state phrase otherwise. -->
+    <Style x:Key="DeviceHeroText" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="22"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding StateKey}" Value="Available">
+                <Setter Property="Foreground" Value="{StaticResource SuccessBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Maintenance">
+                <Setter Property="Foreground" Value="{StaticResource WarningBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding StateKey}" Value="Error">
+                <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
+            </DataTrigger>
+            <DataTrigger Binding="{Binding HasSession}" Value="True">
+                <Setter Property="FontSize" Value="{StaticResource FontSizeCountdown}"/>
+                <Setter Property="FontWeight" Value="Bold"/>
+                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}"/>
+                <Setter Property="FlowDirection" Value="LeftToRight"/>
+                <Setter Property="HorizontalAlignment" Value="Left"/>
+                <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+
+    <DataTemplate x:Key="DeviceCardTemplate">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <DockPanel Grid.Row="0" LastChildFill="True">
+                <ContentControl DockPanel.Dock="Right" Content="{Binding}"
+                                ContentTemplate="{StaticResource DeviceStateBadge}" VerticalAlignment="Top"/>
+                <TextBlock Text="{Binding DisplayName}" FontSize="{StaticResource FontSizeDeviceName}"
+                           FontWeight="SemiBold" Foreground="{StaticResource TextPrimaryBrush}"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,0,0"/>
+            </DockPanel>
+
+            <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="0,10">
+                <TextBlock Text="{Binding HeroText}" Style="{StaticResource DeviceHeroText}"/>
+                <TextBlock Text="{Binding HeroCaption}" Margin="0,2,0,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource HelperText}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasSession}" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
+
+            <StackPanel Grid.Row="2">
+                <TextBlock Text="{Binding CustomerText}" FontSize="{StaticResource FontSizeBodySecondary}"
+                           Foreground="{StaticResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasSession}" Value="False">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+                <Border Margin="0,6,0,0" Padding="10,4" CornerRadius="8" HorizontalAlignment="Left"
+                        Background="{StaticResource WarningSubtleBrush}">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasExpiryAlert}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource StateBadgeIcon}" Data="{StaticResource IconWarning}"
+                              Fill="{StaticResource WarningBrush}"/>
+                        <TextBlock Margin="6,0,0,0" FontSize="{StaticResource FontSizeBodySecondary}"
+                                   FontWeight="SemiBold" Foreground="{StaticResource WarningBrush}"
+                                   Text="{Binding ExpiryAlertText}"/>
+                    </StackPanel>
+                </Border>
+                <TextBlock Margin="0,6,0,0" Style="{StaticResource TechnicalText}"
+                           Text="{Binding MachineName}" Foreground="{StaticResource TextMutedBrush}"
+                           FontSize="{StaticResource FontSizeHelper}"/>
+            </StackPanel>
+        </Grid>
+    </DataTemplate>
+
+    <!-- Card chrome, selection and focus behaviour. Selection uses a 2 px accent border, a distinct fill and a top
+         accent bar, so it never relies on a subtle colour change alone. -->
+    <Style x:Key="DeviceCardItem" TargetType="ListBoxItem">
+        <Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        <Setter Property="VerticalContentAlignment" Value="Stretch"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="Card" MinHeight="170" CornerRadius="16" Padding="18"
+                            Background="{StaticResource SurfaceBrush}"
+                            BorderBrush="{StaticResource BorderPrimaryBrush}" BorderThickness="2"
+                            SnapsToDevicePixels="True">
+                        <Grid>
+                            <Border x:Name="SelectBar" Height="4" VerticalAlignment="Top" CornerRadius="2"
+                                    Margin="-18,-18,-18,0" Background="{StaticResource AccentBrush}"
+                                    Visibility="Collapsed"/>
+                            <ContentPresenter/>
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Card" Property="Background" Value="{StaticResource SurfaceElevatedBrush}"/>
+                            <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource TextMutedBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource AccentHoverBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="Card" Property="Background" Value="{StaticResource SurfaceSelectedBrush}"/>
+                            <Setter TargetName="Card" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                            <Setter TargetName="SelectBar" Property="Visibility" Value="Visible"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="DeviceCardList" TargetType="ListBox">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding" Value="0"/>
+        <Setter Property="ItemContainerStyle" Value="{StaticResource DeviceCardItem}"/>
+        <Setter Property="ItemTemplate" Value="{StaticResource DeviceCardTemplate}"/>
+        <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+        <Setter Property="SelectionMode" Value="Single"/>
+        <Setter Property="ItemsPanel">
+            <Setter.Value>
+                <ItemsPanelTemplate>
+                    <pres:ResponsiveGridPanel MinItemWidth="250" Gap="16"/>
+                </ItemsPanelTemplate>
+            </Setter.Value>
+        </Setter>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ListBox">
+                    <ScrollViewer Focusable="False" Padding="0,0,2,2"
+                                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                        <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                    </ScrollViewer>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+</ResourceDictionary>
