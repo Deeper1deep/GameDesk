@@ -16,7 +16,7 @@ public sealed class DisposableCustomerSessionRunnerTests
         Assert.True(OperatingSystem.IsWindows(), "The local account recovery guard requires Windows.");
         var account = CreateLocalTestUser("Temporary GameDesk Cyber customer session account");
         var journalRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            Path.GetTempPath(),
             "GameDeskCyberLegacyMigrationTests",
             Guid.NewGuid().ToString("N"));
         var journal = new CustomerProfileJournal(journalRoot);
@@ -57,7 +57,7 @@ public sealed class DisposableCustomerSessionRunnerTests
     {
         Assert.True(OperatingSystem.IsWindows(), "The protected journal requires Windows ACLs.");
         var root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            Path.GetTempPath(),
             "GameDeskCyberJournalTests",
             Guid.NewGuid().ToString("N"));
         try
@@ -118,7 +118,7 @@ public sealed class DisposableCustomerSessionRunnerTests
         var sessionId = Guid.NewGuid();
         var deviceId = Guid.NewGuid();
         var testRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            Path.GetTempPath(),
             "GameDeskCyberDisposableSessionTests",
             sessionId.ToString("N"));
         var gameInstall = Path.Combine(testRoot, "GameInstall");
@@ -261,7 +261,7 @@ public sealed class DisposableCustomerSessionRunnerTests
         var runner = new DisposableCustomerSessionRunner(
             NullLogger<DisposableCustomerSessionRunner>.Instance,
             new CustomerProfileJournal(Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                Path.GetTempPath(),
                 "GameDeskCyberUnreviewedLaunchTests",
                 Guid.NewGuid().ToString("N"))));
 
@@ -303,7 +303,7 @@ public sealed class DisposableCustomerSessionRunnerTests
         var markedAccount = CreateLocalTestUser(gameDeskComment);
         var unrelatedAccount = CreateLocalTestUser("Not a GameDesk account", "GDC_");
         var recoveryRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            Path.GetTempPath(),
             "GameDeskCyberDisposableSessionRecoveryTests",
             Guid.NewGuid().ToString("N"));
         var journal = new CustomerProfileJournal(Path.Combine(recoveryRoot, "CustomerProfileJournal"));
