@@ -17,6 +17,7 @@ public static class ArabicErrors
     public const string ServerBusy = "الخادم مشغول دلوقتي. استنى لحظة وجرب تاني.";
     public const string ServerError = "حصل خطأ في الخادم والعملية ما تمتش. جرب تاني.";
     public const string SignedOut = "انتهت جلسة الدخول. سجّل الدخول من تاني.";
+    public const string InvalidCredentials = "اسم المستخدم أو كلمة المرور غلط.";
     public const string Forbidden = "الحساب ده مش مسموح له بالعملية دي.";
     public const string NotFound = "الحاجة المطلوبة مش موجودة. حدّث الشاشة وجرب تاني.";
     public const string Conflict = "العملية مش ممكنة في الحالة الحالية. حدّث الشاشة وجرب تاني.";
@@ -54,6 +55,12 @@ public static class ArabicErrors
 
     private static string DescribeApi(CyberApiException api)
     {
+        if (api.StatusCode == HttpStatusCode.Unauthorized &&
+            api.RequestPath?.EndsWith("/api/v1/auth/login", StringComparison.OrdinalIgnoreCase) == true)
+        {
+            return InvalidCredentials;
+        }
+
         if (!string.IsNullOrWhiteSpace(api.Code) && Codes.TryGetValue(api.Code, out var byCode))
             return byCode;
         if (FromPhrase(api.Detail) is { } byDetail)
