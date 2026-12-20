@@ -1,0 +1,74 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="/GameDesk.Cyber.Manager;component/Themes/Colors.xaml"/>
+        <ResourceDictionary Source="/GameDesk.Cyber.Manager;component/Themes/Typography.xaml"/>
+        <ResourceDictionary Source="/GameDesk.Cyber.Manager;component/Themes/Spacing.xaml"/>
+        <ResourceDictionary Source="/GameDesk.Cyber.Manager;component/Themes/Icons.xaml"/>
+    </ResourceDictionary.MergedDictionaries>
+
+    <!-- Card: the standard grouped surface (20 px padding, 16 px radius, subtle border). -->
+    <Style x:Key="CardBorder" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderPrimaryBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="16"/>
+        <Setter Property="Padding" Value="20"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+    </Style>
+
+    <!-- Inset: a quieter block nested inside a card (read-only facts, hints). -->
+    <Style x:Key="InsetBorder" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource BackgroundAltBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderSubtleBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="12"/>
+        <Setter Property="Padding" Value="14"/>
+    </Style>
+
+    <!-- KPI card shell; the semantic accent colour is the Tag brush. -->
+    <Style x:Key="KpiCardBorder" TargetType="Border" BasedOn="{StaticResource CardBorder}">
+        <Setter Property="Padding" Value="18,14"/>
+        <Setter Property="MinHeight" Value="92"/>
+    </Style>
+
+    <!-- Table / list container with a rounded clip so the header colour does not bleed past the corners. -->
+    <Style x:Key="TableFrame" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderPrimaryBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="12"/>
+        <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+
+    <!-- Section heading used at the top of a card. -->
+    <Style x:Key="CardHeading" TargetType="TextBlock" BasedOn="{StaticResource CardTitleText}">
+        <Setter Property="Margin" Value="0,0,0,4"/>
+    </Style>
+
+    <!-- Chips for connection / account information in the top bar. -->
+    <Style x:Key="InfoChip" TargetType="Border">
+        <Setter Property="Background" Value="{StaticResource SurfaceBrush}"/>
+        <Setter Property="BorderBrush" Value="{StaticResource BorderPrimaryBrush}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="Padding" Value="12,7"/>
+    </Style>
+
+    <!-- Inline validation / status messages below a control. -->
+    <Style x:Key="ErrorText" TargetType="TextBlock">
+        <Setter Property="FontSize" Value="{StaticResource FontSizeHelper}"/>
+        <Setter Property="Foreground" Value="{StaticResource DangerBrush}"/>
+        <Setter Property="TextWrapping" Value="Wrap"/>
+        <Setter Property="Margin" Value="0,6,0,0"/>
+    </Style>
+
+    <!-- Small coloured dot + icon helper path. -->
+    <Style x:Key="GlyphPath" TargetType="Path">
+        <Setter Property="Stretch" Value="Uniform"/>
+        <Setter Property="Width" Value="18"/>
+        <Setter Property="Height" Value="18"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="Fill" Value="{StaticResource TextSecondaryBrush}"/>
+    </Style>
+</ResourceDictionary>
