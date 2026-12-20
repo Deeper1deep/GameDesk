@@ -23,6 +23,9 @@ internal sealed class Installer
     private const string InstallRoot = @"C:\Program Files\GameDesk Cyber";
     private const string ServerService = "GameDeskCyberServer";
     private const string AgentService = "GameDeskCyberAgent";
+    private const string ServerStartupTask = "GameDeskCyberServerAtStartup";
+    private const string AgentStartupTask = "GameDeskCyberAgentAtStartup";
+    private const string StartupPathsFileName = "startup-paths.json";
     private const string WatchdogTask = "GameDeskCyberLauncherWatchdog";
     private const string FirewallRule = "GameDesk Cyber HTTPS 5180";
     private const string CertificateFriendlyName = "GameDesk Cyber LAN TLS";
@@ -30,6 +33,8 @@ internal sealed class Installer
 
     private readonly SetupLog log;
     private string stageDirectory = string.Empty;
+    private string[] serverEnvironment = Array.Empty<string>();
+    private ComponentStartMode serverStartMode = ComponentStartMode.Service;
     private int port = 5180;
 
     public Installer(SetupLog log)
@@ -58,12 +63,12 @@ internal sealed class Installer
             Step("فتح المنفذ في الفايروول", CreateFirewallRule);
             Step("تثبيت خدمة جهاز اللاعب", InstallAgentService);
             Step("إنشاء الاختصارات", () => CreateShortcuts(certificate.Thumbprint));
-            Step("تشغيل السيرفر", () => StartServiceAndWaitForPort(ServerService));
+            Step("تشغيل السيرفر", StartServerForTheFirstTime);
             var invitationCode = Step(
                 "إنشاء حساب المالك وربط الجهاز",
                 () => BootstrapOwnerAndPair(request, certificate.Thumbprint));
             Step("ضبط برنامج الجهاز", () => ConfigureAgent(request, invitationCode));
-            Step("تشغيل خدمة الجهاز", () => StartService(AgentService));
+            Step("تشغيل خدمة الجهاز", StartAgentForTheFirstTime);
 
             completed = true;
             return new InstallResult(InstalledManagerPath, $"https://{request.Host}:{request.Port}/", invitationCode);
@@ -83,8 +88,13 @@ internal sealed class Installer
 
     public void Uninstall(bool interactive)
     {
-        Step("إيقاف خدمة الجهاز", () => StopService(AgentService));
-        Step("إيقاف خدمة السيرفر", () => StopService(ServerService));
+        Step("إيقاف خدمة الجهاز", () => StopComponent(AgentService, AgentStartupTask));
+        Step("إيقاف خدمة السيرفر", () => StopComponent(ServerService, ServerStartupTask));
+        Run("schtasks.exe", $"/Delete /TN \"{AgentStartupTask}\" /F", required: false);
+        Run("schtasks.exe", $"/Delete /TN \"{ServerStartupTask}\" /F", required: false);
+        StopLingeringProcess("GameDesk.Cyber.Agent");
+        StopLingeringProcess("GameDesk.Cyber.Server");
+        TryDelete(Path.Combine(ProgramDataDirectory, "GameDesk", "Cyber", StartupPathsFileName));
         var thumbprint = ReadUninstallThumbprint();
         if (!string.IsNullOrWhiteSpace(thumbprint))
         {
@@ -191,8 +201,8 @@ internal sealed class Installer
 
     private void StopExistingServices()
     {
-        StopService(ServerService);
-        StopService(AgentService);
+        StopComponent(ServerService, ServerStartupTask);
+        StopComponent(AgentService, AgentStartupTask);
 
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (DateTime.UtcNow < deadline && IsPortListening(port))
@@ -291,14 +301,15 @@ internal sealed class Installer
             Path.Combine(InstallRoot, "Server", "GameDesk.Cyber.Server.exe"),
             @"NT AUTHORITY\LocalService",
             serviceSid: true);
-        SetServiceEnvironment(ServerService, new[]
+        serverEnvironment = new[]
         {
             "GameDesk__Cyber__Network__Mode=Lan",
             $"GameDesk__Cyber__Network__Port={port}",
             $"GameDesk__Cyber__Tls__CertificateThumbprint={certificate.Thumbprint}",
             $"GameDesk__Cyber__BootstrapSecret={Convert.ToBase64String(RandomNumberGenerator.GetBytes(48))}",
             $"AllowedHosts={host};{Environment.MachineName};localhost;127.0.0.1"
-        });
+        };
+        SetServiceEnvironment(ServerService, serverEnvironment);
 
         Run("icacls.exe",
             $"\"{programDataGameDesk}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-19:(OI)(CI)M \"NT SERVICE\\{ServerService}:(OI)(CI)M\" /T /C");
@@ -363,8 +374,7 @@ internal sealed class Installer
         }
 
         RemoveBootstrapSecret();
-        StopService(ServerService);
-        StartService(ServerService);
+        RestartServer();
         WaitUntilReady(client, TimeSpan.FromSeconds(90));
 
         string accessToken;
@@ -507,10 +517,18 @@ internal sealed class Installer
             writable: true);
         var current = key?.GetValue("Environment") as string[] ?? Array.Empty<string>();
         const string prefix = "GameDesk__Cyber__BootstrapSecret=";
+        serverEnvironment = current.Where(value => !value.StartsWith(prefix, StringComparison.Ordinal)).ToArray();
         key?.SetValue(
             "Environment",
-            current.Where(value => !value.StartsWith(prefix, StringComparison.Ordinal)).ToArray(),
+            serverEnvironment,
             Microsoft.Win32.RegistryValueKind.MultiString);
+
+        // The machine-startup fallback script carries the same configuration, so scrub it there too.
+        var scriptPath = StartupScriptPath(ServerService);
+        if (File.Exists(scriptPath))
+        {
+            WriteStartupScript(scriptPath, ServerService, ServerExecutablePath);
+        }
     }
 
     private void ConfigureAgent(InstallRequest request, string invitationCode)
@@ -818,38 +836,291 @@ internal sealed class Installer
         }
     }
 
-    private void StopService(string name)
+    private static string ServerExecutablePath => Path.Combine(InstallRoot, "Server", "GameDesk.Cyber.Server.exe");
+
+    private static string AgentExecutablePath => Path.Combine(InstallRoot, "Agent", "GameDesk.Cyber.Agent.exe");
+
+    private static string StartupScriptPath(string service) => Path.Combine(
+        InstallRoot,
+        service == ServerService ? "Server" : "Agent",
+        "start-at-machine-startup.cmd");
+
+    private void StartServerForTheFirstTime()
     {
-        Run("sc.exe", $"stop {name}", required: false);
+        serverStartMode = EnsureComponentRunning(
+            "السيرفر",
+            ServerService,
+            ServerStartupTask,
+            ServerExecutablePath,
+            waitForPort: true);
+        RecordStartupPath("server", serverStartMode);
+    }
+
+    private void StartAgentForTheFirstTime()
+    {
+        var agentStartMode = EnsureComponentRunning(
+            "برنامج الجهاز",
+            AgentService,
+            AgentStartupTask,
+            AgentExecutablePath,
+            waitForPort: false);
+        RecordStartupPath("agent", agentStartMode);
+    }
+
+    /// <summary>
+    /// Starts one installed component. The Windows service is the primary path. When the service
+    /// does not come up (for example SCM error 1053), the component is registered to start with the
+    /// machine as SYSTEM and started that way, so a failed service never blocks the whole install.
+    /// The path that was used is logged and written to startup-paths.json.
+    /// </summary>
+    private ComponentStartMode EnsureComponentRunning(
+        string label,
+        string service,
+        string taskName,
+        string executable,
+        bool waitForPort)
+    {
+        Run("sc.exe", $"qc {service}", required: false);
+        var serviceStart = Run("sc.exe", $"start {service}", required: false);
+        if (WaitForComponent(executable, waitForPort, TimeSpan.FromSeconds(45)))
+        {
+            log.Info($"    {label} شغال كخدمة ويندوز ({service}).");
+            return ComponentStartMode.Service;
+        }
+
+        log.Warn(
+            $"    {label} ما اشتغلتش كخدمة ويندوز. الحالة: {GetServiceState(service)}. خرج sc start: {Trim(serviceStart.Output)}");
+        Run("sc.exe", $"queryex {service}", required: false);
+        log.Warn(
+            $"    هنشغل {label} بمهمة بدء تشغيل مع ويندوز بصلاحيات SYSTEM ({taskName}) لحد ما سبب فشل الخدمة يتصلح.");
+
+        // Leave the broken service as manual so Windows does not retry it at every boot.
+        Run("sc.exe", $"config {service} start= demand", required: false);
+        RegisterStartupTask(taskName, service, executable);
+        Run("schtasks.exe", $"/Run /TN \"{taskName}\"", timeoutSeconds: 60);
+        if (WaitForComponent(executable, waitForPort, TimeSpan.FromSeconds(90)))
+        {
+            log.Info($"    {label} شغال من مهمة بدء التشغيل {taskName}.");
+            return ComponentStartMode.StartupTask;
+        }
+
+        Run("schtasks.exe", $"/Query /TN \"{taskName}\" /V /FO LIST", required: false);
+        throw new InvalidOperationException(
+            $"{label} ما اشتغلش لا كخدمة ويندوز ولا بمهمة بدء التشغيل {taskName}. " +
+            "راجع ProgramData\\GameDesk\\Cyber\\Logs (ومنها service-startup.log) واللوج ده.");
+    }
+
+    private void RestartServer()
+    {
+        StopComponent(ServerService, ServerStartupTask);
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < deadline && IsPortListening(port))
+        {
+            Thread.Sleep(300);
+        }
+
+        if (IsPortListening(port))
+        {
+            log.Warn($"    المنفذ {port} لسه مفتوح بعد إيقاف السيرفر، هنقفل النسخة اللي ماسكاه.");
+            StopLingeringProcess("GameDesk.Cyber.Server");
+            Thread.Sleep(2000);
+        }
+
+        if (serverStartMode == ComponentStartMode.StartupTask)
+        {
+            Run("schtasks.exe", $"/Run /TN \"{ServerStartupTask}\"", timeoutSeconds: 60);
+        }
+        else
+        {
+            Run("sc.exe", $"start {ServerService}", required: false);
+        }
+
+        if (!WaitForComponent(ServerExecutablePath, waitForPort: true, TimeSpan.FromSeconds(90)))
+        {
+            var mode = serverStartMode == ComponentStartMode.StartupTask ? "مهمة بدء التشغيل" : "خدمة ويندوز";
+            throw new InvalidOperationException(
+                $"السيرفر ما رجعش يشتغل بعد إعادة التشغيل ({mode}) والمنفذ {port} مش مفتوح.");
+        }
+    }
+
+    private void StopComponent(string service, string taskName)
+    {
+        Run("schtasks.exe", $"/End /TN \"{taskName}\"", required: false);
+        Run("sc.exe", $"stop {service}", required: false);
         Thread.Sleep(1200);
     }
 
-    private void StartService(string name) => Run("sc.exe", $"start {name}");
-
-    private void StartServiceAndWaitForPort(string name)
+    private void StopLingeringProcess(string processName)
     {
-        Run("sc.exe", $"qc {name}");
-        try
+        foreach (var process in Process.GetProcessesByName(processName))
         {
-            StartService(name);
+            try
+            {
+                log.Info($"    إغلاق نسخة شغالة من {processName} (PID {process.Id}).");
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(10000);
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"    تعذر إغلاق {processName} (PID {process.Id}): {ex.Message}");
+            }
         }
-        catch
-        {
-            Run("sc.exe", $"queryex {name}", required: false);
-            throw;
-        }
+    }
 
-        var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (DateTime.UtcNow < deadline && !IsPortListening(port))
+    private bool WaitForComponent(string executable, bool waitForPort, TimeSpan budget)
+    {
+        var deadline = DateTime.UtcNow + budget;
+        while (DateTime.UtcNow < deadline)
         {
+            if (waitForPort ? IsPortListening(port) : IsComponentProcessRunning(executable))
+            {
+                return true;
+            }
+
             Thread.Sleep(500);
         }
 
-        if (!IsPortListening(port))
+        return waitForPort ? IsPortListening(port) : IsComponentProcessRunning(executable);
+    }
+
+    private static bool IsComponentProcessRunning(string executable) =>
+        Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable)).Length > 0;
+
+    private string GetServiceState(string service)
+    {
+        var (exitCode, output) = Run("sc.exe", $"queryex {service}", required: false);
+        if (exitCode != 0)
         {
-            throw new InvalidOperationException(
-                $"خدمة السيرفر اشتغلت بس المنفذ {port} مش مفتوح. لو ملف التشخيص اتكتب، راجعه في ProgramData\\GameDesk\\Cyber\\Logs\\service-startup.log.");
+            return "مش موجودة";
         }
+
+        foreach (var line in output.Split('\n'))
+        {
+            var trimmed = line.Trim();
+            if (!trimmed.StartsWith("STATE", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var tokens = trimmed.Split(new[] { ' ', '\t', ':' }, StringSplitOptions.RemoveEmptyEntries);
+            return tokens.Length > 0 ? tokens[^1] : trimmed;
+        }
+
+        return "غير معروفة";
+    }
+
+    private void RegisterStartupTask(string taskName, string service, string executable)
+    {
+        var scriptPath = StartupScriptPath(service);
+        WriteStartupScript(scriptPath, service, executable);
+        var xmlPath = Path.Combine(Path.GetTempPath(), taskName + ".xml");
+        File.WriteAllText(
+            xmlPath,
+            BuildStartupTaskXml(taskName, scriptPath, Path.GetDirectoryName(executable)!),
+            Encoding.Unicode);
+        Run("schtasks.exe", $"/Create /TN \"{taskName}\" /XML \"{xmlPath}\" /F", timeoutSeconds: 60);
+        log.Info($"    اتعملت مهمة بدء التشغيل {taskName} وبتشغل: {scriptPath}");
+    }
+
+    private void WriteStartupScript(string path, string service, string executable)
+    {
+        var logDirectory = Path.Combine(ProgramDataDirectory, "GameDesk", "Cyber", "Logs");
+        Directory.CreateDirectory(logDirectory);
+        var startupLog = Path.Combine(
+            logDirectory,
+            service == ServerService ? "server-task-startup.log" : "agent-task-startup.log");
+        var builder = new StringBuilder();
+        builder.AppendLine("@echo off");
+        builder.AppendLine("rem GameDesk Cyber machine-startup fallback. The Windows service stays the primary path.");
+        builder.AppendLine("setlocal");
+        builder.AppendLine($"cd /d \"{Path.GetDirectoryName(executable)}\"");
+        if (service == ServerService)
+        {
+            foreach (var value in serverEnvironment)
+            {
+                var separator = value.IndexOf('=');
+                if (separator <= 0)
+                {
+                    continue;
+                }
+
+                builder.AppendLine($"set \"{value[..separator]}={value[(separator + 1)..]}\"");
+            }
+        }
+
+        builder.AppendLine($"\"{executable}\" >> \"{startupLog}\" 2>&1");
+        File.WriteAllText(path, builder.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    private static string BuildStartupTaskXml(string taskName, string scriptPath, string workingDirectory) => $@"<?xml version=""1.0"" encoding=""UTF-16""?>
+<Task version=""1.2"" xmlns=""http://schemas.microsoft.com/windows/2004/02/mit/task"">
+  <RegistrationInfo>
+    <Description>GameDesk Cyber machine-startup fallback ({taskName}). Setup uses it when the Windows service does not start.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <BootTrigger>
+      <Enabled>true</Enabled>
+      <Delay>PT15S</Delay>
+    </BootTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id=""Author"">
+      <UserId>S-1-5-18</UserId>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context=""Author"">
+    <Exec>
+      <Command>cmd.exe</Command>
+      <Arguments>/c ""{scriptPath}""</Arguments>
+      <WorkingDirectory>{workingDirectory}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>";
+
+    private void RecordStartupPath(string component, ComponentStartMode mode)
+    {
+        var value = mode == ComponentStartMode.Service ? "service" : "startup-task";
+        log.Info($"    STARTUP-PATH {component}={value}");
+        var directory = Path.Combine(ProgramDataDirectory, "GameDesk", "Cyber");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, StartupPathsFileName);
+        JsonObject root;
+        try
+        {
+            root = (File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) as JsonObject : null) ?? new JsonObject();
+        }
+        catch (JsonException)
+        {
+            root = new JsonObject();
+        }
+
+        root[component] = value;
+        root["recordedAtUtc"] = DateTimeOffset.UtcNow.ToString("O");
+        File.WriteAllText(path, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 
     private static bool IsPortListening(int value) =>
@@ -1015,6 +1286,12 @@ internal sealed class Installer
             throw new SetupStepException(title, ex);
         }
     }
+}
+
+internal enum ComponentStartMode
+{
+    Service,
+    StartupTask
 }
 
 internal sealed class SetupStepException : Exception
