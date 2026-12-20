@@ -25,6 +25,13 @@ public static class ArabicErrors
     public const string InvalidAddress = "عنوان الخادم مش صحيح. اكتبه بالشكل https://اسم-الجهاز:5180";
     public const string AmountOutOfRange = "المبلغ خارج النطاق المسموح. راجع الرقم.";
 
+    public static bool IsConnectionFailure(Exception exception) => exception switch
+    {
+        TaskCanceledException => true,
+        HttpRequestException { StatusCode: null } => true,
+        _ => false
+    };
+
     public static string Describe(Exception exception)
     {
         switch (exception)
