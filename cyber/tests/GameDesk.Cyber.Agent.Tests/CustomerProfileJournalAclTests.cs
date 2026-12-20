@@ -1,4 +1,5 @@
 using GameDesk.Cyber.Agent.Services;
+using Xunit;
 
 namespace GameDesk.Cyber.Agent.Tests;
 
