@@ -169,6 +169,62 @@ jobs:
           Compress-Archive -Path (Join-Path $root "*") -DestinationPath $zip -CompressionLevel Optimal
           if ((Get-Item $zip).Length -lt 1000000) { throw "Package ZIP is unexpectedly small." }
           "PACKAGE_PATH=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Install the packaged Setup.exe end to end on a clean Windows machine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # A path with a space on purpose: that is how a shop owner extracts the ZIP.
+          $work = Join-Path $env:RUNNER_TEMP "setup test"
+          Expand-Archive -LiteralPath $env:PACKAGE_PATH -DestinationPath $work -Force
+          $setup = Join-Path $work "GameDesk-Cyber-Setup.exe"
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Setup.exe is missing from the extracted package." }
+          $logDirectory = Join-Path $env:ProgramData "GameDesk/Cyber/Logs"
+          $password = "CI-Owner-Password-2026!"
+          $installArguments = @(
+            "--silent",
+            "--host", $env:COMPUTERNAME,
+            "--port", "5180",
+            "--device", $env:COMPUTERNAME,
+            "--owner-user", "ci-owner",
+            "--owner-name", "CI Owner",
+            "--password", $password
+          )
+          $install = Start-Process -FilePath $setup -ArgumentList $installArguments -Wait -PassThru
+          $logs = Get-ChildItem -Path $logDirectory -Filter "setup-*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+          if ($install.ExitCode -ne 0) {
+            $text = if ($logs) { Get-Content -LiteralPath $logs[0].FullName -Raw } else { "<the installer wrote no log file>" }
+            throw "Setup.exe exited with code $($install.ExitCode).`n$text"
+          }
+          if (-not $logs) { throw "Setup.exe reported success but wrote no log file to $logDirectory." }
+          Get-Content -LiteralPath $logs[0].FullName -Raw | Write-Host
+          foreach ($name in @("GameDeskCyberServer", "GameDeskCyberAgent")) {
+            $service = Get-Service -Name $name -ErrorAction Stop
+            if ($service.Status -ne "Running") { throw "$name is $($service.Status), not Running." }
+          }
+          $manager = Join-Path $env:ProgramFiles "GameDesk Cyber/Manager/GameDesk.Cyber.Manager.exe"
+          if (-not (Test-Path -LiteralPath $manager -PathType Leaf)) { throw "The Manager was not installed at $manager." }
+          $ready = $null
+          for ($attempt = 0; $attempt -lt 30 -and $null -eq $ready; $attempt++) {
+            try {
+              $candidate = Invoke-RestMethod -Uri "https://$($env:COMPUTERNAME):5180/health/ready" -TimeoutSec 5
+              if ($candidate.status -eq "ready") { $ready = $candidate }
+            }
+            catch {
+              Start-Sleep -Seconds 2
+            }
+          }
+          if ($null -eq $ready) {
+            $text = Get-Content -LiteralPath $logs[0].FullName -Raw
+            throw "The installed server never answered https://$($env:COMPUTERNAME):5180/health/ready.`n$text"
+          }
+          $uninstall = Start-Process -FilePath $setup -ArgumentList @("--uninstall", "--silent") -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstall exited with code $($uninstall.ExitCode)." }
+          Start-Sleep -Seconds 5
+          foreach ($name in @("GameDeskCyberServer", "GameDeskCyberAgent")) {
+            if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw "$name still exists after uninstall." }
+          }
+          Write-Host "Setup.exe installed, answered HTTPS, and uninstalled cleanly on a clean Windows machine."
+
       - name: Upload Windows Cyber test package
         uses: actions/upload-artifact@v4
         with:
