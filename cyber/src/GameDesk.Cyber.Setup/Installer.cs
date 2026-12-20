@@ -311,8 +311,16 @@ internal sealed class Installer
         };
         SetServiceEnvironment(ServerService, serverEnvironment);
 
+        var cyberDataDirectory = Path.Combine(programDataGameDesk, "Cyber");
+        var cyberLogDirectory = Path.Combine(cyberDataDirectory, "Logs");
+        Directory.CreateDirectory(cyberLogDirectory);
+        LogAcls("قبل التأمين", programDataGameDesk, cyberDataDirectory, cyberLogDirectory);
+        // Root only, on purpose: children inherit this DACL. The previous recursive rewrite (/T /C)
+        // left the database and the Logs folder unopenable even for Administrators, which made the
+        // server exit during EF Core migration and looked like a broken Windows service.
         Run("icacls.exe",
-            $"\"{programDataGameDesk}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-19:(OI)(CI)M \"NT SERVICE\\{ServerService}:(OI)(CI)M\" /T /C");
+            $"\"{programDataGameDesk}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-19:(OI)(CI)M \"NT SERVICE\\{ServerService}:(OI)(CI)M\"");
+        LogAcls("بعد التأمين", programDataGameDesk, cyberDataDirectory, cyberLogDirectory);
         var setupLogDirectory = log.FilePath is null ? null : Path.GetDirectoryName(Path.GetFullPath(log.FilePath));
         var serverDataDirectory = Path.GetFullPath(Path.Combine(programDataGameDesk, "Cyber"));
         var serverDataPrefix = serverDataDirectory + Path.DirectorySeparatorChar;
@@ -726,6 +734,18 @@ internal sealed class Installer
         if (!root.Certificates.Cast<X509Certificate2>().Any(c => c.Thumbprint == certificate.Thumbprint))
         {
             root.Add(X509CertificateLoader.LoadCertificate(certificate.RawData));
+        }
+    }
+
+    private void LogAcls(string title, params string[] paths)
+    {
+        log.Info("    صلاحيات " + title + ":");
+        foreach (var path in paths)
+        {
+            var result = Run("icacls.exe", $"\"{path}\"", required: false);
+            var text = result.Output.Length == 0 ? "(بدون خرج)" : result.Output;
+            log.Info("    " + path + Environment.NewLine + "      " +
+                     text.Replace(Environment.NewLine, Environment.NewLine + "      "));
         }
     }
 
