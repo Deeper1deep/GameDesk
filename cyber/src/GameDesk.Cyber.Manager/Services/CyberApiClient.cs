@@ -670,7 +670,12 @@ public sealed class CyberApiClient : IDisposable
             }
         }
 
-        throw new CyberApiException(response.StatusCode, code, detail, response.Headers.RetryAfter?.ToString());
+        throw new CyberApiException(
+            response.StatusCode,
+            code,
+            detail,
+            response.Headers.RetryAfter?.ToString(),
+            response.RequestMessage?.RequestUri?.AbsolutePath);
     }
 
     private static bool TryReadString(JsonElement root, string name, out string value)
@@ -714,12 +719,18 @@ public sealed class CyberApiClient : IDisposable
 /// </summary>
 public sealed class CyberApiException : HttpRequestException
 {
-    public CyberApiException(HttpStatusCode statusCode, string? code, string? detail, string? retryAfter)
+    public CyberApiException(
+        HttpStatusCode statusCode,
+        string? code,
+        string? detail,
+        string? retryAfter,
+        string? requestPath = null)
         : base(Describe(statusCode, code, detail, retryAfter), null, statusCode)
     {
         Code = code;
         Detail = detail;
         RetryAfter = retryAfter;
+        RequestPath = requestPath;
     }
 
     public string? Code { get; }
@@ -727,6 +738,8 @@ public sealed class CyberApiException : HttpRequestException
     public string? Detail { get; }
 
     public string? RetryAfter { get; }
+
+    public string? RequestPath { get; }
 
     private static string Describe(HttpStatusCode statusCode, string? code, string? detail, string? retryAfter)
     {
