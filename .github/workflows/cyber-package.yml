@@ -173,6 +173,15 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          # The job summary is the readable record of how far the install got, even when the step
+          # fails halfway: the step log is long and hard to scan, the summary is not.
+          $report = $env:GITHUB_STEP_SUMMARY
+          function Write-Report([string]$line) {
+            Write-Host $line
+            if ($report) { Add-Content -LiteralPath $report -Value $line -Encoding utf8 }
+          }
+          Write-Report "## Cyber install report"
+          Write-Report "- Started: $(Get-Date -Format o)"
           # A path with a space on purpose: that is how a shop owner extracts the ZIP.
           $work = Join-Path $env:RUNNER_TEMP "setup test"
           Expand-Archive -LiteralPath $env:PACKAGE_PATH -DestinationPath $work -Force
@@ -192,6 +201,7 @@ jobs:
           $stdoutPath = Join-Path $env:RUNNER_TEMP "setup-stdout.log"
           $stderrPath = Join-Path $env:RUNNER_TEMP "setup-stderr.log"
           $install = Start-Process -FilePath $setup -ArgumentList $installArguments -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -Wait -PassThru
+          Write-Report "- Setup.exe exit code: $($install.ExitCode)"
           $outputParts = @()
           foreach ($path in @($stdoutPath, $stderrPath)) {
             if (Test-Path -LiteralPath $path) {
@@ -237,7 +247,7 @@ jobs:
           else {
             Write-Host "startup-paths.json was not written; assuming the Windows service path."
           }
-          Write-Host ("Startup path used: server={0} agent={1}" -f $startupPaths.server, $startupPaths.agent)
+          Write-Report ("- Startup path used: server={0} agent={1}" -f $startupPaths.server, $startupPaths.agent)
 
           $components = @(
             @{ Name = "server"; Service = "GameDeskCyberServer"; Task = "GameDeskCyberServerAtStartup"; Process = "GameDesk.Cyber.Server" },
@@ -249,12 +259,12 @@ jobs:
               $task = Get-ScheduledTask -TaskName $component.Task -ErrorAction SilentlyContinue
               if ($null -eq $task) { throw "$($component.Name) was started by the startup-task fallback, but scheduled task $($component.Task) does not exist." }
               if ($task.State -ne "Running") { throw "Startup task $($component.Task) is $($task.State), not Running." }
-              Write-Host "$($component.Name) is running from the machine-startup scheduled task $($component.Task); the Windows service path failed for it."
+              Write-Report "- $($component.Name) is running from the machine-startup scheduled task $($component.Task); the Windows service path failed for it."
             }
             else {
               $service = Get-Service -Name $component.Service -ErrorAction Stop
               if ($service.Status -ne "Running") { throw "$($component.Service) is $($service.Status), not Running." }
-              Write-Host "$($component.Name) is running as Windows service $($component.Service)."
+              Write-Report "- $($component.Name) is running as Windows service $($component.Service)."
             }
             if (-not (Get-Process -Name $component.Process -ErrorAction SilentlyContinue)) {
               throw "The $($component.Name) process $($component.Process) is not running after Setup reported success."
@@ -284,11 +294,13 @@ jobs:
             if (-not [string]::IsNullOrWhiteSpace($logText)) { $diagnostics += "`n`nProgramData Setup log:`n$logText" }
             throw "The installed server never answered https://$($env:COMPUTERNAME):5180/health/ready.`n$diagnostics"
           }
+          Write-Report "- Server answered /health/ready."
 
           $api = "https://$($env:COMPUTERNAME):5180"
           $loginBody = @{ userName = "ci-owner"; password = $password } | ConvertTo-Json -Compress
           $login = Invoke-RestMethod -Uri "$api/api/v1/auth/login" -Method Post -ContentType "application/json" -Body $loginBody -TimeoutSec 15
           if ([string]::IsNullOrWhiteSpace($login.accessToken)) { throw "The bootstrapped owner could not sign in." }
+          Write-Report "- Owner bootstrap and login passed for user ci-owner."
           $headers = @{ Authorization = "Bearer $($login.accessToken)" }
 
           $device = $null
@@ -299,7 +311,7 @@ jobs:
             if ($null -eq $device) { Start-Sleep -Seconds 2 }
           }
           if ($null -eq $device) { throw "Setup created the owner and pairing invitation, but the Agent did not enroll and appear online in the device list." }
-          Write-Host "Owner login succeeded; the setup-generated pairing invitation enrolled the Agent, and the device is listed online as $($device.DisplayName)."
+          Write-Report "- Owner login succeeded; the setup-generated pairing invitation enrolled the Agent, and the device is listed online as $($device.DisplayName)."
 
           $pricingBody = @{
             hourlyRateMinor = 1000
@@ -320,7 +332,7 @@ jobs:
           } | ConvertTo-Json -Compress
           $session = Invoke-RestMethod -Uri "$api/api/v1/sessions/start" -Method Post -Headers $headers -ContentType "application/json" -Body $sessionBody -TimeoutSec 15
           if ($session.status -ne "Running") { throw "The end-to-end session did not start in Running state: $($session.status)." }
-          Write-Host "Started session $($session.sessionId) on the enrolled device."
+          Write-Report "- Started session $($session.sessionId) on the enrolled device."
           Start-Sleep -Seconds 5
           $endBody = @{ idempotencyKey = [guid]::NewGuid().ToString("D") } | ConvertTo-Json -Compress
           $ended = Invoke-RestMethod -Uri "$api/api/v1/sessions/$($session.sessionId)/end" -Method Post -Headers $headers -ContentType "application/json" -Body $endBody -TimeoutSec 15
@@ -337,7 +349,7 @@ jobs:
           if (-not $device -or $device.SessionCleanupPending -or $device.Status -ne "Online") {
             throw "The Agent did not finish the stopped session cleanup; status=$($device.Status), cleanupPending=$($device.SessionCleanupPending)."
           }
-          Write-Host "The Agent observed the stopped session, completed cleanup, and returned online."
+          Write-Report "- The Agent observed the stopped session, completed cleanup, and returned online."
 
           $uninstall = Start-Process -FilePath $setup -ArgumentList @("--uninstall", "--silent") -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) { throw "Uninstall exited with code $($uninstall.ExitCode)." }
@@ -352,7 +364,46 @@ jobs:
           foreach ($processName in @("GameDesk.Cyber.Server", "GameDesk.Cyber.Agent")) {
             if (Get-Process -Name $processName -ErrorAction SilentlyContinue) { throw "$processName is still running after uninstall." }
           }
-          Write-Host "Setup.exe installed, answered HTTPS, and uninstalled cleanly on a clean Windows machine."
+          Write-Report "- Setup.exe installed, answered HTTPS, and uninstalled cleanly on a clean Windows machine."
+
+      - name: Write the Cyber install report
+        if: always()
+        shell: pwsh
+        run: |
+          $report = $env:GITHUB_STEP_SUMMARY
+          if (-not $report) { return }
+          $cyberData = Join-Path $env:ProgramData "GameDesk/Cyber"
+          $logDirectory = Join-Path $cyberData "Logs"
+          Add-Content -LiteralPath $report -Value "`n## Cyber install diagnostics" -Encoding utf8
+          $pathsFile = Join-Path $cyberData "startup-paths.json"
+          if (Test-Path -LiteralPath $pathsFile -PathType Leaf) {
+            Add-Content -LiteralPath $report -Value ('startup-paths.json: ' + (Get-Content -LiteralPath $pathsFile -Raw)) -Encoding utf8
+          }
+          else {
+            Add-Content -LiteralPath $report -Value 'startup-paths.json: not written' -Encoding utf8
+          }
+          foreach ($serviceName in @("GameDeskCyberServer", "GameDeskCyberAgent")) {
+            $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+            $state = if ($service) { $service.Status } else { "absent" }
+            Add-Content -LiteralPath $report -Value ("service {0}: {1}" -f $serviceName, $state) -Encoding utf8
+          }
+          foreach ($taskName in @("GameDeskCyberServerAtStartup", "GameDeskCyberAgentAtStartup")) {
+            $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            $state = if ($task) { $task.State } else { "absent" }
+            Add-Content -LiteralPath $report -Value ("task {0}: {1}" -f $taskName, $state) -Encoding utf8
+          }
+          if (Test-Path -LiteralPath $logDirectory -PathType Container) {
+            foreach ($log in @(Get-ChildItem -LiteralPath $logDirectory -Filter "*.log" -File -ErrorAction SilentlyContinue)) {
+              Add-Content -LiteralPath $report -Value ("`n### " + $log.Name + " (last 60 lines)") -Encoding utf8
+              $lines = Get-Content -LiteralPath $log.FullName -Tail 60 -ErrorAction SilentlyContinue
+              if ($lines) {
+                Add-Content -LiteralPath $report -Value ('```' + "`n" + ($lines -join "`n") + "`n" + '```') -Encoding utf8
+              }
+            }
+          }
+          else {
+            Add-Content -LiteralPath $report -Value "no log directory at $logDirectory" -Encoding utf8
+          }
 
       - name: Upload Windows Cyber test package
         if: always()
