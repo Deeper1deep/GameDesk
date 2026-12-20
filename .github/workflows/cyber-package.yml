@@ -99,6 +99,15 @@ jobs:
           # The smoke-test build restores without a RID; restore the package RID again before --no-restore publish.
           dotnet restore src/GameDesk.Cyber.Server/GameDesk.Cyber.Server.csproj --runtime win-x64
           if ($LASTEXITCODE -ne 0) { throw "Cyber Server win-x64 restore after the PowerShell 5.1 TLS smoke test failed." }
+      - name: Test Cyber API errors, Manager connectivity, and Agent journal ACL handling
+        working-directory: cyber
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          dotnet test tests/GameDesk.Cyber.Server.Tests/GameDesk.Cyber.Server.Tests.csproj --configuration Release
+          if ($LASTEXITCODE -ne 0) { throw "Cyber Server and Manager regression tests failed." }
+          dotnet test tests/GameDesk.Cyber.Agent.Tests/GameDesk.Cyber.Agent.Tests.csproj --configuration Release
+          if ($LASTEXITCODE -ne 0) { throw "Cyber Agent journal ACL regression tests failed." }
       - name: Publish self-contained Windows x64 components
         working-directory: cyber
         shell: pwsh
@@ -235,6 +244,61 @@ jobs:
             if (-not [string]::IsNullOrWhiteSpace($logText)) { $diagnostics += "`n`nProgramData Setup log:`n$logText" }
             throw "The installed server never answered https://$($env:COMPUTERNAME):5180/health/ready.`n$diagnostics"
           }
+
+          $api = "https://$($env:COMPUTERNAME):5180"
+          $loginBody = @{ userName = "ci-owner"; password = $password } | ConvertTo-Json -Compress
+          $login = Invoke-RestMethod -Uri "$api/api/v1/auth/login" -Method Post -ContentType "application/json" -Body $loginBody -TimeoutSec 15
+          if ([string]::IsNullOrWhiteSpace($login.accessToken)) { throw "The bootstrapped owner could not sign in." }
+          $headers = @{ Authorization = "Bearer $($login.accessToken)" }
+
+          $device = $null
+          $enrollmentDeadline = [DateTimeOffset]::UtcNow.AddSeconds(90)
+          while ($null -eq $device -and [DateTimeOffset]::UtcNow -lt $enrollmentDeadline) {
+            $devices = @(Invoke-RestMethod -Uri "$api/api/v1/devices" -Headers $headers -TimeoutSec 15)
+            $device = $devices | Where-Object { $_.MachineName -eq $env:COMPUTERNAME -and $_.Status -eq "Online" } | Select-Object -First 1
+            if ($null -eq $device) { Start-Sleep -Seconds 2 }
+          }
+          if ($null -eq $device) { throw "Setup created the owner and pairing invitation, but the Agent did not enroll and appear online in the device list." }
+          Write-Host "Owner login succeeded; the setup-generated pairing invitation enrolled the Agent, and the device is listed online as $($device.DisplayName)."
+
+          $pricingBody = @{
+            hourlyRateMinor = 1000
+            minimumChargeMinor = 0
+            roundingBucketMilliseconds = 60000
+            roundingMode = "Up"
+          } | ConvertTo-Json -Compress
+          Invoke-RestMethod -Uri "$api/api/v1/settings/pricing" -Method Put -Headers $headers -ContentType "application/json" -Body $pricingBody -TimeoutSec 15 | Out-Null
+          $shiftBody = @{ openingFloatMinor = 0 } | ConvertTo-Json -Compress
+          Invoke-RestMethod -Uri "$api/api/v1/shifts/open" -Method Post -Headers $headers -ContentType "application/json" -Body $shiftBody -TimeoutSec 15 | Out-Null
+
+          $sessionBody = @{
+            deviceId = $device.Id
+            customerName = "CI session smoke"
+            customerPhoneNumber = $null
+            plannedDurationMilliseconds = 1800000
+            idempotencyKey = [guid]::NewGuid().ToString("D")
+          } | ConvertTo-Json -Compress
+          $session = Invoke-RestMethod -Uri "$api/api/v1/sessions/start" -Method Post -Headers $headers -ContentType "application/json" -Body $sessionBody -TimeoutSec 15
+          if ($session.status -ne "Running") { throw "The end-to-end session did not start in Running state: $($session.status)." }
+          Write-Host "Started session $($session.sessionId) on the enrolled device."
+          Start-Sleep -Seconds 5
+          $endBody = @{ idempotencyKey = [guid]::NewGuid().ToString("D") } | ConvertTo-Json -Compress
+          $ended = Invoke-RestMethod -Uri "$api/api/v1/sessions/$($session.sessionId)/end" -Method Post -Headers $headers -ContentType "application/json" -Body $endBody -TimeoutSec 15
+          if ($ended.status -ne "Completed") { throw "The end-to-end session did not stop cleanly: $($ended.status)." }
+
+          $cleanupDeadline = [DateTimeOffset]::UtcNow.AddSeconds(60)
+          $device = $null
+          do {
+            $devices = @(Invoke-RestMethod -Uri "$api/api/v1/devices" -Headers $headers -TimeoutSec 15)
+            $device = $devices | Where-Object { $_.Id -eq $session.deviceId } | Select-Object -First 1
+            if ($device -and -not $device.SessionCleanupPending -and $device.Status -eq "Online") { break }
+            Start-Sleep -Seconds 2
+          } while ([DateTimeOffset]::UtcNow -lt $cleanupDeadline)
+          if (-not $device -or $device.SessionCleanupPending -or $device.Status -ne "Online") {
+            throw "The Agent did not finish the stopped session cleanup; status=$($device.Status), cleanupPending=$($device.SessionCleanupPending)."
+          }
+          Write-Host "The Agent observed the stopped session, completed cleanup, and returned online."
+
           $uninstall = Start-Process -FilePath $setup -ArgumentList @("--uninstall", "--silent") -Wait -PassThru
           if ($uninstall.ExitCode -ne 0) { throw "Uninstall exited with code $($uninstall.ExitCode)." }
           Start-Sleep -Seconds 5
@@ -246,7 +310,7 @@ jobs:
       - name: Upload Windows Cyber test package
         uses: actions/upload-artifact@v4
         with:
-          name: GameDesk-Cyber-Windows-x64-Test
+          name: GameDesk-Cyber-Windows-x64-Installer
           path: ${{ env.PACKAGE_PATH }}
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
