@@ -898,6 +898,9 @@ internal sealed class Installer
         Run("sc.exe", $"config {service} start= demand", required: false);
         RegisterStartupTask(taskName, service, executable);
         Run("schtasks.exe", $"/Run /TN \"{taskName}\"", timeoutSeconds: 60);
+        Thread.Sleep(3000);
+        var taskQuery = Run("schtasks.exe", $"/Query /TN \"{taskName}\" /V /FO LIST", required: false);
+        log.Info("    حالة مهمة بدء التشغيل بعد التشغيل: " + Trim(taskQuery.Output));
         if (WaitForComponent(executable, waitForPort, TimeSpan.FromSeconds(90)))
         {
             log.Info($"    {label} شغال من مهمة بدء التشغيل {taskName}.");
@@ -905,6 +908,7 @@ internal sealed class Installer
         }
 
         Run("schtasks.exe", $"/Query /TN \"{taskName}\" /V /FO LIST", required: false);
+        log.Warn("    آخر سطور لوج تشغيل المهمة: " + ReadStartupLogTail(service));
         throw new InvalidOperationException(
             $"{label} ما اشتغلش لا كخدمة ويندوز ولا بمهمة بدء التشغيل {taskName}. " +
             "راجع ProgramData\\GameDesk\\Cyber\\Logs (ومنها service-startup.log) واللوج ده.");
@@ -1009,6 +1013,33 @@ internal sealed class Installer
         return "غير معروفة";
     }
 
+    private static string StartupLogPath(string service) => Path.Combine(
+        ProgramDataDirectory,
+        "GameDesk",
+        "Cyber",
+        "Logs",
+        service == ServerService ? "server-task-startup.log" : "agent-task-startup.log");
+
+    private static string ReadStartupLogTail(string service)
+    {
+        var path = StartupLogPath(service);
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return "(مفيش لوج في " + path + ")";
+            }
+
+            var lines = File.ReadAllLines(path);
+            var tail = lines.Skip(Math.Max(0, lines.Length - 40));
+            return Environment.NewLine + "    " + string.Join(Environment.NewLine + "    ", tail);
+        }
+        catch (Exception ex)
+        {
+            return "(تعذر قراءة اللوج: " + ex.Message + ")";
+        }
+    }
+
     private void RegisterStartupTask(string taskName, string service, string executable)
     {
         var scriptPath = StartupScriptPath(service);
@@ -1026,9 +1057,7 @@ internal sealed class Installer
     {
         var logDirectory = Path.Combine(ProgramDataDirectory, "GameDesk", "Cyber", "Logs");
         Directory.CreateDirectory(logDirectory);
-        var startupLog = Path.Combine(
-            logDirectory,
-            service == ServerService ? "server-task-startup.log" : "agent-task-startup.log");
+        var startupLog = StartupLogPath(service);
         var builder = new StringBuilder();
         builder.AppendLine("@echo off");
         builder.AppendLine("rem GameDesk Cyber machine-startup fallback. The Windows service stays the primary path.");
