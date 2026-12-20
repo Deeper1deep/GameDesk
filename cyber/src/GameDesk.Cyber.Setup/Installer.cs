@@ -300,6 +300,19 @@ internal sealed class Installer
 
         Run("icacls.exe",
             $"\"{programDataGameDesk}\" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-19:(OI)(CI)M \"NT SERVICE\\{ServerService}:(OI)(CI)M\" /T /C");
+        var setupLogDirectory = log.FilePath is null ? null : Path.GetDirectoryName(Path.GetFullPath(log.FilePath));
+        var serverDataDirectory = Path.GetFullPath(Path.Combine(programDataGameDesk, "Cyber"));
+        var serverDataPrefix = serverDataDirectory + Path.DirectorySeparatorChar;
+        if (setupLogDirectory is not null && setupLogDirectory.StartsWith(serverDataPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            var setupLogUserSid = System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value
+                ?? throw new InvalidOperationException("هوية مستخدم المثبت مش معروفة عشان صلاحية قراءة اللوج.");
+            // Keep private parent folders traversable, and let the operator read Setup's own log
+            // after the recursive service-data ACL removes the user's inherited access.
+            Run("icacls.exe", $"\"{programDataGameDesk}\" /grant *{setupLogUserSid}:(X)");
+            Run("icacls.exe", $"\"{serverDataDirectory}\" /grant *{setupLogUserSid}:(X)");
+            Run("icacls.exe", $"\"{setupLogDirectory}\" /grant *{setupLogUserSid}:(OI)(CI)RX /T /C");
+        }
         Run("icacls.exe", $"\"{GetCngPrivateKeyPath(certificate)}\" /grant *S-1-5-19:R \"NT SERVICE\\{ServerService}:R\"");
     }
 
