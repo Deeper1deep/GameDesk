@@ -1527,8 +1527,21 @@ public partial class MainWindow : Window
         var entries = await _api.GetAuditEntriesAsync(100);
         _auditRows.Clear();
         foreach (var entry in entries)
-            _auditRows.Add(new CyberAuditRow(entry));
+        {
+            var resolvedName = entry.TargetType switch
+            {
+                "device" => _devices.FirstOrDefault(x => SameId(x.Id, entry.TargetId))?.DisplayName,
+                "user" => _managedUsers.FirstOrDefault(x => SameId(x.Id, entry.TargetId))?.UserName,
+                _ => null
+            };
+            _auditRows.Add(new CyberAuditRow(
+                entry,
+                AuditPresenter.Target(entry.TargetType, entry.TargetId, resolvedName)));
+        }
     }
+
+    private static bool SameId(Guid id, string text) =>
+        string.Equals(id.ToString("D"), text, StringComparison.OrdinalIgnoreCase);
 
     private void ManagedUsersGrid_SelectionChanged(
         object sender,
@@ -2179,12 +2192,21 @@ public partial class MainWindow : Window
         var value = text.TrimStart();
         if (value.StartsWith("تم", StringComparison.Ordinal))
             return "Success";
-        if (value.StartsWith("تعذر", StringComparison.Ordinal) ||
-            value.StartsWith("فشل", StringComparison.Ordinal) ||
-            value.StartsWith("لم يستجب", StringComparison.Ordinal) ||
-            value.StartsWith("انتهت صلاحية", StringComparison.Ordinal))
-            return "Error";
-        foreach (var prefix in new[] { "اختر", "أدخل", "حدد", "اعرض", "حمّل", "افتح", "أنهِ", "يجب", "يمكن", "الجهاز المختار" })
+        foreach (var prefix in new[]
+                 {
+                     "تعذر", "فشل", "لم يستجب", "انتهت", "مش قادر", "الخادم", "حصل خطأ", "انقطع"
+                 })
+        {
+            if (value.StartsWith(prefix, StringComparison.Ordinal))
+                return "Error";
+        }
+
+        foreach (var prefix in new[]
+                 {
+                     "اختر", "اختار", "اكتب", "أدخل", "حدد", "اعرض", "حمّل", "افتح", "أنهِ", "يجب",
+                     "يمكن", "لازم", "ظبّط", "المبلغ", "الوقت", "الجهاز", "الجلسة", "الفاتورة", "الحساب",
+                     "البيانات", "العملية", "الحاجة", "فيه", "مفيش", "حجم", "حزمة", "معاملات", "رد الخادم"
+                 })
         {
             if (value.StartsWith(prefix, StringComparison.Ordinal))
                 return "Warning";
@@ -2216,7 +2238,7 @@ public partial class MainWindow : Window
     private static long ToMinorUnits(decimal amount)
     {
         if (amount < 0 || amount > long.MaxValue / 100m)
-            throw new InvalidOperationException("The amount is outside the supported range.");
+            throw new ArgumentOutOfRangeException(nameof(amount), "المبلغ خارج النطاق المسموح. راجع الرقم.");
 
         return checked((long)decimal.Round(amount * 100m, 0, MidpointRounding.AwayFromZero));
     }
@@ -2224,25 +2246,9 @@ public partial class MainWindow : Window
     private static string FromMinorUnits(long amountMinor) =>
         (amountMinor / 100m).ToString("0.00", CultureInfo.CurrentCulture);
 
-    private static string SafeMessage(Exception exception) =>
-        exception switch
-        {
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.Unauthorized } =>
-                "انتهت صلاحية تسجيل الدخول أو تفويض الجهاز. سجّل الدخول مرة أخرى.",
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden } =>
-                "حسابك لا يملك صلاحية هذه العملية.",
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.Conflict } =>
-                "هذه العملية تتعارض مع حالة الجهاز أو الجلسة الحالية. حدّث الشاشة وحاول مرة أخرى.",
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest } http => http.Message,
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests } http => http.Message,
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.ServiceUnavailable } http => http.Message,
-            HttpRequestException { StatusCode: System.Net.HttpStatusCode.InternalServerError } http => http.Message,
-            HttpRequestException =>
-                "تعذر الوصول إلى الخادم. تحقق من العنوان ومن الشبكة المحلية.",
-            TaskCanceledException =>
-                "لم يستجب الخادم في الوقت المناسب.",
-            _ => exception.Message
-        };
+    // Every failure reaches the operator as one short Arabic sentence. The technical detail
+    // (HTTP status, Server code, English exception text) goes to ManagerLog, never to the screen.
+    private static string SafeMessage(Exception exception) => ArabicErrors.Describe(exception);
 }
 
 public sealed class SessionExpiryAlertRow : INotifyPropertyChanged
@@ -2494,21 +2500,21 @@ public sealed class DevicePeriodReportRow
 
 public sealed class CyberAuditRow
 {
-    public CyberAuditRow(CyberAuditEntry entry)
+    public CyberAuditRow(CyberAuditEntry entry, string targetText)
     {
         Id = entry.Id;
         ActorDisplayName = entry.ActorDisplayName;
-        Action = entry.Action;
-        TargetText = $"{entry.TargetType}: {entry.TargetId}";
-        DetailsJson = entry.DetailsJson;
+        ActionLabel = AuditPresenter.ActionLabel(entry.Action);
+        TargetText = targetText;
+        DetailsText = AuditPresenter.Details(entry.Action, entry.DetailsJson);
         OccurredText = entry.OccurredAtUtc.ToLocalTime().ToString("g");
     }
 
     public Guid Id { get; }
     public string ActorDisplayName { get; }
-    public string Action { get; }
+    public string ActionLabel { get; }
     public string TargetText { get; }
-    public string DetailsJson { get; }
+    public string DetailsText { get; }
     public string OccurredText { get; }
 }
 
