@@ -401,6 +401,9 @@ jobs:
             if (Get-Process -Name $processName -ErrorAction SilentlyContinue) { throw "$processName is still running after uninstall." }
           }
           Write-Report "- Setup.exe installed, answered HTTPS, and uninstalled cleanly on a clean Windows machine."
+          # The schtasks existence checks above leave $LASTEXITCODE=1 when a task is gone, which is the
+          # expected result but would make the pwsh step itself exit 1.
+          $global:LASTEXITCODE = 0
 
       - name: Run the installed Server directly when the install failed
         if: failure()
