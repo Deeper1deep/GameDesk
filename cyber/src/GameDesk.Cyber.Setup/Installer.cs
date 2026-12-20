@@ -630,7 +630,7 @@ internal sealed class Installer
 
         if (privateKey is RSACng cng)
         {
-            var providerName = cng.Key.Provider.Provider;
+            var providerName = cng.Key.Provider.Provider ?? string.Empty;
             log.Info("    مزود مفتاح الشهادة: " + providerName);
             if (IsLegacyCspProvider(providerName))
             {
@@ -677,7 +677,9 @@ internal sealed class Installer
         const string securityDescriptorProperty = "Security Descr";
         const CngPropertyOptions daclSecurityInformation = (CngPropertyOptions)4;
         var currentProperty = key.GetProperty(securityDescriptorProperty, daclSecurityInformation);
-        var descriptor = new CommonSecurityDescriptor(false, false, currentProperty.GetValue(), 0);
+        var descriptorBytes = currentProperty.GetValue()
+            ?? throw new InvalidOperationException("مفتاح الشهادة مش بيرجع واصف الصلاحيات.");
+        var descriptor = new CommonSecurityDescriptor(false, false, descriptorBytes, 0);
         var dacl = descriptor.DiscretionaryAcl
             ?? throw new InvalidOperationException("مفتاح الشهادة ملوش قائمة صلاحيات قابلة للتعديل.");
 
@@ -686,7 +688,7 @@ internal sealed class Installer
             dacl.AddAccess(
                 AccessControlType.Allow,
                 identity,
-                (int)CryptoKeyRights.GenericRead,
+                (int)FileSystemRights.Read,
                 InheritanceFlags.None,
                 PropagationFlags.None);
         }
