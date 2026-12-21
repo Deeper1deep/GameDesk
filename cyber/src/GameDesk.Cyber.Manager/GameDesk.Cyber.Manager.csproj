@@ -7,6 +7,7 @@
     <AssemblyName>GameDesk.Cyber.Manager</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <StartupObject>GameDesk.Cyber.Manager.Program</StartupObject>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../GameDesk.Cyber.Domain/GameDesk.Cyber.Domain.csproj" />

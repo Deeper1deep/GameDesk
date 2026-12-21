@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 
 namespace GameDesk.Cyber.Agent.Services;
 
@@ -32,10 +33,17 @@ public sealed class CustomerProfileJournal
 
     private readonly string directoryPath;
     private readonly string journalPath;
+    private readonly ILogger<CustomerProfileJournal>? logger;
+    private readonly Func<string, IReadOnlyList<string>, int>? icaclsExitCodeOverride;
     private bool storageSecured;
 
-    public CustomerProfileJournal(string? directoryPath = null)
+    public CustomerProfileJournal(
+        string? directoryPath = null,
+        ILogger<CustomerProfileJournal>? logger = null,
+        Func<string, IReadOnlyList<string>, int>? icaclsExitCodeOverride = null)
     {
+        this.logger = logger;
+        this.icaclsExitCodeOverride = icaclsExitCodeOverride;
         if (string.IsNullOrWhiteSpace(directoryPath))
         {
             var commonData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
@@ -199,9 +207,9 @@ public sealed class CustomerProfileJournal
 
         // icacls command forms are separate: /setowner cannot be combined with
         // DACL operations in the same invocation (it returns ERROR_INVALID_PARAMETER).
-        RunIcacls(directoryPath, "/setowner", "*S-1-5-18");
-        RunIcacls(directoryPath, "/inheritancelevel:r");
-        RunIcacls(directoryPath,
+        RunIcaclsBestEffort(directoryPath, "/setowner", "*S-1-5-18");
+        RunIcaclsBestEffort(directoryPath, "/inheritancelevel:r");
+        RunIcaclsBestEffort(directoryPath,
             "/grant:r",
             "*S-1-5-18:(OI)(CI)F",
             "*S-1-5-32-544:(OI)(CI)F");
@@ -219,12 +227,35 @@ public sealed class CustomerProfileJournal
         if ((File.GetAttributes(journalPath) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("The journal file cannot be a reparse point.");
 
-        RunIcacls(journalPath, "/setowner", "*S-1-5-18");
-        RunIcacls(journalPath, "/inheritancelevel:r");
-        RunIcacls(journalPath,
+        RunIcaclsBestEffort(journalPath, "/setowner", "*S-1-5-18");
+        RunIcaclsBestEffort(journalPath, "/inheritancelevel:r");
+        RunIcaclsBestEffort(journalPath,
             "/grant:r",
             "*S-1-5-18:F",
             "*S-1-5-32-544:F");
+    }
+
+    private void RunIcaclsBestEffort(string path, params string[] arguments)
+    {
+        try
+        {
+            if (icaclsExitCodeOverride is not null)
+            {
+                var exitCode = icaclsExitCodeOverride(path, arguments);
+                if (exitCode != 0)
+                    throw new IcaclsOperationException(exitCode, path, "Test icacls failure.");
+                return;
+            }
+
+            RunIcacls(path, arguments);
+        }
+        catch (IcaclsOperationException exception) when (exception.ExitCode == 5)
+        {
+            logger?.LogWarning(
+                exception,
+                "Could not apply the customer profile journal ACL to {JournalPath}; continuing with the inherited ACL so session processing can continue.",
+                path);
+        }
     }
 
     private static void RunIcacls(string path, params string[] arguments)
@@ -261,8 +292,10 @@ public sealed class CustomerProfileJournal
             var diagnostic = string.Join(" ", new[] { standardOutput.Result, standardError.Result }
                 .Where(value => !string.IsNullOrWhiteSpace(value))
                 .Select(value => value.Trim()));
-            throw new UnauthorizedAccessException(
-                $"Could not apply the profile journal ACL (icacls exit {process.ExitCode}): {diagnostic}");
+            throw new IcaclsOperationException(
+                process.ExitCode,
+                path,
+                string.IsNullOrWhiteSpace(diagnostic) ? "No diagnostic output." : diagnostic);
         }
     }
 
@@ -293,6 +326,13 @@ public sealed class CustomerProfileJournal
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("The customer profile journal is available only on Windows.");
+    }
+
+    private sealed class IcaclsOperationException(int exitCode, string path, string diagnostic)
+        : UnauthorizedAccessException(
+            $"Could not apply the profile journal ACL to {path} (icacls exit {exitCode}): {diagnostic}")
+    {
+        public int ExitCode { get; } = exitCode;
     }
 
     private sealed record JournalDocument(int SchemaVersion, List<CustomerProfileJournalEntry> Entries);

@@ -15,8 +15,10 @@ public sealed class AgentOptions
 
     public Uri GetServerUri()
     {
+        // A blank ServerUrl is only a fallback: the installed server listens on HTTPS, so the
+        // fallback has to speak HTTPS too. A development server sets ServerUrl explicitly.
         var configuredUrl = string.IsNullOrWhiteSpace(ServerUrl)
-            ? $"http://127.0.0.1:{SafeLoopbackPort}/"
+            ? $"https://127.0.0.1:{SafeLoopbackPort}/"
             : ServerUrl.TrimEnd('/') + "/";
         if (!Uri.TryCreate(configuredUrl, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))

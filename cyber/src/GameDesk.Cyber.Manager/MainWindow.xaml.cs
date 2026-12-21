@@ -52,11 +52,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        var configuredLoopbackPort = Environment.GetEnvironmentVariable("GameDesk__Cyber__Network__Port");
-        var defaultPort = int.TryParse(configuredLoopbackPort, out var parsedPort) && parsedPort is >= 1024 and <= 65535
-            ? parsedPort
-            : 5180;
-        var defaultServerUrl = $"http://127.0.0.1:{defaultPort}";
+        // The installer provisions the shop server as HTTPS only, so the address the login screen
+        // starts with has to be HTTPS too. A plain http default made a fresh install fail to connect.
+        var defaultServerUrl = ServerAddress.DefaultText;
         ServerUrlBox.Text = defaultServerUrl;
         SetupServerUrlBox.Text = defaultServerUrl;
         DevicesGrid.ItemsSource = _devices;
@@ -99,18 +97,42 @@ public partial class MainWindow : Window
             return;
         }
 
+        CyberApiClient? restored = null;
         try
         {
-            _session = saved;
-            _api = new CyberApiClient(saved.ServerUrl);
-            _api.SetAccessToken(saved.AccessToken);
-            var identity = await _api.GetIdentityAsync();
+            // A session saved by an earlier build can carry the wrong scheme. Resolving the address
+            // corrects it here, and the corrected address is written back with the session so the
+            // operator never has to fix it by hand.
+            restored = await ServerConnection.ConnectAsync(saved.ServerUrl);
+            restored.SetAccessToken(saved.AccessToken);
+            var identity = await restored.GetIdentityAsync();
+            var resolvedUrl = restored.ServerUrl.ToString().TrimEnd('/');
+            _api = restored;
+            _session = string.Equals(resolvedUrl, saved.ServerUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
+                ? saved
+                : saved with { ServerUrl = resolvedUrl };
+            if (!ReferenceEquals(_session, saved))
+                _sessionStore.Save(_session);
+            ServerUrlBox.Text = resolvedUrl;
             SignedInText.Text = $"{identity.DisplayName} • {ArabicLabels.Translate(identity.Role)}";
             await ShowDashboardAsync();
+        }
+        catch (ServerConnectionException exception)
+        {
+            // The address is wrong, not the sign-in: keep the stored session so the next attempt
+            // starts from the address the operator already had, and say what the address did.
+            ManagerLog.Error("restore-connect", exception);
+            restored?.Dispose();
+            _api = null;
+            _session = null;
+            ServerUrlBox.Text = saved.ServerUrl;
+            ShowLogin();
+            LoginErrorText.Text = ArabicErrors.Describe(exception);
         }
         catch
         {
             _sessionStore.Clear();
+            restored?.Dispose();
             _api?.Dispose();
             _api = null;
             _session = null;
@@ -142,14 +164,14 @@ public partial class MainWindow : Window
 
         try
         {
-            using var setupApi = new CyberApiClient(SetupServerUrlBox.Text);
+            using var setupApi = await ServerConnection.ConnectAsync(SetupServerUrlBox.Text);
             await setupApi.BootstrapOwnerAsync(
                 BootstrapSecretBox.Password,
                 SetupUserNameBox.Text.Trim(),
                 SetupDisplayNameBox.Text.Trim(),
                 SetupPasswordBox.Password);
 
-            ServerUrlBox.Text = SetupServerUrlBox.Text;
+            ServerUrlBox.Text = setupApi.ServerUrl.ToString().TrimEnd('/');
             UserNameBox.Text = SetupUserNameBox.Text.Trim();
             PasswordBox.Clear();
             BootstrapSecretBox.Clear();
@@ -177,18 +199,26 @@ public partial class MainWindow : Window
         LoginErrorText.Text = string.Empty;
         LoginErrorText.ClearValue(TextBlock.ForegroundProperty);
 
+        CyberApiClient? connecting = null;
         try
         {
             _api?.Dispose();
-            _api = new CyberApiClient(ServerUrlBox.Text);
-            var login = await _api.LoginAsync(UserNameBox.Text.Trim(), PasswordBox.Password);
+            _api = null;
+            // Resolve the scheme with the server before sending credentials: a stored http address
+            // on the server's HTTPS port is corrected here instead of failing as "unreachable".
+            connecting = await ServerConnection.ConnectAsync(ServerUrlBox.Text);
+            var login = await connecting.LoginAsync(UserNameBox.Text.Trim(), PasswordBox.Password);
+            var serverUrl = connecting.ServerUrl.ToString().TrimEnd('/');
+            ServerUrlBox.Text = serverUrl;
             _session = new PersistedManagerSession(
-                ServerUrlBox.Text.Trim(),
+                serverUrl,
                 login.AccessToken,
                 login.ExpiresAtUtc,
                 login.DisplayName,
                 login.Role);
             _sessionStore.Save(_session);
+            _api = connecting;
+            connecting = null;
             PasswordBox.Clear();
             SignedInText.Text = $"{login.DisplayName} • {ArabicLabels.Translate(login.Role)}";
             await ShowDashboardAsync();
@@ -199,6 +229,7 @@ public partial class MainWindow : Window
         }
         finally
         {
+            connecting?.Dispose();
             SetBusy(false);
         }
     }
@@ -263,7 +294,14 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            SetConnectionState(false, SafeMessage(exception));
+            var message = SafeMessage(exception);
+            if (ArabicErrors.IsConnectionFailure(exception))
+                SetConnectionState(false, message);
+            else
+            {
+                SetConnectionState(true);
+                ShowToast(message, "Error");
+            }
         }
         finally
         {
@@ -283,8 +321,14 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            SetConnectionState(false, SafeMessage(exception));
-            ShowError(exception);
+            var message = SafeMessage(exception);
+            if (ArabicErrors.IsConnectionFailure(exception))
+                SetConnectionState(false, message);
+            else
+            {
+                SetConnectionState(true);
+                ShowToast(message, "Error");
+            }
         }
         finally
         {

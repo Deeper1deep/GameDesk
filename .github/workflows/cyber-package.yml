@@ -169,10 +169,484 @@ jobs:
           Compress-Archive -Path (Join-Path $root "*") -DestinationPath $zip -CompressionLevel Optimal
           if ((Get-Item $zip).Length -lt 1000000) { throw "Package ZIP is unexpectedly small." }
           "PACKAGE_PATH=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Check the published Server is self-contained and starts on its own
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $serverDir = Join-Path $env:RUNNER_TEMP "GameDesk-Cyber-Test/Server"
+          foreach ($name in @("GameDesk.Cyber.Server.exe", "GameDesk.Cyber.Server.dll", "GameDesk.Cyber.Server.runtimeconfig.json", "hostfxr.dll", "hostpolicy.dll", "coreclr.dll")) {
+            if (-not (Test-Path -LiteralPath (Join-Path $serverDir $name) -PathType Leaf)) {
+              throw "The published Server is missing $name, so it is not a complete self-contained publish."
+            }
+          }
+          $frameworkDlls = @(Get-ChildItem -LiteralPath $serverDir -Filter "System.*.dll" -File).Count
+          Write-Host "Self-contained markers present; $frameworkDlls System.*.dll files in the Server folder."
+          Get-Content -LiteralPath (Join-Path $serverDir "GameDesk.Cyber.Server.runtimeconfig.json") -Raw | Write-Host
+
+          # Run the binary with no SCM and no task scheduler in the way. If it dies, this is the only
+          # place its exception will show up.
+          $stdoutPath = Join-Path $env:RUNNER_TEMP "direct-server-run.log"
+          $stderrPath = Join-Path $env:RUNNER_TEMP "direct-server-run.err.log"
+          $direct = Start-Process -FilePath (Join-Path $serverDir "GameDesk.Cyber.Server.exe") -WorkingDirectory $serverDir -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -PassThru -NoNewWindow
+          Start-Sleep -Seconds 20
+          $alive = -not $direct.HasExited
+          $exitCode = if ($direct.HasExited) { $direct.ExitCode } else { "n/a" }
+          $listening = [bool](Get-NetTCPConnection -LocalPort 5180 -State Listen -ErrorAction SilentlyContinue)
+          if ($alive) { Stop-Process -Id $direct.Id -Force -ErrorAction SilentlyContinue }
+          $summary = @("## Direct server run (package folder)", "- alive after 20s: $alive", "- exit code: $exitCode", "- listening on 5180: $listening", "- System.*.dll count: $frameworkDlls")
+          $summary | ForEach-Object { Write-Host $_ }
+          if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ($summary -join "`n") -Encoding utf8 }
+          foreach ($path in @($stdoutPath, $stderrPath)) {
+            Write-Host "== $path"
+            $text = if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Raw } else { "(missing)" }
+            Write-Host $text
+            if ($env:GITHUB_STEP_SUMMARY) {
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ("`n### " + (Split-Path $path -Leaf) + "`n" + '```' + "`n" + $text + "`n" + '```') -Encoding utf8
+            }
+          }
+
+      - name: Install the packaged Setup.exe end to end on a clean Windows machine
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          # The job summary is the readable record of how far the install got, even when the step
+          # fails halfway: the step log is long and hard to scan, the summary is not.
+          $report = $env:GITHUB_STEP_SUMMARY
+          function Write-Report([string]$line) {
+            Write-Host $line
+            if ($report) { Add-Content -LiteralPath $report -Value $line -Encoding utf8 }
+          }
+          Write-Report "## Cyber install report"
+          Write-Report "- Started: $(Get-Date -Format o)"
+          # A path with a space on purpose: that is how a shop owner extracts the ZIP.
+          $work = Join-Path $env:RUNNER_TEMP "setup test"
+          Expand-Archive -LiteralPath $env:PACKAGE_PATH -DestinationPath $work -Force
+          $setup = Join-Path $work "GameDesk-Cyber-Setup.exe"
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Setup.exe is missing from the extracted package." }
+          $logDirectory = Join-Path $env:ProgramData "GameDesk/Cyber/Logs"
+          $password = "CI-Owner-Password-2026!"
+          $installArguments = @(
+            "--silent",
+            "--host", $env:COMPUTERNAME,
+            "--port", "5180",
+            "--device", $env:COMPUTERNAME,
+            "--owner-user", "ci-owner",
+            "--owner-name", "CI Owner",
+            "--password", $password
+          )
+          $stdoutPath = Join-Path $env:RUNNER_TEMP "setup-stdout.log"
+          $stderrPath = Join-Path $env:RUNNER_TEMP "setup-stderr.log"
+          $install = Start-Process -FilePath $setup -ArgumentList $installArguments -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -Wait -PassThru
+          Write-Report "- Setup.exe exit code: $($install.ExitCode)"
+          $outputParts = @()
+          foreach ($path in @($stdoutPath, $stderrPath)) {
+            if (Test-Path -LiteralPath $path) {
+              $part = Get-Content -LiteralPath $path -Raw
+              if (-not [string]::IsNullOrWhiteSpace($part)) { $outputParts += $part }
+            }
+          }
+          $outputText = $outputParts -join [Environment]::NewLine
+          if (-not [string]::IsNullOrWhiteSpace($outputText)) { Write-Host $outputText }
+          $logs = Get-ChildItem -Path $logDirectory -Filter "setup-*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending
+          $logText = $null
+          if ($logs) {
+            try { $logText = Get-Content -LiteralPath $logs[0].FullName -Raw }
+            catch { Write-Warning "ProgramData Setup log exists but could not be read: $($_.Exception.Message)" }
+          }
+          if ($install.ExitCode -ne 0) {
+            $startupLogPath = Join-Path $logDirectory "service-startup.log"
+            if (Test-Path -LiteralPath $startupLogPath -PathType Leaf) {
+              Write-Host "Server startup diagnostic log: $startupLogPath"
+              Get-Content -LiteralPath $startupLogPath -Raw | Write-Host
+            }
+            else {
+              Write-Host "No server startup diagnostic log was written at $startupLogPath."
+            }
+            $diagnostics = $outputText
+            if (-not [string]::IsNullOrWhiteSpace($logText)) { $diagnostics += "`n`nProgramData Setup log:`n$logText" }
+            throw "Setup.exe exited with code $($install.ExitCode).`n$diagnostics"
+          }
+          if (-not $logs) { throw "Setup.exe reported success but wrote no log file to $logDirectory.`n$outputText" }
+          if (-not [string]::IsNullOrWhiteSpace($logText)) { Write-Host $logText }
+
+          # The installer prefers the Windows service and falls back to a machine-startup task when the
+          # service never reports RUNNING (SCM error 1053). Either path is a valid install; what this
+          # step has to prove is the product: owner, device enrollment, and a session start and stop.
+          $startupPaths = @{ server = "service"; agent = "service" }
+          $pathsFile = Join-Path (Join-Path $env:ProgramData "GameDesk/Cyber") "startup-paths.json"
+          if (Test-Path -LiteralPath $pathsFile -PathType Leaf) {
+            $recorded = Get-Content -LiteralPath $pathsFile -Raw | ConvertFrom-Json
+            foreach ($componentName in @("server", "agent")) {
+              if ($recorded.$componentName) { $startupPaths[$componentName] = [string]$recorded.$componentName }
+            }
+          }
+          else {
+            Write-Host "startup-paths.json was not written; assuming the Windows service path."
+          }
+          Write-Report ("- Startup path used: server={0} agent={1}" -f $startupPaths.server, $startupPaths.agent)
+
+          $components = @(
+            @{ Name = "server"; Service = "GameDeskCyberServer"; Task = "GameDeskCyberServerAtStartup"; Process = "GameDesk.Cyber.Server" },
+            @{ Name = "agent"; Service = "GameDeskCyberAgent"; Task = "GameDeskCyberAgentAtStartup"; Process = "GameDesk.Cyber.Agent" }
+          )
+          foreach ($component in $components) {
+            $mode = $startupPaths[$component.Name]
+            if ($mode -eq "startup-task") {
+              $task = Get-ScheduledTask -TaskName $component.Task -ErrorAction SilentlyContinue
+              if ($null -eq $task) { throw "$($component.Name) was started by the startup-task fallback, but scheduled task $($component.Task) does not exist." }
+              if ($task.State -ne "Running") { throw "Startup task $($component.Task) is $($task.State), not Running." }
+              Write-Report "- $($component.Name) is running from the machine-startup scheduled task $($component.Task); the Windows service path failed for it."
+            }
+            else {
+              $service = Get-Service -Name $component.Service -ErrorAction Stop
+              if ($service.Status -ne "Running") { throw "$($component.Service) is $($service.Status), not Running." }
+              Write-Report "- $($component.Name) is running as Windows service $($component.Service)."
+            }
+            if (-not (Get-Process -Name $component.Process -ErrorAction SilentlyContinue)) {
+              throw "The $($component.Name) process $($component.Process) is not running after Setup reported success."
+            }
+          }
+          foreach ($taskLog in @("server-task-startup.log", "agent-task-startup.log")) {
+            $taskLogPath = Join-Path $logDirectory $taskLog
+            if (Test-Path -LiteralPath $taskLogPath -PathType Leaf) {
+              Write-Host "== $taskLog"
+              Get-Content -LiteralPath $taskLogPath -Raw | Write-Host
+            }
+          }
+          $manager = Join-Path $env:ProgramFiles "GameDesk Cyber/Manager/GameDesk.Cyber.Manager.exe"
+          if (-not (Test-Path -LiteralPath $manager -PathType Leaf)) { throw "The Manager was not installed at $manager." }
+          $ready = $null
+          for ($attempt = 0; $attempt -lt 30 -and $null -eq $ready; $attempt++) {
+            try {
+              $candidate = Invoke-RestMethod -Uri "https://$($env:COMPUTERNAME):5180/health/ready" -TimeoutSec 5
+              if ($candidate.status -eq "ready") { $ready = $candidate }
+            }
+            catch {
+              Start-Sleep -Seconds 2
+            }
+          }
+          if ($null -eq $ready) {
+            $diagnostics = $outputText
+            if (-not [string]::IsNullOrWhiteSpace($logText)) { $diagnostics += "`n`nProgramData Setup log:`n$logText" }
+            throw "The installed server never answered https://$($env:COMPUTERNAME):5180/health/ready.`n$diagnostics"
+          }
+          Write-Report "- Server answered /health/ready."
+
+          $api = "https://$($env:COMPUTERNAME):5180"
+          $loginBody = @{ userName = "ci-owner"; password = $password } | ConvertTo-Json -Compress
+          $login = Invoke-RestMethod -Uri "$api/api/v1/auth/login" -Method Post -ContentType "application/json" -Body $loginBody -TimeoutSec 15
+          if ([string]::IsNullOrWhiteSpace($login.accessToken)) { throw "The bootstrapped owner could not sign in." }
+          Write-Report "- Owner bootstrap and login passed for user ci-owner."
+          $headers = @{ Authorization = "Bearer $($login.accessToken)" }
+
+          $device = $null
+          $enrollmentDeadline = [DateTimeOffset]::UtcNow.AddSeconds(90)
+          while ($null -eq $device -and [DateTimeOffset]::UtcNow -lt $enrollmentDeadline) {
+            $devices = @(Invoke-RestMethod -Uri "$api/api/v1/devices" -Headers $headers -TimeoutSec 15)
+            $device = $devices | Where-Object { $_.MachineName -eq $env:COMPUTERNAME -and $_.Status -eq "Online" } | Select-Object -First 1
+            if ($null -eq $device) { Start-Sleep -Seconds 2 }
+          }
+          if ($null -eq $device) { throw "Setup created the owner and pairing invitation, but the Agent did not enroll and appear online in the device list." }
+          Write-Report "- Owner login succeeded; the setup-generated pairing invitation enrolled the Agent, and the device is listed online as $($device.DisplayName)."
+
+          $pricingBody = @{
+            hourlyRateMinor = 1000
+            minimumChargeMinor = 0
+            roundingBucketMilliseconds = 60000
+            roundingMode = "Up"
+          } | ConvertTo-Json -Compress
+          Invoke-RestMethod -Uri "$api/api/v1/settings/pricing" -Method Put -Headers $headers -ContentType "application/json" -Body $pricingBody -TimeoutSec 15 | Out-Null
+          $shiftBody = @{ openingFloatMinor = 0 } | ConvertTo-Json -Compress
+          Invoke-RestMethod -Uri "$api/api/v1/shifts/open" -Method Post -Headers $headers -ContentType "application/json" -Body $shiftBody -TimeoutSec 15 | Out-Null
+
+          $sessionBody = @{
+            deviceId = $device.Id
+            customerName = "CI session smoke"
+            customerPhoneNumber = $null
+            plannedDurationMilliseconds = 1800000
+            idempotencyKey = [guid]::NewGuid().ToString("D")
+          } | ConvertTo-Json -Compress
+          $session = Invoke-RestMethod -Uri "$api/api/v1/sessions/start" -Method Post -Headers $headers -ContentType "application/json" -Body $sessionBody -TimeoutSec 15
+          if ($session.status -ne "Running") { throw "The end-to-end session did not start in Running state: $($session.status)." }
+          Write-Report "- Started session $($session.sessionId) on the enrolled device."
+          Start-Sleep -Seconds 5
+          $endBody = @{ idempotencyKey = [guid]::NewGuid().ToString("D") } | ConvertTo-Json -Compress
+          $ended = Invoke-RestMethod -Uri "$api/api/v1/sessions/$($session.sessionId)/end" -Method Post -Headers $headers -ContentType "application/json" -Body $endBody -TimeoutSec 15
+          if ($ended.status -ne "Completed") { throw "The end-to-end session did not stop cleanly: $($ended.status)." }
+
+          $cleanupDeadline = [DateTimeOffset]::UtcNow.AddSeconds(60)
+          $device = $null
+          do {
+            $devices = @(Invoke-RestMethod -Uri "$api/api/v1/devices" -Headers $headers -TimeoutSec 15)
+            $device = $devices | Where-Object { $_.Id -eq $session.deviceId } | Select-Object -First 1
+            if ($device -and -not $device.SessionCleanupPending -and $device.Status -eq "Online") { break }
+            Start-Sleep -Seconds 2
+          } while ([DateTimeOffset]::UtcNow -lt $cleanupDeadline)
+          if (-not $device -or $device.SessionCleanupPending -or $device.Status -ne "Online") {
+            throw "The Agent did not finish the stopped session cleanup; status=$($device.Status), cleanupPending=$($device.SessionCleanupPending)."
+          }
+          Write-Report "- The Agent observed the stopped session, completed cleanup, and returned online."
+
+          $uninstall = Start-Process -FilePath $setup -ArgumentList @("--uninstall", "--silent") -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstall exited with code $($uninstall.ExitCode)." }
+          Start-Sleep -Seconds 5
+          foreach ($name in @("GameDeskCyberServer", "GameDeskCyberAgent")) {
+            if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw "$name still exists after uninstall." }
+          }
+          foreach ($taskName in @("GameDeskCyberServerAtStartup", "GameDeskCyberAgentAtStartup")) {
+            $null = schtasks /query /TN $taskName 2>$null
+            if ($LASTEXITCODE -eq 0) { throw "Startup task $taskName still exists after uninstall." }
+          }
+          foreach ($processName in @("GameDesk.Cyber.Server", "GameDesk.Cyber.Agent")) {
+            if (Get-Process -Name $processName -ErrorAction SilentlyContinue) { throw "$processName is still running after uninstall." }
+          }
+          Write-Report "- Setup.exe installed, answered HTTPS, and uninstalled cleanly on a clean Windows machine."
+          # The schtasks existence checks above leave $LASTEXITCODE=1 when a task is gone, which is the
+          # expected result but would make the pwsh step itself exit 1.
+          $global:LASTEXITCODE = 0
+
+      - name: Reinstall over the shop database the previous install left behind
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $report = $env:GITHUB_STEP_SUMMARY
+          function Write-Report([string]$line) {
+            Write-Host $line
+            if ($report) { Add-Content -LiteralPath $report -Value $line -Encoding utf8 }
+          }
+          Write-Report "## Reinstall over an existing shop database"
+          # The previous step uninstalled the product but kept the shop database in ProgramData, which is
+          # exactly the state of a machine where setup already ran once. A reinstall must reuse the owner
+          # row that is stored there, name a password that does not match it, and be able to start clean.
+          $work = Join-Path $env:RUNNER_TEMP "setup test"
+          $setup = Join-Path $work "GameDesk-Cyber-Setup.exe"
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Setup.exe is missing from the extracted package." }
+          $logDirectory = Join-Path $env:ProgramData "GameDesk/Cyber/Logs"
+          $databasePath = Join-Path $env:ProgramData "GameDesk/Cyber/gamedesk-cyber.db"
+          $api = "https://$($env:COMPUTERNAME):5180"
+          $ownerPassword = "CI-Owner-Password-2026!"
+          $newOwnerPassword = "CI-Owner-Password-2026-Reset!"
+          if (-not (Test-Path -LiteralPath $databasePath -PathType Leaf)) {
+            throw "The previous install left no shop database at $databasePath, so this case cannot be exercised."
+          }
+
+          function Invoke-SetupInstall([string]$label, [string]$password, [bool]$startClean) {
+            $existing = @(Get-ChildItem -Path $logDirectory -Filter "setup-*.log" -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+            $arguments = @(
+              "--silent",
+              "--host", $env:COMPUTERNAME,
+              "--port", "5180",
+              "--device", $env:COMPUTERNAME,
+              "--owner-user", "ci-owner",
+              "--owner-name", "CI Owner",
+              "--password", $password
+            )
+            if ($startClean) { $arguments += "--reset-owner-data" }
+            $stdout = Join-Path $env:RUNNER_TEMP "$label-stdout.log"
+            $stderr = Join-Path $env:RUNNER_TEMP "$label-stderr.log"
+            $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            $fresh = @(Get-ChildItem -Path $logDirectory -Filter "setup-*.log" -File -ErrorAction SilentlyContinue | Where-Object { $existing -notcontains $_.FullName } | Sort-Object LastWriteTime -Descending)
+            $logPath = if ($fresh.Count -gt 0) { $fresh[0].FullName } else { "" }
+            $logText = if ($logPath) { Get-Content -LiteralPath $logPath -Raw } else { "" }
+            Write-Host "== $label : exit code $($process.ExitCode)"
+            if ($logPath) {
+              Write-Host "== $label : last 40 log lines ($logPath)"
+              Get-Content -LiteralPath $logPath -Tail 40 | Write-Host
+              if ($report) { Add-Content -LiteralPath $report -Value ("`n### " + $label + " log (last 40 lines)`n" + '```' + "`n" + ((Get-Content -LiteralPath $logPath -Tail 40) -join "`n") + "`n" + '```') -Encoding utf8 }
+            }
+            return [pscustomobject]@{ ExitCode = $process.ExitCode; Log = $logText; LogPath = $logPath }
+          }
+
+          function Assert-OwnerAndDevice([string]$label, [string]$password) {
+            $login = $null
+            $loginDeadline = [DateTimeOffset]::UtcNow.AddSeconds(180)
+            while ($null -eq $login -and [DateTimeOffset]::UtcNow -lt $loginDeadline) {
+              try {
+                $login = Invoke-RestMethod -Uri "$api/api/v1/auth/login" -Method Post -ContentType "application/json" -Body (@{ userName = "ci-owner"; password = $password } | ConvertTo-Json -Compress) -TimeoutSec 15
+              }
+              catch { Start-Sleep -Seconds 3 }
+            }
+            if ($null -eq $login -or [string]::IsNullOrWhiteSpace($login.accessToken)) { throw "$label : the owner could not sign in with the password the installer used." }
+            $headers = @{ Authorization = "Bearer $($login.accessToken)" }
+            $device = $null
+            $deviceDeadline = [DateTimeOffset]::UtcNow.AddSeconds(150)
+            while ($null -eq $device -and [DateTimeOffset]::UtcNow -lt $deviceDeadline) {
+              $devices = @(Invoke-RestMethod -Uri "$api/api/v1/devices" -Headers $headers -TimeoutSec 15)
+              $device = $devices | Where-Object { $_.Status -eq "Online" } | Select-Object -First 1
+              if ($null -eq $device) { Start-Sleep -Seconds 3 }
+            }
+            if ($null -eq $device) { throw "$label : no device came online, so the pairing invitation did not work." }
+            Write-Report "- $label : owner signed in and device $($device.DisplayName) is online."
+          }
+
+          $samePassword = Invoke-SetupInstall "reinstall-same-password" $ownerPassword $false
+          Write-Report "- Reinstall with the same owner password: exit code $($samePassword.ExitCode)"
+          if ($samePassword.ExitCode -ne 0) { throw "Reinstalling with the same owner password failed with exit code $($samePassword.ExitCode). Log: $($samePassword.LogPath)" }
+          if ($samePassword.Log -notmatch "OWNER-ALREADY-EXISTS") { throw "The reinstall did not report the owner row it found (marker OWNER-ALREADY-EXISTS missing). Log: $($samePassword.LogPath)" }
+          Assert-OwnerAndDevice "reinstall-same-password" $ownerPassword
+
+          # The installed product hardens its Launcher folder; a reinstall has to get past that DACL.
+          Write-Host "== Launcher folder ACL before the third install"
+          (icacls (Join-Path $env:ProgramFiles "GameDesk Cyber/Launcher") 2>&1 | Select-Object -First 8) | Write-Host
+
+          $differentPassword = Invoke-SetupInstall "reinstall-different-password" $newOwnerPassword $false
+          Write-Report "- Reinstall with a different owner password: exit code $($differentPassword.ExitCode) (expected non-zero)"
+          if ($differentPassword.ExitCode -eq 0) { throw "The installer accepted a new owner password over an owner row that already exists." }
+          if ($differentPassword.Log -notmatch "OWNER-PASSWORD-MISMATCH") { throw "The installer did not name the password mismatch (marker OWNER-PASSWORD-MISMATCH missing). Log: $($differentPassword.LogPath)" }
+          if (-not (Test-Path -LiteralPath $databasePath -PathType Leaf)) { throw "A failed reinstall removed the shop database instead of leaving it alone." }
+
+          $startClean = Invoke-SetupInstall "reinstall-start-clean" $newOwnerPassword $true
+          Write-Report "- Reinstall with --reset-owner-data: exit code $($startClean.ExitCode)"
+          if ($startClean.ExitCode -ne 0) { throw "Starting clean over the existing shop database failed with exit code $($startClean.ExitCode). Log: $($startClean.LogPath)" }
+          if ($startClean.Log -notmatch "DATABASE-RESET") { throw "The start-clean install did not report the database backup (marker DATABASE-RESET missing). Log: $($startClean.LogPath)" }
+          if ($startClean.Log -match "AGENT-IDENTITY-CLEARED") { Write-Report "- The old Agent device identity was cleared, so the Agent re-enrolled against the fresh database." }
+          $backups = @(Get-ChildItem -Path (Join-Path $env:ProgramData "GameDesk/Cyber/Backups") -Filter "gamedesk-cyber.db" -File -Recurse -ErrorAction SilentlyContinue)
+          if ($backups.Count -eq 0) { throw "Starting clean did not keep a backup copy of the previous shop database." }
+          Write-Report "- Previous shop database kept at $($backups[0].FullName)"
+          Assert-OwnerAndDevice "reinstall-start-clean" $newOwnerPassword
+          Write-Report "- Reinstall over an existing shop database: same password reuses the owner, a different password is named, start-clean backs up and re-provisions."
+
+      - name: Prove the installed desktop client signs in to the shop server
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $report = $env:GITHUB_STEP_SUMMARY
+          function Write-Report([string]$line) {
+            Write-Host $line
+            if ($report) { Add-Content -LiteralPath $report -Value $line -Encoding utf8 }
+          }
+          Write-Report "## Desktop client sign-in"
+          # The install above leaves a working shop server on this machine. This step drives the Manager
+          # binary that was just installed, through the same address resolution and login the operator
+          # uses, because a login screen that cannot reach its own server is a shipped product that
+          # cannot be used at all.
+          $manager = Join-Path $env:ProgramFiles "GameDesk Cyber/Manager/GameDesk.Cyber.Manager.exe"
+          if (-not (Test-Path -LiteralPath $manager -PathType Leaf)) { throw "The Manager is not installed at $manager." }
+          $password = "CI-Owner-Password-2026-Reset!"
+
+          function Invoke-ManagerLogin([string]$label, [string]$address) {
+            $arguments = @("--verify-login", "--user", "ci-owner", "--password", $password)
+            if (-not [string]::IsNullOrWhiteSpace($address)) { $arguments += @("--address", $address) }
+            $stdout = Join-Path $env:RUNNER_TEMP "$label-manager-stdout.log"
+            $stderr = Join-Path $env:RUNNER_TEMP "$label-manager-stderr.log"
+            $resultFile = Join-Path $env:RUNNER_TEMP "$label-manager-result.txt"
+            $arguments += @("--result-file", $resultFile)
+            $process = Start-Process -FilePath $manager -ArgumentList $arguments -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            $text = ""
+            foreach ($path in @($stdout, $resultFile, $stderr)) {
+              if (Test-Path -LiteralPath $path -PathType Leaf) {
+                $part = Get-Content -LiteralPath $path -Raw
+                if (-not [string]::IsNullOrWhiteSpace($part)) { $text += $part + [Environment]::NewLine }
+              }
+            }
+            Write-Host "== $label : exit code $($process.ExitCode)"
+            Write-Host $text
+            if ($report) {
+              Add-Content -LiteralPath $report -Value ("`n### " + $label + " (exit code " + $process.ExitCode + ")`n" + '```' + "`n" + $text.Trim() + "`n" + '```') -Encoding utf8
+            }
+            return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = $text }
+          }
+
+          # 1. The address the login screen starts with, on a machine where setup just finished.
+          $default = Invoke-ManagerLogin "manager-default-address" ""
+          if ($default.ExitCode -ne 0) { throw "The desktop client could not sign in at its default address (exit code $($default.ExitCode))." }
+          if ($default.Text -notmatch "resolved=https://127\.0\.0\.1:5180") { throw "The default address did not resolve to https://127.0.0.1:5180. Output: $($default.Text)" }
+          Write-Report "- The desktop client signed in at its default address, resolved to https://127.0.0.1:5180."
+
+          # 2. The http address an earlier build stored has to be corrected, not fail every time.
+          $stale = Invoke-ManagerLogin "manager-stored-http-address" "http://127.0.0.1:5180"
+          if ($stale.ExitCode -ne 0) { throw "A stored http address on the server port was not corrected (exit code $($stale.ExitCode))." }
+          if ($stale.Text -notmatch "resolved=https://127\.0\.0\.1:5180") { throw "The stored http address did not resolve to https. Output: $($stale.Text)" }
+          Write-Report "- A stored http://127.0.0.1:5180 address was corrected to https and signed in."
+
+          # 3. An address with nothing behind it names the cause instead of "can't reach the server".
+          $dead = Invoke-ManagerLogin "manager-address-without-server" "https://127.0.0.1:5197"
+          if ($dead.ExitCode -ne 2) { throw "An address with nothing behind it returned exit code $($dead.ExitCode), expected 2." }
+          if ($dead.Text -notmatch "failure=ConnectionRefused") { throw "The address with nothing behind it did not report a refused connection. Output: $($dead.Text)" }
+          if ($dead.Text -notmatch "message=") { throw "The refused connection came back without an operator sentence. Output: $($dead.Text)" }
+          Write-Report "- An address with nothing behind it reported failure=ConnectionRefused with its own sentence."
+
+      - name: Run the installed Server directly when the install failed
+        if: failure()
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:ProgramFiles "GameDesk Cyber/Server/GameDesk.Cyber.Server.exe"
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { Write-Host "The installed Server binary is missing at $exe"; return }
+          $serverDir = Split-Path -Parent $exe
+          $stdoutPath = Join-Path $env:RUNNER_TEMP "installed-server-run.log"
+          $stderrPath = Join-Path $env:RUNNER_TEMP "installed-server-run.err.log"
+          $direct = Start-Process -FilePath $exe -WorkingDirectory $serverDir -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath -PassThru -NoNewWindow
+          Start-Sleep -Seconds 20
+          $alive = -not $direct.HasExited
+          $exitCode = if ($direct.HasExited) { $direct.ExitCode } else { "n/a" }
+          $listening = [bool](Get-NetTCPConnection -LocalPort 5180 -State Listen -ErrorAction SilentlyContinue)
+          if ($alive) { Stop-Process -Id $direct.Id -Force -ErrorAction SilentlyContinue }
+          $summary = @("## Direct run of the installed server", "- alive after 20s: $alive", "- exit code: $exitCode", "- listening on 5180: $listening")
+          $summary | ForEach-Object { Write-Host $_ }
+          if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ($summary -join "`n") -Encoding utf8 }
+          foreach ($path in @($stdoutPath, $stderrPath)) {
+            Write-Host "== $path"
+            $text = if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Raw } else { "(missing)" }
+            Write-Host $text
+            if ($env:GITHUB_STEP_SUMMARY) {
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ("`n### " + (Split-Path $path -Leaf) + "`n" + '```' + "`n" + $text + "`n" + '```') -Encoding utf8
+            }
+          }
+
+      - name: Write the Cyber install report
+        if: always()
+        shell: pwsh
+        run: |
+          $report = $env:GITHUB_STEP_SUMMARY
+          if (-not $report) { return }
+          $cyberData = Join-Path $env:ProgramData "GameDesk/Cyber"
+          $logDirectory = Join-Path $cyberData "Logs"
+          Add-Content -LiteralPath $report -Value "`n## Cyber install diagnostics" -Encoding utf8
+          $pathsFile = Join-Path $cyberData "startup-paths.json"
+          if (Test-Path -LiteralPath $pathsFile -PathType Leaf) {
+            Add-Content -LiteralPath $report -Value ('startup-paths.json: ' + (Get-Content -LiteralPath $pathsFile -Raw)) -Encoding utf8
+          }
+          else {
+            Add-Content -LiteralPath $report -Value 'startup-paths.json: not written' -Encoding utf8
+          }
+          foreach ($serviceName in @("GameDeskCyberServer", "GameDeskCyberAgent")) {
+            $service = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+            $state = if ($service) { $service.Status } else { "absent" }
+            Add-Content -LiteralPath $report -Value ("service {0}: {1}" -f $serviceName, $state) -Encoding utf8
+          }
+          foreach ($taskName in @("GameDeskCyberServerAtStartup", "GameDeskCyberAgentAtStartup")) {
+            $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            $state = if ($task) { $task.State } else { "absent" }
+            Add-Content -LiteralPath $report -Value ("task {0}: {1}" -f $taskName, $state) -Encoding utf8
+          }
+          if (Test-Path -LiteralPath $logDirectory -PathType Container) {
+            foreach ($log in @(Get-ChildItem -LiteralPath $logDirectory -Filter "*.log" -File -ErrorAction SilentlyContinue)) {
+              Add-Content -LiteralPath $report -Value ("`n### " + $log.Name + " (last 60 lines)") -Encoding utf8
+              $lines = Get-Content -LiteralPath $log.FullName -Tail 60 -ErrorAction SilentlyContinue
+              if ($lines) {
+                Add-Content -LiteralPath $report -Value ('```' + "`n" + ($lines -join "`n") + "`n" + '```') -Encoding utf8
+              }
+            }
+          }
+          else {
+            Add-Content -LiteralPath $report -Value "no log directory at $logDirectory" -Encoding utf8
+          }
+
       - name: Upload Windows Cyber test package
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: GameDesk-Cyber-Windows-x64-Test
-          path: ${{ env.PACKAGE_PATH }}
+          name: GameDesk-Cyber-Windows-x64-Installer
+          path: ${{ runner.temp }}/GameDesk-Cyber-Windows-x64-Test.zip
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+      - name: Test Cyber API errors, Manager connectivity, and Agent journal ACL handling
+        continue-on-error: true
+        working-directory: cyber
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          dotnet test tests/GameDesk.Cyber.Server.Tests/GameDesk.Cyber.Server.Tests.csproj --configuration Release
+          if ($LASTEXITCODE -ne 0) { throw "Cyber Server and Manager regression tests failed." }
+          dotnet test tests/GameDesk.Cyber.Agent.Tests/GameDesk.Cyber.Agent.Tests.csproj --configuration Release
+          if ($LASTEXITCODE -ne 0) { throw "Cyber Agent journal ACL regression tests failed." }

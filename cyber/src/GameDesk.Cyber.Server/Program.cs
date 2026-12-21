@@ -19,7 +19,69 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Hosting;
 
-var builder = WebApplication.CreateBuilder(args);
+var startupDataRoot = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+if (string.IsNullOrWhiteSpace(startupDataRoot))
+    startupDataRoot = AppContext.BaseDirectory;
+var startupLogPath = Path.Combine(startupDataRoot, "GameDesk", "Cyber", "Logs", "service-startup.log");
+var startupComplete = false;
+var writingStartupLog = false;
+
+void WriteStartupDiagnostic(string source, Exception exception)
+{
+    if (writingStartupLog)
+        return;
+
+    writingStartupLog = true;
+    try
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(startupLogPath)!);
+        var entry = $"{DateTimeOffset.UtcNow:O} {source}{Environment.NewLine}" +
+                    $"Type: {exception.GetType().FullName}{Environment.NewLine}" +
+                    $"Message: {exception.Message}{Environment.NewLine}" +
+                    $"Stack trace:{Environment.NewLine}{exception.StackTrace}{Environment.NewLine}" +
+                    $"Full exception:{Environment.NewLine}{exception}{Environment.NewLine}{Environment.NewLine}";
+        File.AppendAllText(startupLogPath, entry, Encoding.UTF8);
+    }
+    catch
+    {
+        // Startup diagnostics must never hide the original service failure.
+    }
+    finally
+    {
+        writingStartupLog = false;
+    }
+}
+
+AppDomain.CurrentDomain.FirstChanceException += (_, eventArgs) =>
+{
+    if (!startupComplete)
+        WriteStartupDiagnostic("First-chance exception during startup", eventArgs.Exception);
+};
+AppDomain.CurrentDomain.UnhandledException += (_, eventArgs) =>
+{
+    if (eventArgs.ExceptionObject is Exception exception)
+        WriteStartupDiagnostic("Unhandled exception", exception);
+    else
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(startupLogPath)!);
+            File.AppendAllText(startupLogPath,
+                $"{DateTimeOffset.UtcNow:O} Unhandled non-Exception object: {eventArgs.ExceptionObject}{Environment.NewLine}",
+                Encoding.UTF8);
+        }
+        catch
+        {
+            // Startup diagnostics must never hide the original service failure.
+        }
+    }
+};
+
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+{
+    Args = args,
+    ContentRootPath = AppContext.BaseDirectory
+});
 builder.Host.UseWindowsService(options =>
 {
     options.ServiceName = "GameDeskCyberServer";
@@ -1374,7 +1436,17 @@ app.MapGet("/api/v1/reports/period", async (
     }
 }).RequireAuthorization("ShopManagers");
 
-app.Run();
+try
+{
+    await app.StartAsync();
+    startupComplete = true;
+    await app.WaitForShutdownAsync();
+}
+catch (Exception exception)
+{
+    WriteStartupDiagnostic("Server startup or run failure", exception);
+    throw;
+}
 
 static bool TryGetActorId(ClaimsPrincipal user, out Guid id) =>
     Guid.TryParse(user.FindFirstValue(ClaimTypes.NameIdentifier), out id);

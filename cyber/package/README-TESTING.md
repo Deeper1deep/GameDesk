@@ -12,6 +12,29 @@ This is an early evaluation build, not a production installer and not approved f
 
 All components are published self-contained for Windows x64. A separate .NET runtime installation should not be needed.
 
+## One-click installer
+
+`GameDesk-Cyber-Setup.exe` installs the server and the PC agent as Windows services, creates the
+shop HTTPS certificate, opens the firewall port, creates the owner account and pairs this PC, in one
+run. Double-click it and approve the Windows elevation prompt.
+
+- Leave the pairing code empty on the first PC. The installer creates the owner account and the
+  pairing invitation itself; fill the code only when adding another PC to an existing server.
+- The owner password must be at least 12 characters.
+- The install window stays open for the whole run and prints every step. If a step fails it names the
+  step, shows the error in Arabic, and points at the log file. It never closes silently.
+- Logs: `%ProgramData%\GameDesk\Cyber\Logs\setup-<date>-<time>.log`.
+- On failure the extracted files are kept under `%TEMP%\GameDeskCyberSetup-<id>` so the failure can
+  be inspected.
+
+Unattended run, from an elevated prompt (this is what CI uses):
+
+    GameDesk-Cyber-Setup.exe --silent --host PC-NAME --device PC-NAME ^
+        --owner-user owner --owner-name "Shop Owner" --password "a long password"
+
+Exit code 0 means both services are installed and the server answered `health/ready`.
+`GameDesk-Cyber-Setup.exe --uninstall --silent` removes them again.
+
 ## Quick test — one Windows PC
 1. Extract the ZIP to a normal folder, for example C:\GameDeskCyberTest.
 2. Open PowerShell in that folder.
@@ -215,4 +238,3 @@ shared ProgramData locations, protected installation directories, external launc
 cloud accounts, or other system-wide locations. Do not use the pilot with real customer
 data or treat it as production-approved until those game-specific paths and recovery
 behavior have been validated on the target PCs.
-
