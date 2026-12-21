@@ -26,6 +26,7 @@ internal sealed class Installer
     private const string ServerStartupTask = "GameDeskCyberServerAtStartup";
     private const string AgentStartupTask = "GameDeskCyberAgentAtStartup";
     private const string StartupPathsFileName = "startup-paths.json";
+    private const string DatabaseFileName = "gamedesk-cyber.db";
     private const string WatchdogTask = "GameDeskCyberLauncherWatchdog";
     private const string FirewallRule = "GameDesk Cyber HTTPS 5180";
     private const string CertificateFriendlyName = "GameDesk Cyber LAN TLS";
@@ -63,7 +64,8 @@ internal sealed class Installer
             Step("فتح المنفذ في الفايروول", CreateFirewallRule);
             Step("تثبيت خدمة جهاز اللاعب", InstallAgentService);
             Step("إنشاء الاختصارات", () => CreateShortcuts(certificate.Thumbprint));
-            Step("تشغيل السيرفر", StartServerForTheFirstTime);
+            Step("تجهيز قاعدة بيانات المحل", () => PrepareShopDatabase(request));
+            Step("تشغيل السيرفر", () => StartServerForTheFirstTime(certificate.Thumbprint));
             var invitationCode = Step(
                 "إنشاء حساب المالك وربط الجهاز",
                 () => BootstrapOwnerAndPair(request, certificate.Thumbprint));
@@ -358,6 +360,12 @@ internal sealed class Installer
         RegisterUninstaller(thumbprint);
     }
 
+    /// <summary>
+    /// Creates the owner on a fresh machine, or logs in the owner that is already stored on this one.
+    /// The machine may already hold a shop database from an earlier install or a hand-run server; in
+    /// that case the server answers 409 to the bootstrap call and only the stored owner's password can
+    /// log in. That case must be named, not turned into a bare 401 after a pointless restart.
+    /// </summary>
     private string BootstrapOwnerAndPair(InstallRequest request, string thumbprint)
     {
         using var client = ConnectToServer(request, thumbprint);
@@ -370,62 +378,208 @@ internal sealed class Installer
             password = request.OwnerPassword
         };
 
+        var createdOwner = false;
         using (var response = SendJson(client, HttpMethod.Post, "api/v1/auth/bootstrap", bootstrap))
         {
-            if (response.StatusCode != HttpStatusCode.Conflict && !response.IsSuccessStatusCode)
+            if (response.StatusCode == HttpStatusCode.Conflict)
+            {
+                // 409 means the shop database already holds an owner. Keep the existing owner row and
+                // try the password that was entered for it, instead of assuming setup just failed.
+                log.Info("    OWNER-ALREADY-EXISTS");
+                log.Warn(
+                    "    الجهاز دا عليه حساب مالك من تثبيت أو تشغيل سابق (السيرفر رد 409)، فمش هينشئ حساب جديد. " +
+                    "هنجرّب ندخل بحساب المالك الموجود بنفس البيانات اللي اتكتبت.");
+            }
+            else if (!response.IsSuccessStatusCode)
             {
                 throw new InvalidOperationException(
-                    $"تعذر إنشاء حساب المالك الأول. السيرفر رد بكود {(int)response.StatusCode}.");
+                    "تعذر إنشاء حساب المالك الأول. " + DescribeResponse(response));
             }
-
-            log.Info($"    رد إنشاء حساب المالك: {(int)response.StatusCode}.");
-        }
-
-        RemoveBootstrapSecret();
-        RestartServer();
-        WaitUntilReady(client, TimeSpan.FromSeconds(90));
-
-        string accessToken;
-        using (var response = SendJson(client, HttpMethod.Post, "api/v1/auth/login", new
-               {
-                   userName = request.OwnerUserName,
-                   password = request.OwnerPassword
-               }))
-        {
-            if (!response.IsSuccessStatusCode)
+            else
             {
-                throw new InvalidOperationException(
-                    $"تعذر تسجيل الدخول بحساب المالك. السيرفر رد بكود {(int)response.StatusCode}.");
+                createdOwner = true;
+                log.Info($"    رد إنشاء حساب المالك: {(int)response.StatusCode}.");
             }
-
-            using var document = JsonDocument.Parse(ReadBody(response));
-            accessToken = document.RootElement.GetProperty("accessToken").GetString() ?? string.Empty;
         }
 
-        if (string.IsNullOrWhiteSpace(accessToken))
-        {
-            throw new InvalidOperationException("السيرفر ما رجعش رمز دخول صالح لحساب المالك.");
-        }
+        var accessToken = LoginAsOwner(client, request, ownerAlreadyExisted: !createdOwner);
+        client.DefaultRequestHeaders.Authorization =
+            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
 
-        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
+        string code;
         using (var response = SendJson(client, HttpMethod.Post, "api/v1/devices/pairing-invitations", null))
         {
             if (!response.IsSuccessStatusCode)
             {
                 throw new InvalidOperationException(
-                    $"تعذر إنشاء دعوة ربط الجهاز. السيرفر رد بكود {(int)response.StatusCode}.");
+                    "تعذر إنشاء دعوة ربط الجهاز. " + DescribeResponse(response));
             }
 
             using var document = JsonDocument.Parse(ReadBody(response));
-            var code = document.RootElement.GetProperty("code").GetString();
+            code = document.RootElement.TryGetProperty("code", out var value)
+                ? value.GetString() ?? string.Empty
+                : string.Empty;
             if (string.IsNullOrWhiteSpace(code))
             {
                 throw new InvalidOperationException("السيرفر ما رجعش كود ربط صالح.");
             }
-
-            log.Info("    اتعمل حساب المالك ودعوة ربط الجهاز.");
-            return code;
         }
+
+        if (createdOwner)
+        {
+            // The one-time secret is only usable until an owner exists; after that the endpoint answers
+            // 409, so the running server no longer needs it. Removing it from the service registry keeps
+            // it out of the next boot without restarting the server in the middle of setup.
+            RemoveBootstrapSecret();
+            log.Info("    اتشال مفتاح الإعداد الأول من إعدادات الخدمة.");
+        }
+
+        log.Info("    اتعمل حساب المالك ودعوة ربط الجهاز.");
+        return code;
+    }
+
+    /// <summary>
+    /// Logs the owner in. A 401 is final: it means the credentials do not match the owner row that is
+    /// stored on this machine, and retrying the same password cannot change that. Transport failures
+    /// are retried, because a server that is still warming up refuses the connection, not the password.
+    /// </summary>
+    private string LoginAsOwner(HttpClient client, InstallRequest request, bool ownerAlreadyExisted)
+    {
+        Exception? lastTransportError = null;
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            try
+            {
+                using var response = SendJson(client, HttpMethod.Post, "api/v1/auth/login", new
+                {
+                    userName = request.OwnerUserName,
+                    password = request.OwnerPassword
+                });
+
+                if (response.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    if (ownerAlreadyExisted)
+                    {
+                        log.Info("    OWNER-PASSWORD-MISMATCH");
+                        throw new OwnerPasswordMismatchException(request.OwnerUserName);
+                    }
+
+                    throw new InvalidOperationException(
+                        "اتعمل حساب المالك، بس السيرفر رفض تسجيل الدخول بيه (401). " +
+                        "ابعت ملف السجل ده.");
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    throw new InvalidOperationException(
+                        "تعذر تسجيل الدخول بحساب المالك. " + DescribeResponse(response));
+                }
+
+                using var document = JsonDocument.Parse(ReadBody(response));
+                var token = document.RootElement.TryGetProperty("accessToken", out var value)
+                    ? value.GetString()
+                    : null;
+                if (string.IsNullOrWhiteSpace(token))
+                {
+                    throw new InvalidOperationException("السيرفر ما رجعش رمز دخول صالح لحساب المالك.");
+                }
+
+                return token!;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                lastTransportError = ex;
+                log.Warn(
+                    $"    محاولة تسجيل الدخول {attempt} ما وصلتش للسيرفر: {ex.GetType().Name}: {ex.Message}");
+                if (attempt < 3)
+                {
+                    WaitUntilReady(client, TimeSpan.FromSeconds(30));
+                }
+            }
+        }
+
+        throw new InvalidOperationException(
+            "تعذر تسجيل الدخول بحساب المالك. السيرفر شغال بس مش رادّ على https://127.0.0.1:" + port +
+            "/api/v1/auth/login.", lastTransportError);
+    }
+
+    /// <summary>
+    /// A machine that was set up before keeps its shop database in ProgramData, including the owner
+    /// row. Installing over it cannot create a new owner (409) and cannot log in with a new password
+    /// (401), so an operator who asks to start clean gets the old database moved aside, never deleted.
+    /// </summary>
+    private void PrepareShopDatabase(InstallRequest request)
+    {
+        var directory = Path.Combine(ProgramDataDirectory, "GameDesk", "Cyber");
+        var database = Path.Combine(directory, DatabaseFileName);
+        if (!File.Exists(database))
+        {
+            log.Info("    مفيش قاعدة بيانات قديمة، التثبيت هيبدأ بقاعدة جديدة.");
+            return;
+        }
+
+        if (!request.ResetExistingData)
+        {
+            log.Info(
+                "    فيه قاعدة بيانات موجودة من تثبيت سابق، هنسيبها زي ما هي. " +
+                "لو كلمة مرور المالك القديمة مش معروفة، شغّل التثبيت تاني ببداية جديدة.");
+            return;
+        }
+
+        var backupDirectory = Path.Combine(
+            directory,
+            "Backups",
+            "before-reset-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+        Directory.CreateDirectory(backupDirectory);
+        var moved = 0;
+        foreach (var suffix in new[] { string.Empty, "-wal", "-shm" })
+        {
+            var source = database + suffix;
+            if (!File.Exists(source))
+            {
+                continue;
+            }
+
+            try
+            {
+                File.Move(source, Path.Combine(backupDirectory, Path.GetFileName(source)), overwrite: true);
+                moved++;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    "تعذر نقل قاعدة البيانات القديمة إلى " + backupDirectory + ": " + ex.Message, ex);
+            }
+        }
+
+        log.Info("    DATABASE-RESET files=" + moved + " backup=" + backupDirectory);
+        log.Warn(
+            "    اتنقلت قاعدة البيانات القديمة لنسخة احتياطية في: " + backupDirectory +
+            "، والتثبيت هينشئ قاعدة جديدة وحساب مالك جديد.");
+    }
+
+    private static string DescribeResponse(HttpResponseMessage response)
+    {
+        var reason = string.IsNullOrWhiteSpace(response.ReasonPhrase)
+            ? string.Empty
+            : " " + response.ReasonPhrase.Trim();
+        var body = string.Empty;
+        try
+        {
+            body = ReadBody(response).Trim();
+        }
+        catch (Exception)
+        {
+            // A body that cannot be read must not hide the status code.
+        }
+
+        if (body.Length > 300)
+        {
+            body = body[..300] + "…";
+        }
+
+        return $"السيرفر رد بكود {(int)response.StatusCode}{reason}." +
+               (body.Length == 0 ? string.Empty : " الرد: " + body);
     }
 
     private HttpClient ConnectToServer(InstallRequest request, string thumbprint)
@@ -439,19 +593,9 @@ internal sealed class Installer
         var failures = new List<string>();
         foreach (var candidate in candidates)
         {
-            var handler = new HttpClientHandler
-            {
-                ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
-                    certificate is not null &&
-                    string.Equals(certificate.GetCertHashString(), thumbprint, StringComparison.OrdinalIgnoreCase)
-            };
-            var client = new HttpClient(handler)
-            {
-                BaseAddress = new Uri($"https://{candidate}:{port}/"),
-                Timeout = TimeSpan.FromSeconds(10)
-            };
+            var client = CreateServerClient(candidate, thumbprint, TimeSpan.FromSeconds(15));
 
-            if (WaitUntilReady(client, TimeSpan.FromSeconds(30)))
+            if (WaitUntilReady(client, TimeSpan.FromSeconds(120)))
             {
                 log.Info($"    السيرفر رد على https://{candidate}:{port}.");
                 return client;
@@ -462,8 +606,24 @@ internal sealed class Installer
         }
 
         throw new InvalidOperationException(
-            "خدمة السيرفر ما وصلتش لحالة Ready خلال 90 ثانية. جرّبنا: " + string.Join("، ", failures) +
+            "السيرفر ما ردش على فحص الجاهزية (/health/ready) خلال دقيقتين لكل عنوان. جرّبنا: " +
+            string.Join("، ", failures) +
             ". شوف آخر سطور السيرفر في Event Viewer أو اللوج، أو جرّب تشغيله من سطر الأوامر.");
+    }
+
+    private HttpClient CreateServerClient(string hostName, string thumbprint, TimeSpan timeout)
+    {
+        var handler = new HttpClientHandler
+        {
+            ServerCertificateCustomValidationCallback = (_, certificate, _, _) =>
+                certificate is not null &&
+                string.Equals(certificate.GetCertHashString(), thumbprint, StringComparison.OrdinalIgnoreCase)
+        };
+        return new HttpClient(handler)
+        {
+            BaseAddress = new Uri($"https://{hostName}:{port}/"),
+            Timeout = timeout
+        };
     }
 
     private bool WaitUntilReady(HttpClient client, TimeSpan budget)
@@ -471,25 +631,28 @@ internal sealed class Installer
         var deadline = DateTime.UtcNow + budget;
         while (DateTime.UtcNow < deadline)
         {
-            try
+            if (IsReady(client))
             {
-                using var response = client.Send(new HttpRequestMessage(HttpMethod.Get, "health/ready"));
-                if (response.IsSuccessStatusCode)
-                {
-                    return true;
-                }
-            }
-            catch (HttpRequestException)
-            {
-            }
-            catch (TaskCanceledException)
-            {
+                return true;
             }
 
             Thread.Sleep(1000);
         }
 
-        return false;
+        return IsReady(client);
+    }
+
+    private static bool IsReady(HttpClient client)
+    {
+        try
+        {
+            using var response = client.Send(new HttpRequestMessage(HttpMethod.Get, "health/ready"));
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private static HttpResponseMessage SendJson(HttpClient client, HttpMethod method, string path, object? body)
@@ -865,14 +1028,15 @@ internal sealed class Installer
         service == ServerService ? "Server" : "Agent",
         "start-at-machine-startup.cmd");
 
-    private void StartServerForTheFirstTime()
+    private void StartServerForTheFirstTime(string thumbprint)
     {
         serverStartMode = EnsureComponentRunning(
             "السيرفر",
             ServerService,
             ServerStartupTask,
             ServerExecutablePath,
-            waitForPort: true);
+            waitForPort: true,
+            thumbprint);
         RecordStartupPath("server", serverStartMode);
     }
 
@@ -898,11 +1062,12 @@ internal sealed class Installer
         string service,
         string taskName,
         string executable,
-        bool waitForPort)
+        bool waitForPort,
+        string? thumbprint = null)
     {
         Run("sc.exe", $"qc {service}", required: false);
         var serviceStart = Run("sc.exe", $"start {service}", required: false);
-        if (WaitForComponent(executable, waitForPort, TimeSpan.FromSeconds(45)))
+        if (WaitForComponent(executable, waitForPort, TimeSpan.FromSeconds(150), thumbprint))
         {
             log.Info($"    {label} شغال كخدمة ويندوز ({service}).");
             return ComponentStartMode.Service;
@@ -921,7 +1086,7 @@ internal sealed class Installer
         Thread.Sleep(3000);
         var taskQuery = Run("schtasks.exe", $"/Query /TN \"{taskName}\" /V /FO LIST", required: false);
         log.Info("    حالة مهمة بدء التشغيل بعد التشغيل: " + Trim(taskQuery.Output));
-        if (WaitForComponent(executable, waitForPort, TimeSpan.FromSeconds(90)))
+        if (WaitForComponent(executable, waitForPort, TimeSpan.FromSeconds(180), thumbprint))
         {
             log.Info($"    {label} شغال من مهمة بدء التشغيل {taskName}.");
             return ComponentStartMode.StartupTask;
@@ -932,39 +1097,6 @@ internal sealed class Installer
         throw new InvalidOperationException(
             $"{label} ما اشتغلش لا كخدمة ويندوز ولا بمهمة بدء التشغيل {taskName}. " +
             "راجع ProgramData\\GameDesk\\Cyber\\Logs (ومنها service-startup.log) واللوج ده.");
-    }
-
-    private void RestartServer()
-    {
-        StopComponent(ServerService, ServerStartupTask);
-        var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (DateTime.UtcNow < deadline && IsPortListening(port))
-        {
-            Thread.Sleep(300);
-        }
-
-        if (IsPortListening(port))
-        {
-            log.Warn($"    المنفذ {port} لسه مفتوح بعد إيقاف السيرفر، هنقفل النسخة اللي ماسكاه.");
-            StopLingeringProcess("GameDesk.Cyber.Server");
-            Thread.Sleep(2000);
-        }
-
-        if (serverStartMode == ComponentStartMode.StartupTask)
-        {
-            Run("schtasks.exe", $"/Run /TN \"{ServerStartupTask}\"", timeoutSeconds: 60);
-        }
-        else
-        {
-            Run("sc.exe", $"start {ServerService}", required: false);
-        }
-
-        if (!WaitForComponent(ServerExecutablePath, waitForPort: true, TimeSpan.FromSeconds(90)))
-        {
-            var mode = serverStartMode == ComponentStartMode.StartupTask ? "مهمة بدء التشغيل" : "خدمة ويندوز";
-            throw new InvalidOperationException(
-                $"السيرفر ما رجعش يشتغل بعد إعادة التشغيل ({mode}) والمنفذ {port} مش مفتوح.");
-        }
     }
 
     private void StopComponent(string service, string taskName)
@@ -991,20 +1123,40 @@ internal sealed class Installer
         }
     }
 
-    private bool WaitForComponent(string executable, bool waitForPort, TimeSpan budget)
+    private bool WaitForComponent(
+        string executable,
+        bool waitForPort,
+        TimeSpan budget,
+        string? thumbprint = null)
     {
+        // The SCM state is not readiness: the server reports START_PENDING for as long as it takes to
+        // migrate the shop database, and it can stay pending well past a service's own wait hint. Poll
+        // the server's own readiness endpoint instead of trusting sc.exe or an open TCP port.
+        using var probe = thumbprint is null
+            ? null
+            : CreateServerClient("127.0.0.1", thumbprint, TimeSpan.FromSeconds(5));
         var deadline = DateTime.UtcNow + budget;
         while (DateTime.UtcNow < deadline)
         {
-            if (waitForPort ? IsPortListening(port) : IsComponentProcessRunning(executable))
+            if (IsComponentReady(executable, waitForPort, probe))
             {
                 return true;
             }
 
-            Thread.Sleep(500);
+            Thread.Sleep(1000);
         }
 
-        return waitForPort ? IsPortListening(port) : IsComponentProcessRunning(executable);
+        return IsComponentReady(executable, waitForPort, probe);
+    }
+
+    private bool IsComponentReady(string executable, bool waitForPort, HttpClient? probe)
+    {
+        if (!waitForPort)
+        {
+            return IsComponentProcessRunning(executable);
+        }
+
+        return probe is not null ? IsReady(probe) : IsPortListening(port);
     }
 
     private static bool IsComponentProcessRunning(string executable) =>
@@ -1352,4 +1504,20 @@ internal sealed class SetupStepException : Exception
     }
 
     public string Step { get; }
+}
+
+/// <summary>
+/// This machine already holds a shop database with an owner, and the password entered in the wizard
+/// does not belong to that owner. The progress window turns this into a one-click "start clean"
+/// retry, because nothing else can get past the stored owner row.
+/// </summary>
+internal sealed class OwnerPasswordMismatchException : InvalidOperationException
+{
+    public OwnerPasswordMismatchException(string userName)
+        : base(
+            "الجهاز دا عليه حساب مالك قديم (اسم الدخول: " + userName + ") بكلمة مرور مختلفة عن اللي كتبتها، " +
+            "فالسيرفر رفض تسجيل الدخول (401). عشان تكمل: اكتب كلمة مرور المالك القديمة، " +
+            "أو ابدأ من جديد — التثبيت بينقل قاعدة البيانات القديمة لنسخة احتياطية وبعدها بينشئ حساب جديد.")
+    {
+    }
 }

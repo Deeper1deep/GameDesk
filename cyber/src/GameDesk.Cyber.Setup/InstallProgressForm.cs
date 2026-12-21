@@ -9,7 +9,7 @@ namespace GameDesk.Cyber.Setup;
 /// </summary>
 internal sealed class InstallProgressForm : Form
 {
-    private readonly InstallRequest request;
+    private InstallRequest request;
     private readonly SetupLog log;
     private readonly TextBox output = new()
     {
@@ -50,6 +50,12 @@ internal sealed class InstallProgressForm : Form
     private readonly Button openManagerButton = new() { Text = "افتح المدير", AutoSize = true, Visible = false };
     private readonly Button copyButton = new() { Text = "انسخ التفاصيل", AutoSize = true, Visible = false };
     private readonly Button openLogButton = new() { Text = "افتح مجلد السجل", AutoSize = true, Visible = false };
+    private readonly Button startCleanButton = new()
+    {
+        Text = "امسح البيانات القديمة و ابدأ من جديد",
+        AutoSize = true,
+        Visible = false
+    };
     private bool running = true;
 
     public InstallProgressForm(InstallRequest request, SetupLog log)
@@ -75,6 +81,7 @@ internal sealed class InstallProgressForm : Form
             Padding = new Padding(8)
         };
         buttons.Controls.Add(closeButton);
+        buttons.Controls.Add(startCleanButton);
         buttons.Controls.Add(openManagerButton);
         buttons.Controls.Add(copyButton);
         buttons.Controls.Add(openLogButton);
@@ -86,6 +93,7 @@ internal sealed class InstallProgressForm : Form
         Controls.Add(buttons);
 
         closeButton.Click += (_, _) => Close();
+        startCleanButton.Click += (_, _) => StartCleanRetry();
         openManagerButton.Click += (_, _) => OpenManager();
         copyButton.Click += (_, _) => CopyDetails();
         openLogButton.Click += (_, _) => OpenLogFolder();
@@ -142,6 +150,7 @@ internal sealed class InstallProgressForm : Form
         var step = exception is SetupStepException stepFailure ? stepFailure.Step : "التثبيت";
         headline.Text = "التثبيت وقف";
         detail.Text = $"وقف عند خطوة: {step}. {exception.Message}";
+        startCleanButton.Visible = IsOwnerPasswordMismatch(exception);
         bar.Style = ProgressBarStyle.Blocks;
         bar.Value = 0;
         output.AppendText(Environment.NewLine + "---- فشل ----" + Environment.NewLine + exception);
@@ -149,6 +158,36 @@ internal sealed class InstallProgressForm : Form
         closeButton.Enabled = true;
         copyButton.Visible = true;
         openLogButton.Visible = true;
+    }
+
+    /// <summary>
+    /// The one failure the wizard can undo by itself: this machine already has an owner row and the
+    /// password typed here does not belong to it. Starting clean keeps the old database as a backup.
+    /// </summary>
+    private static bool IsOwnerPasswordMismatch(Exception exception) =>
+        exception is OwnerPasswordMismatchException ||
+        exception is SetupStepException { InnerException: OwnerPasswordMismatchException };
+
+    private void StartCleanRetry()
+    {
+        startCleanButton.Visible = false;
+        closeButton.Enabled = false;
+        copyButton.Visible = false;
+        openLogButton.Visible = false;
+        output.AppendText(Environment.NewLine + "---- إعادة المحاولة ببداية جديدة ----" + Environment.NewLine);
+        headline.Text = "جاري إعادة التثبيت…";
+        detail.Text = "هننقل قاعدة البيانات القديمة لنسخة احتياطية، وبعدها ننشئ حساب مالك جديد.";
+        bar.Style = ProgressBarStyle.Marquee;
+        bar.Value = 0;
+        ExitCode = 1;
+        request = request with { ResetExistingData = true };
+        running = true;
+        var worker = new Thread(Work)
+        {
+            IsBackground = true,
+            Name = "GameDeskCyberInstallRetry"
+        };
+        worker.Start();
     }
 
     private void Post(Action action)

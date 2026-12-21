@@ -25,6 +25,12 @@ internal sealed class SetupOptions
 
     public string? OwnerPassword { get; private set; }
 
+    /// <summary>
+    /// Start clean on a machine that already holds a shop database: the old database is moved to a
+    /// backup folder and the owner account is created from scratch. Never implied by default.
+    /// </summary>
+    public bool ResetOwnerData { get; private set; }
+
     public static SetupOptions Parse(string[] args)
     {
         var options = new SetupOptions();
@@ -64,6 +70,10 @@ internal sealed class SetupOptions
                     break;
                 case "--password":
                     options.OwnerPassword = Take(args, ref index);
+                    break;
+                case "--reset-owner-data":
+                    options.ResetOwnerData = true;
+                    index++;
                     break;
                 default:
                     index++;

@@ -13,6 +13,12 @@ internal sealed class SetupForm : Form
     private readonly TextBox ownerDisplay = new() { Text = "Shop Owner", Width = 260 };
     private readonly TextBox ownerPassword = new() { Width = 260, UseSystemPasswordChar = true };
     private readonly NumericUpDown port = new() { Minimum = 1024, Maximum = 65535, Value = 5180, Width = 100 };
+    private readonly CheckBox startClean = new()
+    {
+        Text = "ابدأ من جديد (امسح بيانات المحل القديمة بعد أخذ نسخة احتياطية)",
+        AutoSize = true,
+        MaximumSize = new Size(440, 60)
+    };
     private readonly Label error = new()
     {
         AutoSize = false,
@@ -28,7 +34,7 @@ internal sealed class SetupForm : Form
         RightToLeft = RightToLeft.Yes;
         RightToLeftLayout = true;
         Width = 540;
-        Height = 540;
+        Height = 600;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -39,7 +45,7 @@ internal sealed class SetupForm : Form
             Dock = DockStyle.Fill,
             Padding = new Padding(18),
             ColumnCount = 2,
-            RowCount = 10
+            RowCount = 11
         };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 155));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -60,7 +66,11 @@ internal sealed class SetupForm : Form
         layout.Controls.Add(note, 0, 7);
         layout.SetColumnSpan(note, 2);
 
-        layout.Controls.Add(error, 0, 8);
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
+        layout.Controls.Add(startClean, 0, 8);
+        layout.SetColumnSpan(startClean, 2);
+
+        layout.Controls.Add(error, 0, 9);
         layout.SetColumnSpan(error, 2);
 
         var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, Dock = DockStyle.Fill };
@@ -69,7 +79,7 @@ internal sealed class SetupForm : Form
         install.Click += InstallClicked;
         buttons.Controls.Add(install);
         buttons.Controls.Add(cancel);
-        layout.Controls.Add(buttons, 0, 9);
+        layout.Controls.Add(buttons, 0, 10);
         layout.SetColumnSpan(buttons, 2);
 
         Controls.Add(layout);
@@ -84,7 +94,8 @@ internal sealed class SetupForm : Form
         device.Text.Trim(),
         ownerUser.Text.Trim(),
         ownerDisplay.Text.Trim(),
-        ownerPassword.Text);
+        ownerPassword.Text,
+        startClean.Checked);
 
     private void InstallClicked(object? sender, EventArgs e)
     {

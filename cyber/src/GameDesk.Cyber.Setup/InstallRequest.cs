@@ -7,7 +7,8 @@ internal sealed record InstallRequest(
     string DeviceName,
     string OwnerUserName,
     string OwnerDisplayName,
-    string OwnerPassword)
+    string OwnerPassword,
+    bool ResetExistingData = false)
 {
     public const int MinimumPasswordLength = 12;
 
@@ -18,7 +19,8 @@ internal sealed record InstallRequest(
         string.IsNullOrWhiteSpace(options.DeviceName) ? Environment.MachineName : options.DeviceName.Trim(),
         string.IsNullOrWhiteSpace(options.OwnerUserName) ? "owner" : options.OwnerUserName.Trim(),
         string.IsNullOrWhiteSpace(options.OwnerDisplayName) ? "Shop Owner" : options.OwnerDisplayName.Trim(),
-        options.OwnerPassword ?? string.Empty);
+        options.OwnerPassword ?? string.Empty,
+        options.ResetOwnerData);
 
     /// <summary>
     /// Shared by the wizard (inline, before the window closes) and by the installer (as its first step).
