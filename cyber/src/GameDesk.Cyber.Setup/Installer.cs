@@ -600,10 +600,66 @@ internal sealed class Installer
             }
         }
 
+        ClearAgentIdentity();
         log.Info("    DATABASE-RESET files=" + moved + " backup=" + backupDirectory);
         log.Warn(
             "    اتنقلت قاعدة البيانات القديمة لنسخة احتياطية في: " + backupDirectory +
             "، والتثبيت هينشئ قاعدة جديدة وحساب مالك جديد.");
+    }
+
+    /// <summary>
+    /// The Agent keeps its own device credential under the service account's profile. A fresh shop
+    /// database knows nothing about that credential, so the Agent would keep presenting a token the
+    /// server cannot find and never appear online. Starting clean therefore also clears the stored
+    /// device identity, which makes the Agent enroll again with the pairing code from this install.
+    /// </summary>
+    private void ClearAgentIdentity()
+    {
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(windows))
+        {
+            candidates.Add(Path.Combine(
+                windows, "System32", "config", "systemprofile",
+                "AppData", "Local", "GameDesk", "Cyber", "Agent", "identity.bin"));
+        }
+
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (!string.IsNullOrWhiteSpace(localAppData))
+        {
+            candidates.Add(Path.Combine(localAppData, "GameDesk", "Cyber", "Agent", "identity.bin"));
+        }
+
+        foreach (var path in candidates)
+        {
+            if (!File.Exists(path))
+            {
+                continue;
+            }
+
+            for (var attempt = 1; attempt <= 5; attempt++)
+            {
+                try
+                {
+                    File.Delete(path);
+                    log.Info("    AGENT-IDENTITY-CLEARED " + path);
+                    break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt == 5)
+                    {
+                        log.Warn(
+                            "    تعذر مسح هوية الجهاز القديمة " + path + ": " + ex.Message +
+                            ". لو الجهاز ما ظهرش Online بعد التثبيت، اقفل خدمة GameDeskCyberAgent وامسح الملف ده وشغّلها تاني.");
+                    }
+                    else
+                    {
+                        Thread.Sleep(500);
+                    }
+                }
+            }
+        }
     }
 
     private static string DescribeResponse(HttpResponseMessage response)
