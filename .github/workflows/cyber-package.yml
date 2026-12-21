@@ -485,6 +485,10 @@ jobs:
           if ($samePassword.Log -notmatch "OWNER-ALREADY-EXISTS") { throw "The reinstall did not report the owner row it found (marker OWNER-ALREADY-EXISTS missing). Log: $($samePassword.LogPath)" }
           Assert-OwnerAndDevice "reinstall-same-password" $ownerPassword
 
+          # The installed product hardens its Launcher folder; a reinstall has to get past that DACL.
+          Write-Host "== Launcher folder ACL before the third install"
+          (icacls (Join-Path $env:ProgramFiles "GameDesk Cyber/Launcher") 2>&1 | Select-Object -First 8) | Write-Host
+
           $differentPassword = Invoke-SetupInstall "reinstall-different-password" $newOwnerPassword $false
           Write-Report "- Reinstall with a different owner password: exit code $($differentPassword.ExitCode) (expected non-zero)"
           if ($differentPassword.ExitCode -eq 0) { throw "The installer accepted a new owner password over an owner row that already exists." }
