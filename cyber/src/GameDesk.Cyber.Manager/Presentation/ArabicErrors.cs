@@ -25,10 +25,24 @@ public static class ArabicErrors
     public const string InvalidAddress = "عنوان الخادم مش صحيح. اكتبه بالشكل https://اسم-الجهاز:5180";
     public const string AmountOutOfRange = "المبلغ خارج النطاق المسموح. راجع الرقم.";
 
+    // Each of these names the cause, because "can't reach the server" sent the operator looking for a
+    // network problem when the address simply used the wrong scheme.
+    public const string SchemeMismatch =
+        "الاتصال الآمن بالخادم فشل. اتأكد إن العنوان مكتوب بالشكل https://اسم-الجهاز:5180، وإن رقم البورت هو نفسه اللي البرنامج اتثبت بيه.";
+    public const string CertificateNotTrusted =
+        "شهادة الخادم مش موثوقة على الجهاز ده. شغّل ملف التثبيت تاني على جهاز السيرفر عشان الشهادة تتسجل، وبعدها سجّل الدخول.";
+    public const string ConnectionRefused =
+        "مفيش حاجة بترد على العنوان ده. اتأكد إن خدمة سيرفر الصالة شغالة على الجهاز، وإن رقم البورت هو نفسه اللي اتثبت بيه.";
+    public const string HostUnknown =
+        "اسم الخادم اللي في العنوان مش معروف على الشبكة. اكتب اسم الجهاز زي ما هو مكتوب في إعدادات ويندوز، أو 127.0.0.1 لو البرنامج على نفس الجهاز.";
+    public const string ServerRejected =
+        "فيه حاجة ردت على العنوان ده بس مش خادم صالة. راجع العنوان ورقم البورت.";
+
     public static bool IsConnectionFailure(Exception exception) => exception switch
     {
         TaskCanceledException => true,
         HttpRequestException { StatusCode: null } => true,
+        ServerConnectionException => true,
         _ => false
     };
 
@@ -36,6 +50,9 @@ public static class ArabicErrors
     {
         switch (exception)
         {
+            case ServerConnectionException connection:
+                ManagerLog.Error("connect", connection);
+                return DescribeConnection(connection);
             case CyberApiException api:
                 ManagerLog.Error("api", api);
                 return DescribeApi(api);
@@ -59,6 +76,18 @@ public static class ArabicErrors
                 return Unexpected;
         }
     }
+
+    private static string DescribeConnection(ServerConnectionException connection) => connection.Failure switch
+    {
+        ServerConnectionFailure.InvalidAddress => InvalidAddress,
+        ServerConnectionFailure.TlsHandshake => SchemeMismatch,
+        ServerConnectionFailure.CertificateRejected => CertificateNotTrusted,
+        ServerConnectionFailure.ConnectionRefused => ConnectionRefused,
+        ServerConnectionFailure.HostNotFound => HostUnknown,
+        ServerConnectionFailure.Timeout => ServerSlow,
+        ServerConnectionFailure.ServerRejected => ServerRejected,
+        _ => ServerUnreachable
+    };
 
     private static string DescribeApi(CyberApiException api)
     {
