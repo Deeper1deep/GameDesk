@@ -506,6 +506,66 @@ jobs:
           Assert-OwnerAndDevice "reinstall-start-clean" $newOwnerPassword
           Write-Report "- Reinstall over an existing shop database: same password reuses the owner, a different password is named, start-clean backs up and re-provisions."
 
+      - name: Prove the installed desktop client signs in to the shop server
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $report = $env:GITHUB_STEP_SUMMARY
+          function Write-Report([string]$line) {
+            Write-Host $line
+            if ($report) { Add-Content -LiteralPath $report -Value $line -Encoding utf8 }
+          }
+          Write-Report "## Desktop client sign-in"
+          # The install above leaves a working shop server on this machine. This step drives the Manager
+          # binary that was just installed, through the same address resolution and login the operator
+          # uses, because a login screen that cannot reach its own server is a shipped product that
+          # cannot be used at all.
+          $manager = Join-Path $env:ProgramFiles "GameDesk Cyber/Manager/GameDesk.Cyber.Manager.exe"
+          if (-not (Test-Path -LiteralPath $manager -PathType Leaf)) { throw "The Manager is not installed at $manager." }
+          $password = "CI-Owner-Password-2026-Reset!"
+
+          function Invoke-ManagerLogin([string]$label, [string]$address) {
+            $arguments = @("--verify-login", "--user", "ci-owner", "--password", $password)
+            if (-not [string]::IsNullOrWhiteSpace($address)) { $arguments += @("--address", $address) }
+            $stdout = Join-Path $env:RUNNER_TEMP "$label-manager-stdout.log"
+            $stderr = Join-Path $env:RUNNER_TEMP "$label-manager-stderr.log"
+            $resultFile = Join-Path $env:RUNNER_TEMP "$label-manager-result.txt"
+            $arguments += @("--result-file", $resultFile)
+            $process = Start-Process -FilePath $manager -ArgumentList $arguments -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            $text = ""
+            foreach ($path in @($stdout, $resultFile, $stderr)) {
+              if (Test-Path -LiteralPath $path -PathType Leaf) {
+                $part = Get-Content -LiteralPath $path -Raw
+                if (-not [string]::IsNullOrWhiteSpace($part)) { $text += $part + [Environment]::NewLine }
+              }
+            }
+            Write-Host "== $label : exit code $($process.ExitCode)"
+            Write-Host $text
+            if ($report) {
+              Add-Content -LiteralPath $report -Value ("`n### " + $label + " (exit code " + $process.ExitCode + ")`n" + '```' + "`n" + $text.Trim() + "`n" + '```') -Encoding utf8
+            }
+            return [pscustomobject]@{ ExitCode = $process.ExitCode; Text = $text }
+          }
+
+          # 1. The address the login screen starts with, on a machine where setup just finished.
+          $default = Invoke-ManagerLogin "manager-default-address" ""
+          if ($default.ExitCode -ne 0) { throw "The desktop client could not sign in at its default address (exit code $($default.ExitCode))." }
+          if ($default.Text -notmatch "resolved=https://127\.0\.0\.1:5180") { throw "The default address did not resolve to https://127.0.0.1:5180. Output: $($default.Text)" }
+          Write-Report "- The desktop client signed in at its default address, resolved to https://127.0.0.1:5180."
+
+          # 2. The http address an earlier build stored has to be corrected, not fail every time.
+          $stale = Invoke-ManagerLogin "manager-stored-http-address" "http://127.0.0.1:5180"
+          if ($stale.ExitCode -ne 0) { throw "A stored http address on the server port was not corrected (exit code $($stale.ExitCode))." }
+          if ($stale.Text -notmatch "resolved=https://127\.0\.0\.1:5180") { throw "The stored http address did not resolve to https. Output: $($stale.Text)" }
+          Write-Report "- A stored http://127.0.0.1:5180 address was corrected to https and signed in."
+
+          # 3. An address with nothing behind it names the cause instead of "can't reach the server".
+          $dead = Invoke-ManagerLogin "manager-address-without-server" "https://127.0.0.1:5197"
+          if ($dead.ExitCode -ne 2) { throw "An address with nothing behind it returned exit code $($dead.ExitCode), expected 2." }
+          if ($dead.Text -notmatch "failure=ConnectionRefused") { throw "The address with nothing behind it did not report a refused connection. Output: $($dead.Text)" }
+          if ($dead.Text -notmatch "message=") { throw "The refused connection came back without an operator sentence. Output: $($dead.Text)" }
+          Write-Report "- An address with nothing behind it reported failure=ConnectionRefused with its own sentence."
+
       - name: Run the installed Server directly when the install failed
         if: failure()
         shell: pwsh
