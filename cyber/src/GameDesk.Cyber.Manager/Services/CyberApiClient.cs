@@ -184,20 +184,52 @@ public sealed record CyberGameDeploymentView(
 public sealed class CyberApiClient : IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(4);
     private readonly HttpClient _http = new();
     private readonly HttpClient _uploadHttp = new();
     private string? _accessToken;
 
     public CyberApiClient(string serverUrl)
+        : this(
+            Uri.TryCreate(serverUrl.TrimEnd('/') + "/", UriKind.Absolute, out var address) &&
+            (address.Scheme == Uri.UriSchemeHttp || address.Scheme == Uri.UriSchemeHttps)
+                ? address
+                : throw new ArgumentException("Enter a valid HTTP or HTTPS server address.", nameof(serverUrl)))
     {
-        if (!Uri.TryCreate(serverUrl.TrimEnd('/') + "/", UriKind.Absolute, out var address) ||
-            (address.Scheme != Uri.UriSchemeHttp && address.Scheme != Uri.UriSchemeHttps))
-            throw new ArgumentException("Enter a valid HTTP or HTTPS server address.", nameof(serverUrl));
+    }
 
-        _http.BaseAddress = address;
+    public CyberApiClient(Uri serverAddress)
+    {
+        if (!serverAddress.IsAbsoluteUri ||
+            (serverAddress.Scheme != Uri.UriSchemeHttp && serverAddress.Scheme != Uri.UriSchemeHttps))
+            throw new ArgumentException("Enter a valid HTTP or HTTPS server address.", nameof(serverAddress));
+
+        ServerUrl = serverAddress;
+        _http.BaseAddress = serverAddress;
         _http.Timeout = TimeSpan.FromSeconds(12);
-        _uploadHttp.BaseAddress = address;
+        _uploadHttp.BaseAddress = serverAddress;
         _uploadHttp.Timeout = TimeSpan.FromHours(3);
+    }
+
+    /// <summary>The address this client is bound to, after the Manager resolved the scheme.</summary>
+    public Uri ServerUrl { get; }
+
+    /// <summary>
+    /// Asks the server whether it is there and speaking this scheme, before any credentials are sent.
+    /// /health/live is anonymous, so a probe never depends on an account.
+    /// </summary>
+    public async Task ProbeAsync(CancellationToken cancellationToken = default)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(ProbeTimeout);
+        using var response = await _http.GetAsync("health/live", timeout.Token);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new HttpRequestException(
+                $"The server answered HTTP {(int)response.StatusCode} on /health/live.",
+                null,
+                response.StatusCode);
+        }
     }
 
     public async Task BootstrapOwnerAsync(
