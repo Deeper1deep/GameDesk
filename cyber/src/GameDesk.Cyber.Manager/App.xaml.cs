@@ -7,7 +7,7 @@ public partial class App : Application
 {
     private const string CrashTitle = "GameDesk Cyber";
     private const string CrashMessage =
-        "حصل خطأ غير متوقع وقفل البرنامج. اتسجل تفصيل الخطأ في ملف السجل، ولو اتكرر ابعت الملف ده للمطوّر.";
+        "حصل خطأ غير متوقع والعملية ما تمتش. البرنامج لسه شغال. اتسجل تفصيل الخطأ في ملف السجل، ولو اتكرر ابعت الملف ده للمطوّر.";
 
     public App()
     {

@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<CyberCustomerSessionHistory> _customerHistory = [];
     private readonly ObservableCollection<UnpaidSessionRow> _unpaidSessions = [];
     private readonly ObservableCollection<CyberManagedUser> _managedUsers = [];
+    private bool _refreshingManagedUsers;
     private readonly ObservableCollection<CyberAuditRow> _auditRows = [];
     private readonly ObservableCollection<InvoiceRow> _invoices = [];
     private readonly ObservableCollection<DevicePeriodReportRow> _devicePeriodRows = [];
@@ -240,6 +241,12 @@ public partial class MainWindow : Window
         if (_busy || _api is null || DashboardView.Visibility != Visibility.Visible)
             return;
 
+        if (_session is { } current && current.ExpiresAtUtc <= DateTimeOffset.UtcNow)
+        {
+            EndSession(ArabicErrors.SignedOut);
+            return;
+        }
+
         SetBusy(true);
         try
         {
@@ -263,13 +270,26 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            SetConnectionState(false, SafeMessage(exception));
+            if (IsSessionExpired(exception))
+            {
+                ManagerLog.Error("session-expired", exception);
+                EndSession(ArabicErrors.SignedOut);
+            }
+            else
+            {
+                SetConnectionState(false, SafeMessage(exception));
+            }
         }
         finally
         {
             SetBusy(false);
         }
     }
+
+    // The Server answers 401 once the token is gone or expired. Retrying can never succeed, so the
+    // Manager returns to the login screen instead of showing the same connection error forever.
+    private static bool IsSessionExpired(Exception exception) =>
+        exception is CyberApiException { StatusCode: System.Net.HttpStatusCode.Unauthorized };
 
     private async void RefreshButton_Click(object sender, RoutedEventArgs e)
     {
@@ -283,8 +303,16 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            SetConnectionState(false, SafeMessage(exception));
-            ShowError(exception);
+            if (IsSessionExpired(exception))
+            {
+                ManagerLog.Error("session-expired", exception);
+                EndSession(ArabicErrors.SignedOut);
+            }
+            else
+            {
+                SetConnectionState(false, SafeMessage(exception));
+                ShowError(exception);
+            }
         }
         finally
         {
@@ -810,7 +838,7 @@ public partial class MainWindow : Window
     private async void SaveGameButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
-        if (!int.TryParse(GameSortOrderBox.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var sortOrder) ||
+        if (!TryParseWhole(GameSortOrderBox.Text, out var sortOrder) ||
             sortOrder < 0)
         {
             GameEditorMessageText.Text = "ترتيب العرض يجب أن يكون عدداً صحيحاً صفراً أو أكبر.";
@@ -1043,8 +1071,7 @@ public partial class MainWindow : Window
 
     private void SaveExpiryAlertSettingButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!int.TryParse(ExpiryAlertLeadMinutesBox.Text, NumberStyles.None,
-                CultureInfo.InvariantCulture, out var minutes) || minutes is < 0 or > 60)
+        if (!TryParseWhole(ExpiryAlertLeadMinutesBox.Text, out var minutes) || minutes is < 0 or > 60)
         {
             ExpiryAlertSettingStatusText.Text = "أدخل عدداً صحيحاً من 0 إلى 60. الصفر يعطّل التنبيهات.";
             return;
@@ -1071,15 +1098,15 @@ public partial class MainWindow : Window
         SetBusy(true);
         try
         {
-            if (!decimal.TryParse(HourlyRateBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var hourlyRate) ||
+            if (!TryParseAmount(HourlyRateBox.Text, out var hourlyRate) ||
                 hourlyRate <= 0)
                 throw new InvalidOperationException("أدخل سعر ساعة صحيحاً أكبر من صفر.");
 
-            if (!decimal.TryParse(MinimumChargeBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var minimumCharge) ||
+            if (!TryParseAmount(MinimumChargeBox.Text, out var minimumCharge) ||
                 minimumCharge < 0)
                 throw new InvalidOperationException("أدخل حداً أدنى للحساب صحيحاً (صفر أو أكبر).");
 
-            if (!int.TryParse(RoundingMinutesBox.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var roundingMinutes) ||
+            if (!TryParseWhole(RoundingMinutesBox.Text, out var roundingMinutes) ||
                 roundingMinutes is < 1 or > 60)
                 throw new InvalidOperationException("التقريب يجب أن يكون من 1 إلى 60 دقيقة.");
 
@@ -1105,7 +1132,7 @@ public partial class MainWindow : Window
     private async void OpenShiftButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
-        if (!decimal.TryParse(OpeningFloatBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var openingFloat) ||
+        if (!TryParseAmount(OpeningFloatBox.Text, out var openingFloat) ||
             openingFloat < 0)
         {
             ShowToast("أدخل عهدة بداية صحيحة.", "Warning");
@@ -1132,7 +1159,7 @@ public partial class MainWindow : Window
     private async void CloseShiftButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
-        if (!decimal.TryParse(CountedCashBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var countedCash) ||
+        if (!TryParseAmount(CountedCashBox.Text, out var countedCash) ||
             countedCash < 0)
         {
             DashboardMessageText.Text = "أدخل النقدية الفعلية التي عددتها في الدرج.";
@@ -1184,7 +1211,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!decimal.TryParse(ReceivedAmountBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var received) ||
+        if (!TryParseAmount(ReceivedAmountBox.Text, out var received) ||
             received < 0)
         {
             ReceiptStatusText.Text = "أدخل مبلغاً مستلماً صحيحاً.";
@@ -1320,7 +1347,7 @@ public partial class MainWindow : Window
     private async void AddExpenseButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy || _api is null) return;
-        if (!decimal.TryParse(ExpenseAmountBox.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out var amount) ||
+        if (!TryParseAmount(ExpenseAmountBox.Text, out var amount) ||
             amount <= 0)
         {
             ExpenseStatusText.Text = "أدخل مبلغ مصروف أكبر من صفر.";
@@ -1411,9 +1438,9 @@ public partial class MainWindow : Window
             "FromDate,ToDate,TotalRevenueEGP,RefundsEGP,NetRevenueEGP,Sessions",
             string.Join(",", CsvField(report.FromDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
                 CsvField(report.ToDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
-                CsvField((report.TotalRevenueMinor / 100m).ToString("0.00", CultureInfo.InvariantCulture)),
-                CsvField((report.TotalRefundsMinor / 100m).ToString("0.00", CultureInfo.InvariantCulture)),
-                CsvField((report.NetRevenueMinor / 100m).ToString("0.00", CultureInfo.InvariantCulture)),
+                CsvNumber(report.TotalRevenueMinor / 100m),
+                CsvNumber(report.TotalRefundsMinor / 100m),
+                CsvNumber(report.NetRevenueMinor / 100m),
                 report.SessionsCount.ToString(CultureInfo.InvariantCulture))
         });
         try
@@ -1448,7 +1475,7 @@ public partial class MainWindow : Window
         var rows = new List<string> { "Device,NetRevenueEGP,Sessions,ActiveHours" };
         rows.AddRange(report.Devices.Select(device => string.Join(",",
             CsvField(device.DeviceName),
-            CsvField((device.RevenueMinor / 100m).ToString("0.00", CultureInfo.InvariantCulture)),
+            CsvNumber(device.RevenueMinor / 100m),
             device.SessionsCount.ToString(CultureInfo.InvariantCulture),
             device.ActiveHours.ToString("0.00", CultureInfo.InvariantCulture))));
         try
@@ -1462,6 +1489,10 @@ public partial class MainWindow : Window
             PeriodReportSummaryText.Text = SafeMessage(exception);
         }
     }
+
+    // A number is never spreadsheet-formula text: a negative net revenue must stay a number in Excel.
+    private static string CsvNumber(decimal value) =>
+        value.ToString("0.00", CultureInfo.InvariantCulture);
 
     private static string CsvField(string value)
     {
@@ -1511,13 +1542,24 @@ public partial class MainWindow : Window
 
         var selectedId = (ManagedUsersGrid.SelectedItem as CyberManagedUser)?.Id;
         var users = await _api.GetManagedUsersAsync();
-        _managedUsers.Clear();
-        foreach (var user in users)
-            _managedUsers.Add(user);
 
-        ManagedUsersGrid.SelectedItem = selectedId is { } id
-            ? _managedUsers.FirstOrDefault(x => x.Id == id)
-            : null;
+        // Re-selecting the same row after a refresh must not refill the form: that would erase a
+        // password or edit the operator is typing.
+        _refreshingManagedUsers = true;
+        try
+        {
+            _managedUsers.Clear();
+            foreach (var user in users)
+                _managedUsers.Add(user);
+
+            ManagedUsersGrid.SelectedItem = selectedId is { } id
+                ? _managedUsers.FirstOrDefault(x => x.Id == id)
+                : null;
+        }
+        finally
+        {
+            _refreshingManagedUsers = false;
+        }
     }
 
     private async Task RefreshAuditAsync()
@@ -1547,7 +1589,7 @@ public partial class MainWindow : Window
         object sender,
         System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (ManagedUsersGrid.SelectedItem is not CyberManagedUser user)
+        if (_refreshingManagedUsers || ManagedUsersGrid.SelectedItem is not CyberManagedUser user)
             return;
 
         ManagedUserNameBox.Text = user.UserName;
@@ -1724,7 +1766,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!int.TryParse(NewSessionMinutesBox.Text, NumberStyles.Integer, CultureInfo.CurrentCulture, out var minutes) ||
+        if (!TryParseWhole(NewSessionMinutesBox.Text, out var minutes) ||
             minutes is < 0 or > 1_440)
         {
             DashboardMessageText.Text = "أدخل مدة جلسة من 0 إلى 1440 دقيقة. استخدم 0 لجلسة مفتوحة.";
@@ -1779,7 +1821,7 @@ public partial class MainWindow : Window
             DashboardMessageText.Text = "يمكن تمديد الجلسة النشطة فقط.";
             return;
         }
-        if (!int.TryParse(ExtendSessionMinutesBox.Text, NumberStyles.None, CultureInfo.InvariantCulture, out var minutes) ||
+        if (!TryParseWhole(ExtendSessionMinutesBox.Text, out var minutes) ||
             minutes is < 1 or > 1440)
         {
             DashboardMessageText.Text = "أدخل عدداً صحيحاً من الدقائق بين 1 و1440.";
@@ -2045,26 +2087,36 @@ public partial class MainWindow : Window
         }
         finally
         {
-            _sessionStore.Clear();
-            _session = null;
-            _api?.Dispose();
-            _api = null;
-            _devices.Clear();
-            _sessions.Clear();
-            _unpaidSessions.Clear();
-            _managedUsers.Clear();
-            _auditRows.Clear();
-            _games.Clear();
-            _lastInvoice = null;
-            InvoiceNumberBox.Clear();
-            ReceiptStatusText.Text = string.Empty;
-            PrintInvoiceButton.IsEnabled = false;
-            _refreshTimer.Stop();
-            PairingCodeText.Text = string.Empty;
-            DashboardView.Visibility = Visibility.Collapsed;
-            ShowLogin();
+            EndSession(null);
             SetBusy(false);
         }
+    }
+
+    // Clears everything tied to the signed-in account and returns to the login screen.
+    private void EndSession(string? loginMessage)
+    {
+        _refreshTimer.Stop();
+        _sessionStore.Clear();
+        _session = null;
+        _api?.Dispose();
+        _api = null;
+        _devices.Clear();
+        _sessions.Clear();
+        _unpaidSessions.Clear();
+        _managedUsers.Clear();
+        _auditRows.Clear();
+        _games.Clear();
+        _lastInvoice = null;
+        InvoiceNumberBox.Clear();
+        ReceiptStatusText.Text = string.Empty;
+        PrintInvoiceButton.IsEnabled = false;
+        PairingCodeText.Text = string.Empty;
+        ConnectionErrorBanner.Visibility = Visibility.Collapsed;
+        HideToast();
+        DashboardView.Visibility = Visibility.Collapsed;
+        ShowLogin();
+        if (!string.IsNullOrEmpty(loginMessage))
+            LoginErrorText.Text = loginMessage;
     }
 
     // ------------------------------------------------------------------
@@ -2242,6 +2294,37 @@ public partial class MainWindow : Window
 
         return checked((long)decimal.Round(amount * 100m, 0, MidpointRounding.AwayFromZero));
     }
+
+    // Cashiers on Arabic keyboards type Arabic-Indic digits and the Arabic decimal mark. Fold them to
+    // the digits and separators of the current culture so the same amount parses however it was typed.
+    private static string NormalizeDigits(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return string.Empty;
+
+        var number = CultureInfo.CurrentCulture.NumberFormat;
+        var builder = new System.Text.StringBuilder(text.Length);
+        foreach (var ch in text.Trim())
+        {
+            builder.Append(ch switch
+            {
+                >= '\u0660' and <= '\u0669' => (char)('0' + (ch - '\u0660')),
+                >= '\u06F0' and <= '\u06F9' => (char)('0' + (ch - '\u06F0')),
+                '\u066B' => number.NumberDecimalSeparator.Length == 1 ? number.NumberDecimalSeparator[0] : '.',
+                '\u066C' => number.NumberGroupSeparator.Length == 1 ? number.NumberGroupSeparator[0] : ',',
+                '\u200F' or '\u200E' or '\u061C' => '\0',
+                _ => ch
+            });
+        }
+
+        return builder.ToString().Replace("\0", string.Empty, StringComparison.Ordinal);
+    }
+
+    private static bool TryParseAmount(string? text, out decimal value) =>
+        decimal.TryParse(NormalizeDigits(text), NumberStyles.Number, CultureInfo.CurrentCulture, out value);
+
+    private static bool TryParseWhole(string? text, out int value) =>
+        int.TryParse(NormalizeDigits(text), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
 
     private static string FromMinorUnits(long amountMinor) =>
         (amountMinor / 100m).ToString("0.00", CultureInfo.CurrentCulture);
