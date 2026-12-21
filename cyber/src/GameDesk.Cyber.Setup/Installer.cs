@@ -314,6 +314,13 @@ internal sealed class Installer
     private void CopyProgramFiles()
     {
         Directory.CreateDirectory(InstallRoot);
+
+        // A previous install hardened its own folders (the Launcher folder in particular) with a DACL
+        // that does not inherit from Program Files. That is right for the installed product, but it can
+        // leave the files unwritable for the next install, which then dies with "Access to the path ...
+        // is denied" at the copy step. Reset the tree to the Program Files default first; the hardening
+        // is applied again by InstallAgentService once the new files are in place.
+        Run("icacls.exe", $"\"{InstallRoot}\" /reset /T /C /Q", required: false);
         var runningSetup = Environment.ProcessPath
             ?? throw new InvalidOperationException("مسار ملف التثبيت غير معروف.");
         var installedSetup = Path.Combine(InstallRoot, "GameDesk-Cyber-Setup.exe");
@@ -1398,8 +1405,43 @@ internal sealed class Installer
         {
             var target = Path.Combine(destination, Path.GetRelativePath(source, file));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            if (IsSameFile(file, target))
+            {
+                continue;
+            }
+
             CopyFileWithRetry(file, target);
         }
+    }
+
+    /// <summary>
+    /// True when the installed file already holds exactly this build. Reinstalling the same version
+    /// then rewrites nothing, which is both faster and immune to a file that a running process holds.
+    /// </summary>
+    private static bool IsSameFile(string source, string target)
+    {
+        try
+        {
+            var sourceInfo = new FileInfo(source);
+            var targetInfo = new FileInfo(target);
+            if (!targetInfo.Exists || sourceInfo.Length != targetInfo.Length)
+            {
+                return false;
+            }
+
+            return string.Equals(HashFile(source), HashFile(target), StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static string HashFile(string path)
+    {
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var sha = SHA256.Create();
+        return Convert.ToHexString(sha.ComputeHash(stream));
     }
 
     private static void CopyFileWithRetry(string source, string target)
