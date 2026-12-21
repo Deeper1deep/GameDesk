@@ -405,6 +405,102 @@ jobs:
           # expected result but would make the pwsh step itself exit 1.
           $global:LASTEXITCODE = 0
 
+      - name: Reinstall over the shop database the previous install left behind
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $report = $env:GITHUB_STEP_SUMMARY
+          function Write-Report([string]$line) {
+            Write-Host $line
+            if ($report) { Add-Content -LiteralPath $report -Value $line -Encoding utf8 }
+          }
+          Write-Report "## Reinstall over an existing shop database"
+          # The previous step uninstalled the product but kept the shop database in ProgramData, which is
+          # exactly the state of a machine where setup already ran once. A reinstall must reuse the owner
+          # row that is stored there, name a password that does not match it, and be able to start clean.
+          $work = Join-Path $env:RUNNER_TEMP "setup test"
+          $setup = Join-Path $work "GameDesk-Cyber-Setup.exe"
+          if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "Setup.exe is missing from the extracted package." }
+          $logDirectory = Join-Path $env:ProgramData "GameDesk/Cyber/Logs"
+          $databasePath = Join-Path $env:ProgramData "GameDesk/Cyber/gamedesk-cyber.db"
+          $api = "https://$($env:COMPUTERNAME):5180"
+          $ownerPassword = "CI-Owner-Password-2026!"
+          $newOwnerPassword = "CI-Owner-Password-2026-Reset!"
+          if (-not (Test-Path -LiteralPath $databasePath -PathType Leaf)) {
+            throw "The previous install left no shop database at $databasePath, so this case cannot be exercised."
+          }
+
+          function Invoke-SetupInstall([string]$label, [string]$password, [bool]$startClean) {
+            $existing = @(Get-ChildItem -Path $logDirectory -Filter "setup-*.log" -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+            $arguments = @(
+              "--silent",
+              "--host", $env:COMPUTERNAME,
+              "--port", "5180",
+              "--device", $env:COMPUTERNAME,
+              "--owner-user", "ci-owner",
+              "--owner-name", "CI Owner",
+              "--password", $password
+            )
+            if ($startClean) { $arguments += "--reset-owner-data" }
+            $stdout = Join-Path $env:RUNNER_TEMP "$label-stdout.log"
+            $stderr = Join-Path $env:RUNNER_TEMP "$label-stderr.log"
+            $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+            $fresh = @(Get-ChildItem -Path $logDirectory -Filter "setup-*.log" -File -ErrorAction SilentlyContinue | Where-Object { $existing -notcontains $_.FullName } | Sort-Object LastWriteTime -Descending)
+            $logPath = if ($fresh.Count -gt 0) { $fresh[0].FullName } else { "" }
+            $logText = if ($logPath) { Get-Content -LiteralPath $logPath -Raw } else { "" }
+            Write-Host "== $label : exit code $($process.ExitCode)"
+            if ($logPath) {
+              Write-Host "== $label : last 40 log lines ($logPath)"
+              Get-Content -LiteralPath $logPath -Tail 40 | Write-Host
+              if ($report) { Add-Content -LiteralPath $report -Value ("`n### " + $label + " log (last 40 lines)`n" + '```' + "`n" + ((Get-Content -LiteralPath $logPath -Tail 40) -join "`n") + "`n" + '```') -Encoding utf8 }
+            }
+            return [pscustomobject]@{ ExitCode = $process.ExitCode; Log = $logText; LogPath = $logPath }
+          }
+
+          function Assert-OwnerAndDevice([string]$label, [string]$password) {
+            $login = $null
+            $loginDeadline = [DateTimeOffset]::UtcNow.AddSeconds(180)
+            while ($null -eq $login -and [DateTimeOffset]::UtcNow -lt $loginDeadline) {
+              try {
+                $login = Invoke-RestMethod -Uri "$api/api/v1/auth/login" -Method Post -ContentType "application/json" -Body (@{ userName = "ci-owner"; password = $password } | ConvertTo-Json -Compress) -TimeoutSec 15
+              }
+              catch { Start-Sleep -Seconds 3 }
+            }
+            if ($null -eq $login -or [string]::IsNullOrWhiteSpace($login.accessToken)) { throw "$label : the owner could not sign in with the password the installer used." }
+            $headers = @{ Authorization = "Bearer $($login.accessToken)" }
+            $device = $null
+            $deviceDeadline = [DateTimeOffset]::UtcNow.AddSeconds(150)
+            while ($null -eq $device -and [DateTimeOffset]::UtcNow -lt $deviceDeadline) {
+              $devices = @(Invoke-RestMethod -Uri "$api/api/v1/devices" -Headers $headers -TimeoutSec 15)
+              $device = $devices | Where-Object { $_.Status -eq "Online" } | Select-Object -First 1
+              if ($null -eq $device) { Start-Sleep -Seconds 3 }
+            }
+            if ($null -eq $device) { throw "$label : no device came online, so the pairing invitation did not work." }
+            Write-Report "- $label : owner signed in and device $($device.DisplayName) is online."
+          }
+
+          $samePassword = Invoke-SetupInstall "reinstall-same-password" $ownerPassword $false
+          Write-Report "- Reinstall with the same owner password: exit code $($samePassword.ExitCode)"
+          if ($samePassword.ExitCode -ne 0) { throw "Reinstalling with the same owner password failed with exit code $($samePassword.ExitCode). Log: $($samePassword.LogPath)" }
+          if ($samePassword.Log -notmatch "OWNER-ALREADY-EXISTS") { throw "The reinstall did not report the owner row it found (marker OWNER-ALREADY-EXISTS missing). Log: $($samePassword.LogPath)" }
+          Assert-OwnerAndDevice "reinstall-same-password" $ownerPassword
+
+          $differentPassword = Invoke-SetupInstall "reinstall-different-password" $newOwnerPassword $false
+          Write-Report "- Reinstall with a different owner password: exit code $($differentPassword.ExitCode) (expected non-zero)"
+          if ($differentPassword.ExitCode -eq 0) { throw "The installer accepted a new owner password over an owner row that already exists." }
+          if ($differentPassword.Log -notmatch "OWNER-PASSWORD-MISMATCH") { throw "The installer did not name the password mismatch (marker OWNER-PASSWORD-MISMATCH missing). Log: $($differentPassword.LogPath)" }
+          if (-not (Test-Path -LiteralPath $databasePath -PathType Leaf)) { throw "A failed reinstall removed the shop database instead of leaving it alone." }
+
+          $startClean = Invoke-SetupInstall "reinstall-start-clean" $newOwnerPassword $true
+          Write-Report "- Reinstall with --reset-owner-data: exit code $($startClean.ExitCode)"
+          if ($startClean.ExitCode -ne 0) { throw "Starting clean over the existing shop database failed with exit code $($startClean.ExitCode). Log: $($startClean.LogPath)" }
+          if ($startClean.Log -notmatch "DATABASE-RESET") { throw "The start-clean install did not report the database backup (marker DATABASE-RESET missing). Log: $($startClean.LogPath)" }
+          $backups = @(Get-ChildItem -Path (Join-Path $env:ProgramData "GameDesk/Cyber/Backups") -Filter "gamedesk-cyber.db" -File -Recurse -ErrorAction SilentlyContinue)
+          if ($backups.Count -eq 0) { throw "Starting clean did not keep a backup copy of the previous shop database." }
+          Write-Report "- Previous shop database kept at $($backups[0].FullName)"
+          Assert-OwnerAndDevice "reinstall-start-clean" $newOwnerPassword
+          Write-Report "- Reinstall over an existing shop database: same password reuses the owner, a different password is named, start-clean backs up and re-provisions."
+
       - name: Run the installed Server directly when the install failed
         if: failure()
         shell: pwsh
