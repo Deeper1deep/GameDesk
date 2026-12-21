@@ -499,6 +499,7 @@ jobs:
           Write-Report "- Reinstall with --reset-owner-data: exit code $($startClean.ExitCode)"
           if ($startClean.ExitCode -ne 0) { throw "Starting clean over the existing shop database failed with exit code $($startClean.ExitCode). Log: $($startClean.LogPath)" }
           if ($startClean.Log -notmatch "DATABASE-RESET") { throw "The start-clean install did not report the database backup (marker DATABASE-RESET missing). Log: $($startClean.LogPath)" }
+          if ($startClean.Log -match "AGENT-IDENTITY-CLEARED") { Write-Report "- The old Agent device identity was cleared, so the Agent re-enrolled against the fresh database." }
           $backups = @(Get-ChildItem -Path (Join-Path $env:ProgramData "GameDesk/Cyber/Backups") -Filter "gamedesk-cyber.db" -File -Recurse -ErrorAction SilentlyContinue)
           if ($backups.Count -eq 0) { throw "Starting clean did not keep a backup copy of the previous shop database." }
           Write-Report "- Previous shop database kept at $($backups[0].FullName)"
