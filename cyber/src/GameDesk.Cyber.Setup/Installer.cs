@@ -206,6 +206,16 @@ internal sealed class Installer
         StopComponent(ServerService, ServerStartupTask);
         StopComponent(AgentService, AgentStartupTask);
 
+        // A stopped service is not a stopped process. The Agent can take a few seconds to exit and it
+        // keeps the installed files open until it does, so copying over them fails with "Access to the
+        // path ... is denied" and a reinstall dies at the copy step.
+        WaitForProcessesToExit("GameDesk.Cyber.Agent", TimeSpan.FromSeconds(20));
+        WaitForProcessesToExit("GameDesk.Cyber.Server", TimeSpan.FromSeconds(20));
+
+        // The Manager and the kiosk Launcher are ordinary applications holding the same files.
+        StopApplication("GameDesk.Cyber.Manager", "برنامج المدير");
+        StopApplication("GameDesk.Cyber.Launcher", "برنامج الجهاز");
+
         var deadline = DateTime.UtcNow.AddSeconds(15);
         while (DateTime.UtcNow < deadline && IsPortListening(port))
         {
@@ -227,6 +237,37 @@ internal sealed class Installer
         {
             throw new InvalidOperationException(
                 $"المنفذ {port} مستخدم بالفعل بواسطة برنامج تاني على الجهاز. اقفله، أو غيّر المنفذ في شاشة التثبيت.");
+        }
+    }
+
+    private void WaitForProcessesToExit(string processName, TimeSpan budget)
+    {
+        var deadline = DateTime.UtcNow + budget;
+        while (DateTime.UtcNow < deadline && Process.GetProcessesByName(processName).Length > 0)
+        {
+            Thread.Sleep(300);
+        }
+
+        if (Process.GetProcessesByName(processName).Length > 0)
+        {
+            log.Warn($"    {processName} لسه شغال بعد {budget.TotalSeconds:F0} ثانية.");
+        }
+    }
+
+    private void StopApplication(string processName, string label)
+    {
+        foreach (var process in Process.GetProcessesByName(processName))
+        {
+            try
+            {
+                log.Info($"    إغلاق {label} (PID {process.Id}) عشان التثبيت يحدّث ملفاته.");
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(10000);
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"    تعذر إغلاق {label} (PID {process.Id}): {ex.Message}");
+            }
         }
     }
 
@@ -1357,8 +1398,42 @@ internal sealed class Installer
         {
             var target = Path.Combine(destination, Path.GetRelativePath(source, file));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(file, target, overwrite: true);
+            CopyFileWithRetry(file, target);
         }
+    }
+
+    private static void CopyFileWithRetry(string source, string target)
+    {
+        // Overwriting the old build is the whole point of a reinstall, so a file that is briefly held
+        // (a shutting-down Agent, an antivirus scan, a read-only attribute) gets retried instead of
+        // failing the install on the first refusal.
+        Exception? last = null;
+        for (var attempt = 1; attempt <= 10; attempt++)
+        {
+            try
+            {
+                if (File.Exists(target))
+                {
+                    var attributes = File.GetAttributes(target);
+                    if ((attributes & FileAttributes.ReadOnly) != 0)
+                    {
+                        File.SetAttributes(target, attributes & ~FileAttributes.ReadOnly);
+                    }
+                }
+
+                File.Copy(source, target, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                last = ex;
+                Thread.Sleep(500);
+            }
+        }
+
+        throw new IOException(
+            "تعذر نسخ " + target + " بعد 10 محاولات. اقفل أي نسخة شغالة من البرنامج وجرّب تاني. " +
+            last?.Message, last);
     }
 
     private void TryDeleteDirectory(string path)
